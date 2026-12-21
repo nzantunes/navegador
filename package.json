@@ -1,0 +1,28 @@
+{
+  "name": "navegador",
+  "version": "1.0.0",
+  "description": "",
+  "main": "main/main.js",
+  "scripts": {
+    "start": "electron --no-sandbox --no-zygote .",
+    "test:unit": "node --test tests/*.test.js",
+    "agent:watch": "node bin/antigravity-code-auditor.js --watch",
+    "agent:audit": "node bin/antigravity-code-auditor.js",
+    "build:rust": "cd papaleguas-core && cargo build --release && cp target/release/libpapaleguas_core.so papaleguas_core.node",
+    "persistent": "bash ./start-persistent.sh start",
+    "supervisor:status": "bash ./start-persistent.sh status",
+    "tunnel:cloudflare": "bash ./start_tunnel.sh"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "electron": "github:castlabs/electron-releases#v44.1.0+wvcus"
+  },
+  "dependencies": {
+    "castv2-client": "^1.2.0",
+    "node-ssdp": "^4.0.1",
+    "playwright": "^1.64.1",
+    "socks-proxy-agent": "^10.1.0"
+  }
+}

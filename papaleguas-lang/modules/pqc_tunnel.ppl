@@ -1,0 +1,61 @@
+@policy(max_loops=200, no_network=true, zero_traces=true)
+
+// Módulo Nativo PPL: Túnel Pós-Quântico Papaléguas (PPL-PQC v1)
+// Implementação FIPS 203 ML-KEM-768 (Kyber-768, NIST Nível 3) + RFC 8439 ChaCha20-Poly1305 AEAD em C11 puro.
+
+export fn init_server_keys() -> bool {
+  return pqc.init_server();
+}
+
+export fn get_server_pubkey() -> str {
+  return pqc.server_pubkey_json();
+}
+
+export fn decaps_session(sid: str, ct_b64: str) -> str {
+  let clean_sid: str = str.trim(sid);
+  let clean_ct: str = str.trim(ct_b64);
+  if str.is_empty(clean_sid) or str.is_empty(clean_ct) {
+    return "{\"ok\":false,\"error\":\"empty_args\"}";
+  }
+  return pqc.decaps_session(clean_sid, clean_ct);
+}
+
+export fn has_session(sid: str) -> bool {
+  let clean_sid: str = str.trim(sid);
+  if str.is_empty(clean_sid) {
+    return false;
+  }
+  return pqc.has_session(clean_sid);
+}
+
+export fn encrypt_token(sid: str, plaintext: str) -> str {
+  let clean_sid: str = str.trim(sid);
+  if str.is_empty(clean_sid) or str.is_empty(plaintext) {
+    return "";
+  }
+  return pqc.session_encrypt(clean_sid, plaintext);
+}
+
+export fn decrypt_token(token: str) -> str {
+  let clean_tok: str = str.trim(token);
+  if not str.starts_with(clean_tok, "q1.") {
+    return "";
+  }
+  return pqc.session_decrypt(clean_tok);
+}
+
+export fn get_stats() -> str {
+  return pqc.stats_json();
+}
+
+export fn self_test() -> str {
+  return pqc.self_test();
+}
+
+export fn main() -> u64 {
+  let r: str = pqc.self_test();
+  if str.contains(r, "\"ok\":true") {
+    return 1;
+  }
+  return 0;
+}

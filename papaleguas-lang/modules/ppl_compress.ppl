@@ -1,0 +1,52 @@
+// ============================================================================
+// MÓDULO NATIVO PPL: COMPACTADOR PPLZ v1 (ARQUIVOS + CACHE RAM OFF-HEAP C11)
+// LZ77 + Janela 64KB + Hash 2-vias + Integridade CRC32C (Zero dependências)
+// ============================================================================
+
+export fn compress_b64(data: str) -> str {
+  return z.compress_b64(data);
+}
+
+export fn decompress_b64(b64_data: str) -> str {
+  return z.decompress_b64(b64_data);
+}
+
+export fn compress_file(in_path: str, out_path: str) -> str {
+  return z.compress_file(in_path, out_path);
+}
+
+export fn decompress_file(in_path: str, out_path: str) -> str {
+  return z.decompress_file(in_path, out_path);
+}
+
+export fn write_file(out_path: str, utf8_text: str) -> str {
+  return z.write_file(out_path, utf8_text);
+}
+
+export fn read_file(in_path: str) -> str {
+  return z.read_file(in_path);
+}
+
+export fn cache_set(key: str, val: str, ttl_sec: u64) -> bool {
+  return z.cache_set(key, val, ttl_sec);
+}
+
+export fn cache_get(key: str) -> str {
+  return z.cache_get(key);
+}
+
+export fn cache_del(key: str) -> bool {
+  return z.cache_del(key);
+}
+
+export fn cache_clear() -> u64 {
+  return z.cache_clear();
+}
+
+export fn stats_json() -> str {
+  return z.stats_json();
+}
+
+export fn self_test() -> str {
+  return z.self_test();
+}

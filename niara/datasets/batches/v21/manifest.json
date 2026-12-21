@@ -1,0 +1,13 @@
+{
+  "version": 21,
+  "createdAt": "2026-12-10T03:34:40.854Z",
+  "newSamples": 881,
+  "priorityCorrections": 17,
+  "replaySamples": 220,
+  "totalInReplayBatch": 1115,
+  "cumulativeTrainedSamples": 20997,
+  "files": {
+    "delta": "/home/nain/Área de trabalho/navegador/niara/datasets/batches/v21/niara_delta_v21.jsonl",
+    "replay": "/home/nain/Área de trabalho/navegador/niara/datasets/batches/v21/niara_replay_v21.jsonl"
+  }
+}

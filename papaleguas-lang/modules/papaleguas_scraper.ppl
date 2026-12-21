@@ -1,0 +1,43 @@
+@policy(max_loops=200, allow_network=true, allow_fs=true, zero_traces=true)
+
+// Módulo Nativo PPL: Web Scraper & Extrator de Conhecimento da Papaléguas IA
+// Faz scraping HTTPS direto em C11 + OpenSSL, limpa HTML e salva na memória semântica .pplmem
+
+@policy(allow_network=true)
+export fn scrape_url(url: str) -> str {
+  let u: str = str.trim(url);
+  if str.is_empty(u) {
+    return "";
+  }
+  return net.scrape_text(u);
+}
+
+@policy(allow_network=true, allow_fs=true)
+export fn scrape_and_learn(url: str, topic: str, mem_path: str) -> str {
+  let u: str = str.trim(url);
+  if str.is_empty(u) {
+    return "";
+  }
+  let text: str = net.scrape_text(u);
+  if str.len(text) < 30 {
+    return "";
+  }
+  let t: str = str.trim(topic);
+  if str.is_empty(t) {
+    t = u;
+  }
+  ai.mem_load(mem_path);
+  let p1: str = str.slice(text, 0, 300);
+  let with_src: str = str.concat(p1, " | Fonte: ");
+  let entry1: str = str.concat(with_src, u);
+  ai.mem_add(t, entry1);
+  if str.len(text) > 320 {
+    let p2: str = str.slice(text, 300, 600);
+    if str.len(p2) > 40 {
+      let s2: str = str.concat(p2, " | Fonte: ");
+      ai.mem_add(t, str.concat(s2, u));
+    }
+  }
+  ai.mem_save(mem_path);
+  return text;
+}

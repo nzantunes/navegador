@@ -1,0 +1,9 @@
+@policy(max_loops=20, no_network=true, zero_traces=true)
+
+// Módulo auxiliar de teste para validar `import` na suíte PPL v5
+export fn clamp_percent(value: u64) -> u64 {
+  if value > 100 {
+    return 100;
+  }
+  return value;
+}

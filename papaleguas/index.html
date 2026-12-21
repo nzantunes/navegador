@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-5788322050130808"
+     crossorigin="anonymous"></script>
+  <meta name="theme-color" content="#07090e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Papaléguas • Painel Administrativo VIP</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=4">
+  <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png?v=4">
+  <link rel="stylesheet" href="/papaleguas/admin.css">
+</head>
+<body>
+
+  <!-- Barra Superior Fixa e Responsiva -->
+  <header class="admin-header" id="admin-header">
+    <div class="admin-header-top">
+      <a href="/papaleguas" class="brand-box">
+        <img src="/icon-192.png?v=4" alt="Papaléguas" class="brand-logo" style="width:38px;height:38px;border-radius:50%;object-fit:cover;box-shadow:0 0 12px rgba(56,189,248,0.5);border:1px solid rgba(56,189,248,0.3);" />
+        <div class="brand-info">
+          <div class="brand-title">PAPALÉGUAS ADMIN</div>
+          <div class="brand-subtitle">Relatório de Tráfego & Aceitação</div>
+        </div>
+      </a>
+
+      <!-- Ações rápidas visíveis no topo mobile -->
+      <div class="header-mobile-controls">
+        <div class="status-indicator">
+          <span class="status-dot"></span>
+          <span class="status-text">Ativo</span>
+        </div>
+        <button type="button" class="btn-header btn-header-compact" onclick="loadMetrics(true)" title="Atualizar Métricas Agora">🔄</button>
+        <button type="button" class="btn-mobile-toggle" id="btn-mobile-menu" onclick="toggleMobileMenu(event)" aria-label="Abrir Menu de Ações" title="Menu de Ações">
+          <span class="hamburger-bar"></span>
+          <span class="hamburger-bar"></span>
+          <span class="hamburger-bar"></span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Painel de Ações / Gaveta Mobile & Desktop Bar -->
+    <div class="admin-header-actions" id="admin-header-actions">
+      <!-- Configuração de Intervalo de Atualização (5 min até 24h) -->
+      <div class="refresh-interval-container" id="refresh-interval-container">
+        <label for="refresh-interval-select" class="refresh-label" title="Intervalo de atualização automática das métricas">
+          <span class="refresh-clock-icon">⏱️</span>
+          <span class="refresh-label-text">Auto-Atualizar:</span>
+        </label>
+        <select id="refresh-interval-select" class="refresh-select" title="Escolha a frequência de atualização das métricas">
+          <option value="3000" selected>⚡ Tempo Real (3s)</option>
+          <option value="5000">⚡ Tempo Real (5s)</option>
+          <option value="10000">A cada 10s</option>
+          <option value="30000">A cada 30s</option>
+          <option value="60000">A cada 1 min</option>
+          <option value="300000">A cada 5 min</option>
+          <option value="600000">A cada 10 min</option>
+          <option value="900000">A cada 15 min</option>
+          <option value="1800000">A cada 30 min</option>
+          <option value="3600000">A cada 1 hora</option>
+          <option value="7200000">A cada 2 horas</option>
+          <option value="14400000">A cada 4 horas</option>
+          <option value="21600000">A cada 6 horas</option>
+          <option value="43200000">A cada 12 horas</option>
+          <option value="86400000">A cada 24 horas</option>
+          <option value="0">Desativado (Manual)</option>
+        </select>
+        <div class="refresh-countdown-box" id="refresh-countdown-box" title="Tempo restante até a próxima atualização automática">
+          <span class="countdown-spinner"></span>
+          <span id="refresh-countdown-text">0:03</span>
+        </div>
+      </div>
+
+      <!-- Caixa Seletora: Pausar/Ativar Logs do Terminal do Servidor -->
+      <div class="server-logs-container" id="server-logs-container">
+        <label for="server-logs-select" class="refresh-label" title="Pausar ou ativar a exibição de logs e prints no terminal do servidor Node.js">
+          <span class="refresh-clock-icon">🖥️</span>
+          <span class="refresh-label-text">Logs Terminal:</span>
+        </label>
+        <select id="server-logs-select" class="refresh-select" onchange="handleServerLogsSelect(this.value)" title="Pausar ou ativar mensagens no terminal do servidor">
+          <option value="enabled" selected>🟢 Ativos</option>
+          <option value="paused">⏸️ Pausados</option>
+        </select>
+      </div>
+
+      <!-- Indicador e Link do Domínio Oficial Ativo -->
+      <div class="cf-tunnel-container" id="cf-tunnel-container" style="display: inline-flex;">
+        <span class="cf-pulse" title="Domínio Oficial Conectado"></span>
+        <span class="cf-icon">🌐</span>
+        <a id="cf-tunnel-link" class="cf-link" href="https://papaleguas.app" title="Abrir Papaléguas">
+          <span id="cf-tunnel-url-text">https://papaleguas.app</span>
+        </a>
+        <button type="button" class="btn-copy-cf" onclick="copyOfficialUrl(event)" title="Copiar Domínio Oficial">📋</button>
+      </div>
+
+
+
+      <button type="button" class="btn-header btn-tracking" id="btn-toggle-tracking" onclick="toggleTracking()" title="Clique para pausar ou retomar o registro de requisições e logs">
+        <span class="tracking-dot" id="tracking-status-dot"></span>
+        <span id="tracking-status-text">Registro Ativo</span>
+      </button>
+
+      <button type="button" class="btn-header btn-tor connected" id="btn-toggle-admin-tor" onclick="toggleAdminTor()" title="Desconecta a saída da rede Tor e volta para a internet direta">
+        <span class="tracking-dot" id="admin-tor-dot"></span>
+        <span id="admin-tor-text">Desconectar Tor</span>
+      </button>
+
+      <button type="button" class="btn-header btn-header-danger" id="btn-clear-data" onclick="promptClearAllData()" title="Excluir todos os registros gravados de log e requisições (começar do 0)">
+        🗑️ Zerar Dados (0)
+      </button>
+
+      <button class="btn-header btn-desktop-refresh" id="btn-manual-refresh" onclick="loadMetrics(true)" title="Atualizar Métricas Agora">🔄 Atualizar</button>
+      <button class="btn-header" onclick="exportDataJson()" title="Exportar Relatório em JSON">💾 Exportar</button>
+      <button class="btn-header btn-logout" onclick="handleLogout()" title="Sair do Painel">🚪 Sair</button>
+    </div>
+  </header>
+
+  <!-- ============================================== -->
+  <!-- TELA 1: SETUP INICIAL (CRIAR CONTA ADMIN)      -->
+  <!-- ============================================== -->
+  <main class="auth-container" id="screen-setup" style="display: none;">
+    <div class="auth-card">
+      <div class="auth-header">
+        <div class="auth-icon">👑</div>
+        <h1 class="auth-title">Criar Conta Master</h1>
+        <p class="auth-subtitle">Configure o acesso do Administrador Papaléguas</p>
+      </div>
+
+      <div class="auth-alert" id="alert-setup"></div>
+
+      <form class="auth-form" id="form-setup">
+        <div class="form-group">
+          <label class="form-label" for="setup-user">Usuário Administrador</label>
+          <input type="text" id="setup-user" class="form-input" placeholder="Ex: admin ou seu nome" required autocomplete="username">
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="setup-pass">Senha Master</label>
+          <input type="password" id="setup-pass" class="form-input" placeholder="Mínimo 4 caracteres" required autocomplete="new-password">
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="setup-pass-confirm">Confirmar Senha</label>
+          <input type="password" id="setup-pass-confirm" class="form-input" placeholder="Repita a senha" required autocomplete="new-password">
+        </div>
+
+        <button type="submit" class="btn-submit">🚀 Criar Administrador & Acessar</button>
+      </form>
+    </div>
+  </main>
+
+  <!-- ============================================== -->
+  <!-- TELA 2: LOGIN DO ADMINISTRADOR                 -->
+  <!-- ============================================== -->
+  <main class="auth-container" id="screen-login" style="display: none;">
+    <div class="auth-card auth-card-clean">
+      <div class="auth-logo-center">
+        <div class="auth-icon-logo">⚡</div>
+        <div class="auth-logo-text">PAPALÉGUAS</div>
+      </div>
+
+      <div class="auth-alert" id="alert-login"></div>
+
+      <form class="auth-form" id="form-login">
+        <div class="form-input-wrap">
+          <span class="form-input-icon">👤</span>
+          <input type="text" id="login-user" class="form-input" placeholder="Usuário" required autocomplete="username">
+        </div>
+
+        <div class="form-input-wrap">
+          <span class="form-input-icon">🔒</span>
+          <input type="password" id="login-pass" class="form-input" placeholder="Senha" required autocomplete="current-password">
+        </div>
+
+        <button type="submit" class="btn-submit">Entrar</button>
+      </form>
+    </div>
+  </main>
+
+  <!-- ============================================== -->
+  <!-- TELA 3: DASHBOARD PRINCIPAL COM MÉTRICAS       -->
+  <!-- ============================================== -->
+  <main class="admin-main" id="screen-dashboard">
+    <style>
+      .adm-quick-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; padding: 8px 12px; border-radius: 12px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.28); position: sticky; top: 8px; z-index: 40; backdrop-filter: blur(10px); }
+      .adm-quick-group { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+      .adm-quick-niara-btn { background: linear-gradient(135deg, #06b6d4, #2563eb); border: none; color: #fff; border-radius: 9px; padding: 6px 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 2px 10px rgba(6, 182, 212, 0.28); }
+      .adm-quick-niara-btn:hover { filter: brightness(1.1); }
+      .adm-collapse-btn { background: rgba(30, 41, 59, 0.9); border: 1px solid rgba(148, 163, 184, 0.35); color: #e2e8f0; border-radius: 8px; padding: 4px 9px; font-size: 11.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; transition: all 0.15s ease; }
+      .adm-collapse-btn:hover { border-color: #38bdf8; color: #fff; background: rgba(56, 189, 248, 0.2); }
+      .dashboard-box.is-collapsed > :not(.box-header) { display: none !important; }
+      .dashboard-box.is-collapsed { padding-bottom: 12px !important; }
+      .dashboard-box.is-collapsed .box-header { margin-bottom: 0 !important; border-bottom: none !important; padding-bottom: 0 !important; }
+      .sysmon-pill-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(56, 189, 248, 0.35); color: #e2e8f0; font-size: 12px; font-weight: 700; cursor: pointer; transition: border-color 0.2s, transform 0.15s; }
+      .sysmon-pill-btn:hover { border-color: #38bdf8; transform: translateY(-1px); }
+      .sysmon-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 12px; }
+      .sysmon-card { background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+      .sysmon-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+      .sysmon-big-val { font-size: 28px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+      .sysmon-bar-track { width: 100%; height: 10px; border-radius: 999px; background: rgba(30, 41, 59, 0.95); overflow: hidden; border: 1px solid rgba(148, 163, 184, 0.16); }
+      .sysmon-bar-fill { height: 100%; width: 0%; border-radius: 999px; transition: width 0.45s ease, background 0.35s ease; }
+      .sysmon-spark-wrap { width: 100%; height: 64px; background: rgba(2, 6, 23, 0.55); border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 10px; overflow: hidden; position: relative; }
+      .sysmon-spark-wrap svg { width: 100%; height: 100%; display: block; }
+      .sysmon-cores-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(66px, 1fr)); gap: 6px; }
+      .sysmon-core-box { background: rgba(2, 6, 23, 0.55); border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 8px; padding: 5px 7px; font-size: 11px; }
+      .sysmon-core-bar { width: 100%; height: 4px; border-radius: 999px; background: rgba(30, 41, 59, 0.9); overflow: hidden; margin-top: 4px; }
+      .sysmon-core-fill { height: 100%; border-radius: 999px; transition: width 0.45s ease; }
+      .sysmon-mini-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .sysmon-mini-item { background: rgba(2, 6, 23, 0.55); border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 9px; padding: 7px 10px; }
+      .sysmon-mini-lbl { font-size: 10.5px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.35px; }
+      .sysmon-mini-val { font-size: 13px; font-weight: 700; color: #f1f5f9; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    </style>
+
+    <!-- Barra Rápida: Ir para Niara + CPU/RAM ao vivo + Minimizar / Expandir Seções -->
+    <div class="adm-quick-bar" id="adm-quick-bar">
+      <div class="adm-quick-group">
+        <button type="button" class="adm-quick-niara-btn" onclick="window.jumpToNiaraAdmin()">⚡ Abrir Central Papaléguas IA</button>
+        <button type="button" class="sysmon-pill-btn" id="quick-sysmon-pill" onclick="window.jumpToSystemResources()" title="Ver gráfico de CPU e RAM em tempo real">
+          <span>⚙️ CPU <b id="quick-cpu-pct">--%</b></span>
+          <span style="opacity:0.4;">|</span>
+          <span>🧠 RAM <b id="quick-ram-pct">--%</b></span>
+          <span id="quick-temp-wrap" style="display:none;"><span style="opacity:0.4;margin-right:4px;">|</span>🌡️ <b id="quick-cpu-temp">--°C</b></span>
+        </button>
+      </div>
+      <div class="adm-quick-group">
+        <button type="button" class="adm-collapse-btn" onclick="window.setAllAdminBoxesCollapsed(true)">➖ Minimizar Tudo</button>
+        <button type="button" class="adm-collapse-btn" onclick="window.setAllAdminBoxesCollapsed(false)">➕ Expandir Tudo</button>
+      </div>
+    </div>
+
+    <!-- Saudação e Admin Conectado -->
+    <div class="dashboard-welcome">
+      <div class="welcome-text-wrap">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h1 class="welcome-title">Monitor de Acessos</h1>
+          <button type="button" id="admin-device-mode-badge" class="device-mode-badge" onclick="window.cycleAdminViewMode()" title="Clique para alternar entre Automático, Modo Mobile e Modo PC">
+            💻 Modo PC (Auto)
+          </button>
+        </div>
+        <p class="welcome-subtitle">Conectado como <b id="admin-username-display" class="admin-username-tag">Admin</b> • IP, País, Cliente Externo, Horário e Request</p>
+      </div>
+    </div>
+
+    <!-- Monitor em Tempo Real: Processador (CPU) & Memória RAM -->
+    <section class="dashboard-box" id="system-resources-section" style="margin-bottom: 20px;">
+      <div class="box-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h2 class="box-title">🖥️ CPU &amp; Memória RAM em Tempo Real</h2>
+          <span id="sysmon-live-badge" style="font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;background:rgba(16,185,129,0.18);color:#6ee7b7;border:1px solid rgba(52,211,153,0.45);">🟢 Ao Vivo</span>
+          <span id="sysmon-temp-pill" style="display:none;font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;background:rgba(245,158,11,0.16);color:#fcd34d;border:1px solid rgba(251,191,36,0.4);">🌡️ --°C</span>
+          <span id="sysmon-uptime-pill" style="font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;background:rgba(56,189,248,0.12);color:#93c5fd;border:1px solid rgba(56,189,248,0.3);">⏱️ Uptime --</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <select id="sysmon-interval-select" class="refresh-select" onchange="window.setSysMonInterval(this.value)" title="Velocidade de atualização de CPU e RAM" style="padding:4px 8px;font-size:11.5px;">
+            <option value="1000">⚡ 1s (Ultra)</option>
+            <option value="1500" selected>⚡ 1,5s (Tempo Real)</option>
+            <option value="3000">3s</option>
+            <option value="5000">5s</option>
+            <option value="0">⏸️ Pausado</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="sysmon-grid">
+        <!-- Card Processador (CPU) -->
+        <div class="sysmon-card" style="border-color:rgba(56,189,248,0.28);">
+          <div class="sysmon-card-head">
+            <div>
+              <div style="font-size:12px;font-weight:700;color:#38bdf8;text-transform:uppercase;letter-spacing:0.4px;">⚙️ Processador (CPU)</div>
+              <div id="sysmon-cpu-model" style="font-size:11.5px;color:#94a3b8;margin-top:3px;">Detectando processador...</div>
+            </div>
+            <div style="text-align:right;">
+              <div id="sysmon-cpu-pct" class="sysmon-big-val" style="color:#38bdf8;">--%</div>
+              <div id="sysmon-cpu-proc" style="font-size:11px;color:#94a3b8;margin-top:2px;">Papaléguas: --%</div>
+            </div>
+          </div>
+
+          <div class="sysmon-bar-track">
+            <div id="sysmon-cpu-bar" class="sysmon-bar-fill" style="background:linear-gradient(90deg,#06b6d4,#38bdf8);"></div>
+          </div>
+
+          <div class="sysmon-spark-wrap" id="sysmon-cpu-sparkline" title="Histórico em tempo real da CPU (últimos 60 pontos)"></div>
+
+          <div class="sysmon-cores-grid" id="sysmon-cpu-cores"></div>
+
+          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:11.5px;color:#94a3b8;border-top:1px solid rgba(148,163,184,0.14);padding-top:8px;">
+            <span id="sysmon-cpu-load">Carga (1m/5m/15m): --</span>
+            <span id="sysmon-cpu-freq">Frequência: --</span>
+          </div>
+        </div>
+
+        <!-- Card Memória RAM -->
+        <div class="sysmon-card" style="border-color:rgba(168,85,247,0.28);">
+          <div class="sysmon-card-head">
+            <div>
+              <div style="font-size:12px;font-weight:700;color:#c084fc;text-transform:uppercase;letter-spacing:0.4px;">🧠 Memória RAM</div>
+              <div id="sysmon-ram-gb" style="font-size:11.5px;color:#94a3b8;margin-top:3px;">Calculando memória...</div>
+            </div>
+            <div style="text-align:right;">
+              <div id="sysmon-ram-pct" class="sysmon-big-val" style="color:#c084fc;">--%</div>
+              <div id="sysmon-ram-free-lbl" style="font-size:11px;color:#94a3b8;margin-top:2px;">Livre: --</div>
+            </div>
+          </div>
+
+          <div class="sysmon-bar-track">
+            <div id="sysmon-ram-bar" class="sysmon-bar-fill" style="background:linear-gradient(90deg,#8b5cf6,#c084fc);"></div>
+          </div>
+
+          <div class="sysmon-spark-wrap" id="sysmon-ram-sparkline" title="Histórico em tempo real da Memória RAM (últimos 60 pontos)"></div>
+
+          <div class="sysmon-mini-grid">
+            <div class="sysmon-mini-item">
+              <div class="sysmon-mini-lbl">✅ RAM Disponível</div>
+              <div class="sysmon-mini-val" id="sysmon-ram-avail">--</div>
+            </div>
+            <div class="sysmon-mini-item">
+              <div class="sysmon-mini-lbl">⚡ Papaléguas (RSS / Heap)</div>
+              <div class="sysmon-mini-val" id="sysmon-proc-rss">--</div>
+            </div>
+            <div class="sysmon-mini-item">
+              <div class="sysmon-mini-lbl">📦 Cache Linux + Buffers</div>
+              <div class="sysmon-mini-val" id="sysmon-ram-cached">--</div>
+            </div>
+            <div class="sysmon-mini-item">
+              <div class="sysmon-mini-lbl">🗜️ Swap / Economia PPLZ</div>
+              <div class="sysmon-mini-val" id="sysmon-ram-swap-pplz">--</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Controle ao vivo do Motor PPL + Quantum da IA (Eco / Balanceado / Turbo / Híbrido) -->
+      <div style="margin-top:12px;padding:11px 14px;border-radius:12px;background:rgba(2,6,23,0.6);border:1px solid rgba(168,85,247,0.28);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;flex-direction:column;gap:3px;">
+          <div style="font-size:12px;font-weight:700;color:#e9d5ff;">⚛️ Aceleração PPL + Quantum da IA (Controle de CPU em Tempo Real)</div>
+          <div id="sysmon-quantum-telemetry" style="font-size:11.5px;color:#94a3b8;">Carregando telemetria PPL-QuantumLM &amp; PPL-QCache H⊗7...</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;" id="ai-compute-mode-btns">
+          <button type="button" class="ip-filter-btn" id="btn-aimode-eco" onclick="window.setAiComputeMode('eco')" title="1 núcleo físico + pausa térmica 18ms (~25-35% CPU, notebook frio)">🍃 Eco</button>
+          <button type="button" class="ip-filter-btn active" id="btn-aimode-balanced" onclick="window.setAiComputeMode('balanced')" title="Núcleos físicos reais (sem briga de HyperThreading) + QuantumLM H⊗7 (~45-55% CPU)">⚛️ Balanceado</button>
+          <button type="button" class="ip-filter-btn" id="btn-aimode-turbo" onclick="window.setAiComputeMode('turbo')" title="Todos os threads lógicos + QuantumLM H⊗7 (velocidade máxima)">🚀 Turbo</button>
+          <button type="button" class="ip-filter-btn" id="btn-aimode-hybrid" onclick="window.setAiComputeMode('hybrid')" title="PPL+Quantum local + descarrega na nuvem se CPU >= 72% ou Temp >= 76°C">☁️ Híbrido</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Banner de Alerta quando o Registro de Requisições estiver Pausado -->
+    <div class="tracking-paused-banner" id="tracking-paused-banner" style="display: none;">
+      <div class="paused-banner-left">
+        <span class="paused-banner-icon">⏸️</span>
+        <div>
+          <div class="paused-banner-title">O Registro de Logs e Requisições está PAUSADO</div>
+          <div class="paused-banner-sub">Nenhum novo acesso ou requisição está sendo gravado.</div>
+        </div>
+      </div>
+      <button type="button" class="btn-resume-tracking" onclick="toggleTracking()">▶️ Retomar Registro</button>
+    </div>
+
+    <!-- Downloads da Aplicação por Sistema (Banco de Dados SQLite) -->
+    <section class="dashboard-box" id="app-downloads-section" style="margin-bottom: 20px;">
+      <div class="box-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div>
+          <h2 class="box-title">📥 Downloads da Aplicação por Sistema <span id="dl-db-badge" style="font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(16,185,129,0.16);color:#6ee7b7;border:1px solid rgba(16,185,129,0.4);margin-left:6px;">SQLite</span></h2>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="ip-filter-btn active" id="dl-filter-all" onclick="window.setAppDownloadOsFilter('all')">
+            <span>📦 Todos</span>
+            <span class="filter-count" id="dl-count-total">0</span>
+          </button>
+          <button type="button" class="ip-filter-btn" id="dl-filter-windows" onclick="window.setAppDownloadOsFilter('windows')">
+            <span>🪟 Windows</span>
+            <span class="filter-count" id="dl-count-windows" style="background:#38bdf8;color:#020617;">0</span>
+          </button>
+          <button type="button" class="ip-filter-btn" id="dl-filter-android" onclick="window.setAppDownloadOsFilter('android')">
+            <span>🤖 Android</span>
+            <span class="filter-count" id="dl-count-android" style="background:#22c55e;color:#020617;">0</span>
+          </button>
+          <button type="button" class="ip-filter-btn" id="dl-filter-ios" onclick="window.setAppDownloadOsFilter('ios')">
+            <span>🍎 iOS</span>
+            <span class="filter-count" id="dl-count-ios" style="background:#e2e8f0;color:#020617;">0</span>
+          </button>
+          <button type="button" class="ip-filter-btn" id="dl-filter-linux" onclick="window.setAppDownloadOsFilter('linux')">
+            <span>🐧 Linux</span>
+            <span class="filter-count" id="dl-count-linux" style="background:#f59e0b;color:#020617;">0</span>
+          </button>
+          <button type="button" class="ip-filter-btn" id="dl-filter-macos" onclick="window.setAppDownloadOsFilter('macos')">
+            <span>🍏 macOS</span>
+            <span class="filter-count" id="dl-count-macos" style="background:#a855f7;color:#fff;">0</span>
+          </button>
+          <button type="button" class="ip-filter-btn" onclick="window.loadAppDownloadsStats()" title="Atualizar downloads">🔄 Atualizar</button>
+          <button type="button" class="ip-filter-btn" onclick="window.clearAppDownloadsStats()" style="border-color:rgba(239,68,68,0.45);color:#f87171;" title="Zerar downloads do banco">🗑️ Zerar</button>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin:12px 0 14px;">
+        <div style="background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.3);border-radius:12px;padding:12px;">
+          <div style="font-size:11px;color:#94a3b8;font-weight:700;text-transform:uppercase;">Total Baixados</div>
+          <div id="dl-kpi-total" style="font-size:24px;font-weight:800;color:#f8fafc;margin-top:4px;">0</div>
+          <div id="dl-kpi-24h" style="font-size:11px;color:#38bdf8;margin-top:2px;">0 nas últimas 24h</div>
+        </div>
+        <div style="background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.38);border-radius:12px;padding:12px;">
+          <div style="font-size:11px;color:#6ee7b7;font-weight:700;text-transform:uppercase;">🟢 Ativos Agora</div>
+          <div id="dl-kpi-active" style="font-size:24px;font-weight:800;color:#4ade80;margin-top:4px;">0</div>
+          <div style="font-size:11px;color:#86efac;margin-top:2px;">Online (últimos 2 min)</div>
+        </div>
+        <div style="background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.38);border-radius:12px;padding:12px;">
+          <div style="font-size:11px;color:#93c5fd;font-weight:700;text-transform:uppercase;">🔵 Instalados</div>
+          <div id="dl-kpi-installed" style="font-size:24px;font-weight:800;color:#60a5fa;margin-top:4px;">0</div>
+          <div id="dl-kpi-install-rate" style="font-size:11px;color:#93c5fd;margin-top:2px;">0% dos downloads</div>
+        </div>
+        <div style="background:rgba(14,165,233,0.08);border:1px solid rgba(14,165,233,0.25);border-radius:12px;padding:12px;">
+          <div style="font-size:11px;color:#94a3b8;font-weight:700;">🪟 WINDOWS</div>
+          <div id="dl-kpi-windows" style="font-size:24px;font-weight:800;color:#38bdf8;margin-top:4px;">0</div>
+        </div>
+        <div style="background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.25);border-radius:12px;padding:12px;">
+          <div style="font-size:11px;color:#94a3b8;font-weight:700;">🤖 ANDROID</div>
+          <div id="dl-kpi-android" style="font-size:24px;font-weight:800;color:#4ade80;margin-top:4px;">0</div>
+        </div>
+        <div style="background:rgba(226,232,240,0.07);border:1px solid rgba(226,232,240,0.2);border-radius:12px;padding:12px;">
+          <div style="font-size:11px;color:#94a3b8;font-weight:700;">🍎 iOS</div>
+          <div id="dl-kpi-ios" style="font-size:24px;font-weight:800;color:#f1f5f9;margin-top:4px;">0</div>
+        </div>
+        <div style="background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.25);border-radius:12px;padding:12px;">
+          <div style="font-size:11px;color:#94a3b8;font-weight:700;">🐧 LINUX</div>
+          <div id="dl-kpi-linux" style="font-size:24px;font-weight:800;color:#fbbf24;margin-top:4px;">0</div>
+        </div>
+        <div style="background:rgba(168,85,247,0.08);border:1px solid rgba(168,85,247,0.25);border-radius:12px;padding:12px;">
+          <div style="font-size:11px;color:#94a3b8;font-weight:700;">🍏 macOS / OUTROS</div>
+          <div id="dl-kpi-macos" style="font-size:24px;font-weight:800;color:#c084fc;margin-top:4px;">0</div>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+        <span style="font-size:11.5px;color:#94a3b8;font-weight:700;">Filtrar Status:</span>
+        <button type="button" class="ip-filter-btn active" id="dl-status-all" onclick="window.setAppDownloadStatusFilter('all')">Todos</button>
+        <button type="button" class="ip-filter-btn" id="dl-status-active" onclick="window.setAppDownloadStatusFilter('active')">🟢 Ativos agora</button>
+        <button type="button" class="ip-filter-btn" id="dl-status-installed" onclick="window.setAppDownloadStatusFilter('installed')">🔵 Instalados</button>
+        <button type="button" class="ip-filter-btn" id="dl-status-downloaded" onclick="window.setAppDownloadStatusFilter('downloaded')">⚪ Só baixados</button>
+      </div>
+
+      <div class="table-responsive">
+        <table class="ip-table">
+          <thead>
+            <tr>
+              <th style="width:125px;">Sistema</th>
+              <th style="width:165px;">Status</th>
+              <th style="width:140px;">Origem</th>
+              <th style="width:140px;">IP</th>
+              <th style="width:185px;">Download / Última Atividade</th>
+              <th>Dispositivo (User-Agent)</th>
+            </tr>
+          </thead>
+          <tbody id="app-downloads-table-body">
+            <tr><td colspan="6" style="text-align:center;color:#94a3b8;padding:16px;">Carregando downloads do banco de dados...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Agente Autônomo Anti-Scanner & Robôs Maliciosos (PPL C11) -->
+    <section class="dashboard-box" id="scanner-agent-section" style="margin-bottom:20px;border:1px solid rgba(239,68,68,0.28);background:linear-gradient(180deg, rgba(15,23,42,0.92), rgba(15,23,42,0.78));">
+      <div class="box-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div>
+          <h2 class="box-title" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            🛡️ Agente Anti-Scanner &amp; Robôs
+            <span id="scanner-agent-badge" style="font-size:11px;padding:3px 9px;border-radius:999px;background:rgba(16,185,129,0.18);color:#34d399;border:1px solid rgba(16,185,129,0.4);">🟢 ATIVO</span>
+            <span id="scanner-agent-ppl-badge" style="font-size:10.5px;padding:2px 8px;border-radius:999px;background:rgba(56,189,248,0.14);color:#7dd3fc;border:1px solid rgba(56,189,248,0.3);">PPL shield_guard</span>
+          </h2>
+          <p style="margin:4px 0 0;font-size:12px;color:#94a3b8;">Detecta e bloqueia automaticamente scanners (/.env, /wp-admin, sqlmap, nuclei), rajadas 404 e scrapers agressivos (Meta AI, Bytespider) com escalação automática de bloco IPv6 /48.</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="btn-scanner-toggle" onclick="toggleScannerAgentEnabled()" style="padding:7px 12px;border-radius:10px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);color:#fca5a5;font-size:12px;font-weight:700;cursor:pointer;">⏸ Pausar Agente</button>
+          <button type="button" id="btn-scanner-subnet" onclick="toggleScannerAgentSubnet()" style="padding:7px 12px;border-radius:10px;border:1px solid rgba(16,185,129,0.4);background:rgba(16,185,129,0.14);color:#6ee7b7;font-size:12px;font-weight:700;cursor:pointer;">🌐 Auto-CIDR /48: ON</button>
+          <button type="button" id="btn-scanner-sensitivity" onclick="toggleScannerAgentSensitivity()" style="padding:7px 12px;border-radius:10px;border:1px solid rgba(56,189,248,0.35);background:rgba(56,189,248,0.12);color:#bae6fd;font-size:12px;font-weight:700;cursor:pointer;">🎚️ Modo: Normal</button>
+          <button type="button" id="btn-scanner-patrol" onclick="runScannerAgentPatrolNow()" style="padding:7px 12px;border-radius:10px;border:1px solid rgba(168,85,247,0.45);background:rgba(168,85,247,0.16);color:#e9d5ff;font-size:12px;font-weight:700;cursor:pointer;">🔍 Patrulhar Agora</button>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:14px 0;">
+        <div style="padding:12px 14px;border-radius:12px;background:rgba(239,68,68,0.09);border:1px solid rgba(239,68,68,0.28);">
+          <div style="font-size:11px;color:#fca5a5;font-weight:700;text-transform:uppercase;">IPs Auto-Bloqueados</div>
+          <div id="sa-kpi-blocked" style="font-size:24px;font-weight:800;color:#fff;margin-top:4px;">0</div>
+        </div>
+        <div style="padding:12px 14px;border-radius:12px;background:rgba(249,115,22,0.09);border:1px solid rgba(249,115,22,0.28);">
+          <div style="font-size:11px;color:#fdba74;font-weight:700;text-transform:uppercase;">Sub-redes /48 Bloqueadas</div>
+          <div id="sa-kpi-subnets" style="font-size:24px;font-weight:800;color:#fff;margin-top:4px;">0</div>
+        </div>
+        <div style="padding:12px 14px;border-radius:12px;background:rgba(56,189,248,0.09);border:1px solid rgba(56,189,248,0.28);">
+          <div style="font-size:11px;color:#7dd3fc;font-weight:700;text-transform:uppercase;">Ataques Barrados</div>
+          <div id="sa-kpi-stopped" style="font-size:24px;font-weight:800;color:#fff;margin-top:4px;">0</div>
+        </div>
+        <div style="padding:12px 14px;border-radius:12px;background:rgba(16,185,129,0.09);border:1px solid rgba(16,185,129,0.28);">
+          <div style="font-size:11px;color:#6ee7b7;font-weight:700;text-transform:uppercase;">Suspeitos na Janela (60s)</div>
+          <div id="sa-kpi-suspicious" style="font-size:24px;font-weight:800;color:#fff;margin-top:4px;">0</div>
+        </div>
+      </div>
+
+      <div style="overflow-x:auto;max-height:260px;overflow-y:auto;border:1px solid rgba(148,163,184,0.14);border-radius:10px;">
+        <table class="ip-table" style="margin:0;width:100%;">
+          <thead>
+            <tr>
+              <th style="width:185px;">IP / Bloco CIDR</th>
+              <th style="width:140px;">Regra</th>
+              <th>Motivo / Caminho / User-Agent</th>
+              <th style="width:130px;">Horário</th>
+              <th style="width:145px;">Ação</th>
+            </tr>
+          </thead>
+          <tbody id="scanner-agent-events-body">
+            <tr><td colspan="5" style="text-align:center;color:#94a3b8;padding:14px;">Aguardando detecções do Agente Anti-Scanner...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Relatório de IP, País e Request -->
+    <section class="dashboard-box">
+      <div class="box-header">
+        <div>
+          <h2 class="box-title">🌐 IP • País • Cliente (IP Externo) • Horário de Acesso • Request</h2>
+        </div>
+      </div>
+
+      <!-- Barra de Filtros e Busca de IPs e URLs -->
+      <div class="ip-filter-toolbar">
+        <div class="ip-filter-buttons" id="ip-filter-buttons">
+          <button type="button" class="ip-filter-btn active" data-filter="all">
+            <span>🌍 Todos os IPs</span>
+            <span class="filter-count" id="count-all">0</span>
+          </button>
+          <button type="button" class="ip-filter-btn" data-filter="online">
+            <span>🟢 Conectados Agora</span>
+            <span class="filter-count" id="count-online" style="background:#10b981;color:#020617;">0</span>
+          </button>
+          <button type="button" class="ip-filter-btn" data-filter="external">
+            <span>⚡ Rede Externa</span>
+            <span class="filter-count" id="count-external">0</span>
+          </button>
+          <button type="button" class="ip-filter-btn" data-filter="local">
+            <span>🏠 Wi-Fi / Local</span>
+            <span class="filter-count" id="count-local">0</span>
+          </button>
+          <button type="button" class="ip-filter-btn" data-filter="ipv4">
+            <span>🌐 Somente IPv4</span>
+            <span class="filter-count" id="count-ipv4">0</span>
+          </button>
+          <button type="button" class="ip-filter-btn" data-filter="ipv6">
+            <span>🟣 Somente IPv6</span>
+            <span class="filter-count" id="count-ipv6">0</span>
+          </button>
+          <button type="button" class="ip-filter-btn" data-filter="blocked" style="border-color: rgba(239, 68, 68, 0.45); color: #f87171;">
+            <span>🚫 Bloqueados</span>
+            <span class="filter-count" id="count-blocked" style="background:#ef4444;color:#fff;font-weight:800;">0</span>
+          </button>
+        </div>
+
+        <div class="ip-search-wrap">
+          <span class="ip-search-icon">🔍</span>
+          <input type="text" id="ip-search-input" class="ip-search-input" placeholder="Filtrar por IP, país, cliente, horário ou request...">
+          <button type="button" id="ip-search-clear" class="ip-search-clear" title="Limpar busca" style="display:none;">✕</button>
+        </div>
+      </div>
+
+      <div class="table-responsive">
+        <table class="ip-table">
+          <thead>
+            <tr>
+              <th>IP</th>
+              <th>País</th>
+              <th>Cliente (IP Externo)</th>
+              <th>Horário de Acesso</th>
+              <th>Request</th>
+            </tr>
+          </thead>
+          <tbody id="ip-table-body">
+            <!-- Linhas inseridas via admin.js -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Central da Niara IA: Chat Direto + Monitor de Auto-Aprendizado -->
+    <section class="dashboard-box" id="niara-admin-section" style="margin-top: 20px;">
+      <style>
+        .niara-adm-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 16px; margin-top: 12px; }
+        @media (max-width: 960px) { .niara-adm-grid { grid-template-columns: 1fr; } }
+        .niara-adm-pane { background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-height: 430px; max-height: 540px; }
+        .niara-adm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+        .niara-adm-sub { font-size: 13.5px; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 6px; }
+        .niara-adm-msgs { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 9px; padding: 10px; border-radius: 11px; background: rgba(6, 10, 20, 0.85); border: 1px solid rgba(148, 163, 184, 0.15); }
+        .niara-adm-msg { max-width: 90%; padding: 9px 13px; border-radius: 13px; font-size: 13px; line-height: 1.5; white-space: pre-line; word-break: break-word; }
+        .niara-adm-msg.agent { align-self: flex-start; background: rgba(30, 41, 59, 0.94); border: 1px solid rgba(56, 189, 248, 0.25); color: #f1f5f9; border-bottom-left-radius: 4px; }
+        .niara-adm-msg.user { align-self: flex-end; background: linear-gradient(135deg, #0284c7, #2563eb); color: #fff; border-bottom-right-radius: 4px; }
+        .niara-adm-form { display: flex; gap: 7px; align-items: center; flex-shrink: 0; }
+        .niara-adm-input { flex: 1; min-width: 0; background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(148, 163, 184, 0.3); color: #f8fafc; border-radius: 10px; padding: 9px 12px; font-size: 13.5px; outline: none; }
+        .niara-adm-input:focus { border-color: #38bdf8; }
+        .niara-adm-btn { background: linear-gradient(135deg, #06b6d4, #2563eb); border: none; color: #fff; border-radius: 10px; padding: 9px 14px; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+        .niara-adm-btn:disabled { opacity: 0.55; cursor: wait; }
+        .niara-adm-kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; flex-shrink: 0; }
+        .niara-adm-choice-box { flex-shrink: 0; background: linear-gradient(135deg, rgba(6, 182, 212, 0.14), rgba(37, 99, 235, 0.14)); border: 1px solid rgba(56, 189, 248, 0.42); border-radius: 10px; padding: 8px 11px; display: flex; flex-direction: column; gap: 7px; }
+        .niara-adm-choice-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; width: 100%; }
+        .niara-adm-choice-lbl { font-size: 11px; color: #94a3b8; font-weight: 700; }
+        .niara-adm-choice-topic { font-size: 13px; font-weight: 800; color: #e0f2fe; }
+        .niara-adm-choice-badge { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(34, 197, 94, 0.2); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.45); white-space: nowrap; }
+        .niara-choice-24h-list { display: flex; flex-direction: column; gap: 5px; max-height: 126px; overflow-y: auto; border-top: 1px solid rgba(56, 189, 248, 0.22); padding-top: 6px; }
+        .niara-choice-24h-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; font-size: 11.5px; line-height: 1.35; color: #e2e8f0; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(56, 189, 248, 0.16); border-radius: 8px; padding: 5px 8px; }
+        .niara-choice-24h-age { flex-shrink: 0; font-size: 10px; font-weight: 700; color: #38bdf8; white-space: nowrap; }
+        .niara-adm-kpi { background: rgba(30, 41, 59, 0.72); border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 10px; padding: 8px 10px; text-align: center; }
+        .niara-adm-kpi-val { font-size: 17px; font-weight: 800; color: #38bdf8; }
+        .niara-adm-kpi-lbl { font-size: 10.5px; color: #94a3b8; margin-top: 2px; }
+        .niara-adm-feed { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; padding-right: 4px; }
+        .niara-adm-fact { background: rgba(30, 41, 59, 0.72); border: 1px solid rgba(56, 189, 248, 0.18); border-radius: 10px; padding: 8px 10px; font-size: 12px; line-height: 1.45; color: #e2e8f0; }
+        .niara-adm-fact-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #38bdf8; font-weight: 700; margin-bottom: 3px; }
+      </style>
+      <div class="box-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div>
+          <h2 class="box-title">⚡ Central da Papaléguas IA — Chat Direto &amp; Auto-Aprendizado Autônomo</h2>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="ip-filter-btn" id="niara-adm-engine-badge" style="cursor:default;">⚡ Motor PPL-AI Q4_0</span>
+          <button type="button" class="ip-filter-btn" id="niara-adm-auto-btn" onclick="window.triggerPapaleguasAutoStudy()" title="Deixar a Papaléguas IA escolher sozinha um novo tema e pesquisar agora">🎲 Escolher Tema Agora</button>
+          <button type="button" class="ip-filter-btn" onclick="window.runAdminAiTrain()" id="niara-btn-run-train" title="Higienizar memória e destilar dataset limpo">🧠 Treinar &amp; Higienizar</button>
+          <button type="button" class="ip-filter-btn" onclick="window.loadNiaraAdminKnowledge()" title="Atualizar aprendizado">🔄 Atualizar Memória</button>
+        </div>
+      </div>
+
+      <div id="niara-smart-params-bar" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:10px 0 6px;padding:9px 12px;border-radius:11px;background:rgba(15,23,42,0.72);border:1px solid rgba(56,189,248,0.22);font-size:12px;color:#cbd5e1;">
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+          <span>⚡ <strong>Motor:</strong> <span style="color:#38bdf8;">0.5B Q8_0 (Q8_ACTIVE)</span></span>
+          <span>🚀 <strong>Velocidade:</strong> <strong id="niara-sp-tps" style="color:#4ade80;">-- tok/s</strong></span>
+          <span>🧮 <strong>Simbólico Exato:</strong> <strong id="niara-sp-sym" style="color:#fbbf24;">0</strong></span>
+          <span>🛡️ <strong>Loops bloqueados:</strong> <strong id="niara-sp-loops" style="color:#c084fc;">0</strong></span>
+          <span>🎯 <strong>Rigor RAG:</strong> <strong id="niara-sp-rag" style="color:#38bdf8;">0.42</strong></span>
+        </div>
+        <span id="niara-train-status" style="font-size:11.5px;color:#94a3b8;">Pronto</span>
+      </div>
+
+      <div class="niara-adm-grid">
+        <!-- Coluna 1: Chat Direto com a Papaléguas IA -->
+        <div class="niara-adm-pane">
+          <div class="niara-adm-head">
+            <span class="niara-adm-sub">💬 Conversar com a Papaléguas IA</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="ip-filter-btn" id="niara-adm-btn-bots" style="padding:3px 9px;font-size:11.5px;" title="Pedir relatório dos robôs que acessam o site">🤖 Ver Robôs</button>
+              <button type="button" class="ip-filter-btn" id="niara-adm-clear" style="padding:3px 9px;font-size:11.5px;">🗑️ Limpar</button>
+            </div>
+          </div>
+          <div class="niara-adm-msgs" id="niara-adm-msgs">
+            <div class="niara-adm-msg agent">Olá, Admin! ⚡ Sou a <strong>Papaléguas IA</strong> rodando nativamente na linguagem PPL (<strong>0.5B Q8_0 • Q8_ACTIVE</strong>) com raciocínio simbólico exato e memória <code>.pplmem</code>. Converse comigo ou acompanhe minha telemetria ao lado!</div>
+          </div>
+          <form class="niara-adm-form" id="niara-adm-chat-form" autocomplete="off">
+            <input type="text" class="niara-adm-input" id="niara-adm-chat-input" placeholder="Converse com a Papaléguas IA aqui no painel..." maxlength="600" />
+            <button type="submit" class="niara-adm-btn" id="niara-adm-chat-send">Enviar</button>
+          </form>
+        </div>
+
+        <!-- Coluna 2: Monitor de Auto-Aprendizado -->
+        <div class="niara-adm-pane">
+          <div class="niara-adm-head">
+            <span class="niara-adm-sub">📚 O que a Papaléguas IA está pesquisando (modo contínuo 24/7)</span>
+          </div>
+          <div class="niara-adm-kpis">
+            <div class="niara-adm-kpi">
+              <div class="niara-adm-kpi-val" id="niara-kpi-entries">0</div>
+              <div class="niara-adm-kpi-lbl" id="niara-kpi-entries-lbl">Fatos na Memória</div>
+            </div>
+            <div class="niara-adm-kpi">
+              <div class="niara-adm-kpi-val" id="niara-kpi-cycles">0</div>
+              <div class="niara-adm-kpi-lbl">Ciclos de Estudo</div>
+            </div>
+          </div>
+          <div class="niara-adm-choice-box" id="niara-adm-choice-box">
+            <div class="niara-adm-choice-top">
+              <div>
+                <div class="niara-adm-choice-lbl">🎯 Última escolha de pesquisa da Papaléguas IA <span style="color:#38bdf8;">(últimas 24h)</span>:</div>
+                <div class="niara-adm-choice-topic" id="niara-kpi-last">Aguardando próximo ciclo...</div>
+              </div>
+              <span class="niara-adm-choice-badge" id="niara-kpi-choice-badge">🕒 Últimas 24h</span>
+            </div>
+            <div class="niara-choice-24h-list" id="niara-choice-24h-list" style="display:none;"></div>
+          </div>
+          <form class="niara-adm-form" id="niara-adm-learn-form" autocomplete="off">
+            <input type="text" class="niara-adm-input" id="niara-adm-learn-input" placeholder="Sugira um tema OU cole uma URL (https://...) para Scraper PPL..." maxlength="300" />
+            <button type="submit" class="niara-adm-btn" id="niara-adm-learn-btn">🔍 Estudar / Scraper</button>
+          </form>
+          <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;">
+            <button type="button" class="ip-filter-btn active" id="niara-tab-mem" onclick="window.setNiaraAdmFeedTab('mem')" style="padding:4px 10px;font-size:11.5px;">📚 Memória (.pplmem)</button>
+            <button type="button" class="ip-filter-btn" id="niara-tab-log" onclick="window.setNiaraAdmFeedTab('log')" style="padding:4px 10px;font-size:11.5px;">🕷️ Log de Extrações</button>
+          </div>
+          <div class="niara-adm-feed" id="niara-adm-knowledge-feed">
+            <div style="text-align:center;color:#94a3b8;padding:18px;font-size:12.5px;">Carregando memória da Papaléguas IA...</div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- HD Externo Plug & Play + Compactador Nativo PPLZ (RAM, Cache L3 & Disco) -->
+    <section class="dashboard-box" id="external-storage-section" style="margin-top: 20px;">
+      <div class="box-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h2 class="box-title">💾 HD Externo (Plug &amp; Play) + Compactador PPLZ</h2>
+          <span id="ext-hd-status-badge" style="font-size:11.5px;padding:3px 10px;border-radius:999px;background:rgba(148,163,184,0.16);border:1px solid rgba(148,163,184,0.35);color:#cbd5e1;font-weight:600;">Verificando discos...</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="ip-filter-btn" id="btn-ext-hd-scan" onclick="window.scanExternalHd()">🔍 Detectar HD</button>
+          <button type="button" class="ip-filter-btn active" id="btn-ext-hd-sync" onclick="window.syncExternalHdNow()">⚡ Compactar &amp; Sincronizar (PPLZ)</button>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-top:12px;">
+        <div style="background:rgba(15,23,42,0.62);border:1px solid rgba(56,189,248,0.22);border-radius:12px;padding:12px 14px;">
+          <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.4px;">💿 Armazenamento Ativo</div>
+          <div id="ext-hd-space-val" style="font-size:19px;font-weight:700;color:#38bdf8;margin-top:4px;">--</div>
+          <div id="ext-hd-space-sub" style="font-size:11.5px;color:#cbd5e1;margin-top:3px;">SSD interno + pronto para HD USB</div>
+        </div>
+        <div style="background:rgba(15,23,42,0.62);border:1px solid rgba(16,185,129,0.22);border-radius:12px;padding:12px 14px;">
+          <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.4px;">⚡ Cache RAM PPLZ (C11)</div>
+          <div id="ext-hd-ram-val" style="font-size:19px;font-weight:700;color:#34d399;margin-top:4px;">--</div>
+          <div id="ext-hd-ram-sub" style="font-size:11.5px;color:#cbd5e1;margin-top:3px;">Compactação off-heap em tempo real</div>
+        </div>
+        <div style="background:rgba(15,23,42,0.62);border:1px solid rgba(168,85,247,0.24);border-radius:12px;padding:12px 14px;">
+          <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.4px;">🗄️ Cache L3 Disco (.pplz)</div>
+          <div id="ext-hd-l3-val" style="font-size:19px;font-weight:700;color:#c084fc;margin-top:4px;">--</div>
+          <div id="ext-hd-l3-sub" style="font-size:11.5px;color:#cbd5e1;margin-top:3px;">Aguardando entradas pesadas (&gt;= 16 KB)</div>
+        </div>
+        <div style="background:rgba(15,23,42,0.62);border:1px solid rgba(251,191,36,0.24);border-radius:12px;padding:12px 14px;">
+          <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.4px;">📦 Economia PPLZ em Disco</div>
+          <div id="ext-hd-sync-val" style="font-size:19px;font-weight:700;color:#fbbf24;margin-top:4px;">--</div>
+          <div id="ext-hd-sync-sub" style="font-size:11.5px;color:#cbd5e1;margin-top:3px;">Memória IA, Índice Rust &amp; Backups</div>
+        </div>
+      </div>
+
+      <div id="ext-hd-paths-info" style="margin-top:12px;padding:10px 12px;border-radius:10px;background:rgba(2,6,23,0.55);border:1px solid rgba(148,163,184,0.18);font-size:12px;color:#cbd5e1;line-height:1.55;">
+        Carregando caminhos ativos de armazenamento...
+      </div>
+
+      <div id="ext-hd-drives-list" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;"></div>
+
+      <form id="ext-hd-select-form" onsubmit="event.preventDefault(); window.selectExternalHdPath();" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;">
+        <input type="text" id="ext-hd-custom-path" class="niara-adm-input" style="flex:1;min-width:240px;" placeholder="Caminho manual do HD Externo (ex: /media/usuario/HD_2TB) ou clique em Automático" maxlength="300" />
+        <button type="submit" class="niara-adm-btn">💾 Usar Pasta / HD</button>
+        <button type="button" class="ip-filter-btn" onclick="window.selectExternalHdPath('auto')">🔄 Plug &amp; Play Automático</button>
+      </form>
+    </section>
+
+    <!-- Monitor da Rede de Mini Neurônios Multiplataforma (Zero Coleta Privada / Zero Background) -->
+    <section class="dashboard-box" id="apk-ai-telemetry-section" style="margin-top: 20px; border: 1px solid rgba(56, 189, 248, 0.28);">
+      <div class="box-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div>
+          <h2 class="box-title">🧠 Rede de Mini Neurônios (Linux, Windows, Android &amp; iOS) → Niara</h2>
+          <p style="margin:4px 0 0;font-size:12px;color:#94a3b8;">Coleta privada do APK desativada (Zero Rastros). Cada app roda sua própria IA local e só processa tarefas públicas com quórum anti-envenenamento quando aberto e ocioso.</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="ip-filter-btn active" id="apk-ai-filter-all" onclick="window.setApkAiFilter('all')">📋 Todos</button>
+          <button type="button" class="ip-filter-btn" id="apk-ai-filter-edge_cpu" onclick="window.setApkAiFilter('edge_cpu')">⚡ Tarefas Públicas</button>
+          <button type="button" class="ip-filter-btn" onclick="window.loadApkAiTelemetry()" title="Atualizar rede de mini neurônios">🔄 Atualizar</button>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:12px 0;">
+        <div style="background:rgba(15,23,42,0.65);border:1px solid rgba(34,197,94,0.35);border-radius:12px;padding:11px 13px;">
+          <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;">🟢 Mini Neurônios Online</div>
+          <div id="apk-ai-kpi-online" style="font-size:21px;font-weight:800;color:#22c55e;margin-top:3px;">0 / 0</div>
+        </div>
+        <div style="background:rgba(15,23,42,0.65);border:1px solid rgba(56,189,248,0.22);border-radius:12px;padding:11px 13px;">
+          <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;">⚡ Tarefas Concluídas</div>
+          <div id="apk-ai-kpi-events" style="font-size:21px;font-weight:800;color:#38bdf8;margin-top:3px;">0</div>
+        </div>
+        <div style="background:rgba(15,23,42,0.65);border:1px solid rgba(34,197,94,0.25);border-radius:12px;padding:11px 13px;">
+          <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;">🧠 Blocos no .pplmem</div>
+          <div id="apk-ai-kpi-blocks" style="font-size:21px;font-weight:800;color:#4ade80;margin-top:3px;">0</div>
+        </div>
+        <div style="background:rgba(15,23,42,0.65);border:1px solid rgba(168,85,247,0.25);border-radius:12px;padding:11px 13px;">
+          <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;">🔍 SimHash / Quórum</div>
+          <div id="apk-ai-kpi-links" style="font-size:21px;font-weight:800;color:#c084fc;margin-top:3px;">0</div>
+        </div>
+        <div style="background:rgba(15,23,42,0.65);border:1px solid rgba(251,191,36,0.25);border-radius:12px;padding:11px 13px;">
+          <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;">📚 SFT Aprovados</div>
+          <div id="apk-ai-kpi-optin" style="font-size:21px;font-weight:800;color:#fbbf24;margin-top:3px;">0 / 0</div>
+        </div>
+      </div>
+
+      <div id="apk-ai-langs-bar" style="font-size:12px;color:#cbd5e1;margin-bottom:10px;">Coleta privada do APK desativada • Monitorando apenas Mini Neurônios públicos (/api/ai-grid)...</div>
+
+      <!-- Tabela ao vivo de dispositivos Mini Neurônios conectados -->
+      <div style="margin-bottom:14px;background:rgba(15,23,42,0.55);border:1px solid rgba(34,197,94,0.25);border-radius:12px;padding:10px 12px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <strong style="font-size:13px;color:#86efac;">🧠 Dispositivos Mini Neurônios Ativos (Apenas App Aberto e Ocioso)</strong>
+          <span id="apk-edge-devices-meta" style="font-size:11.5px;color:#94a3b8;">Carregando...</span>
+        </div>
+        <div class="table-responsive">
+          <table class="ip-table">
+            <thead>
+              <tr>
+                <th style="width:110px;">Status</th>
+                <th>Aparelho / ID / IP</th>
+                <th style="width:85px;">CPU</th>
+                <th style="width:145px;">Bateria &amp; Rede</th>
+                <th style="width:80px;">Tarefas</th>
+                <th style="width:90px;">CPU Doada</th>
+                <th style="width:95px;">Atividade</th>
+              </tr>
+            </thead>
+            <tbody id="apk-edge-devices-tbody">
+              <tr><td colspan="7" style="text-align:center;color:#94a3b8;padding:12px;">Verificando aparelhos conectados...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="table-responsive">
+        <table class="ip-table">
+          <thead>
+            <tr>
+              <th style="width:95px;">Hora</th>
+              <th style="width:95px;">Tipo</th>
+              <th style="width:90px;">País / Idioma</th>
+              <th>Conteúdo / Tema Coletado</th>
+              <th style="width:150px;">Motor &amp; Aprendizado</th>
+              <th style="width:120px;">Status</th>
+            </tr>
+          </thead>
+          <tbody id="apk-ai-telemetry-tbody">
+            <tr><td colspan="6" style="text-align:center;color:#94a3b8;padding:16px;">Nenhuma coleta do APK registrada ainda.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Modal de Confirmação para Zerar Dados -->
+  <div class="modal-backdrop" id="modal-clear-data" style="display: none;">
+    <div class="modal-dialog">
+      <div class="modal-icon-wrap danger">
+        <span>⚠️</span>
+      </div>
+      <h2 class="modal-title">Zerar Todos os Dados e Logs?</h2>
+      <p class="modal-text">
+        Esta ação irá <b>excluir permanentemente</b> todo o histórico de acessos, estatísticas de IPs, contadores de visitas, requisições gravadas e arquivos de log.
+      </p>
+      <div class="modal-warning-box">
+        <b>🚨 Atenção:</b> Todos os contadores e listas voltarão imediatamente para <b>ZERO (0)</b>. Esta operação não pode ser revertida.
+      </div>
+      <div class="modal-buttons">
+        <button type="button" class="btn-modal-cancel" onclick="closeClearModal()">Cancelar</button>
+        <button type="button" class="btn-modal-danger" id="btn-confirm-clear" onclick="executeClearAllData()">
+          🗑️ Sim, Zerar Tudo (Começar do 0)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Notificação Flutuante Toast -->
+  <div id="admin-toast" class="admin-toast" style="display: none;"></div>
+
+  <!-- Modal Janela Expandida de Relatório e Requisições do IP -->
+  <div class="ip-window-backdrop" id="modal-ip-window" style="display: none;" onclick="window.handleIpWindowBackdropClick(event)">
+    <div class="ip-window-dialog" id="modal-ip-window-dialog">
+      <!-- Conteúdo montado dinamicamente via renderIpWindow() em papaleguas/admin.js -->
+    </div>
+  </div>
+
+  <!-- Dock Flutuante Minimizado do IP -->
+  <div class="ip-minimized-dock" id="ip-minimized-dock" style="display: none;">
+    <div class="ip-min-dock-body" onclick="window.restoreIpWindow()" title="Clique para reabrir a janela expandida">
+      <span class="ip-min-pulse"></span>
+      <span class="ip-min-icon">📡</span>
+      <div class="ip-min-info">
+        <span class="ip-min-title" id="ip-min-title">IP: --</span>
+        <span class="ip-min-subtitle" id="ip-min-subtitle">-- requisições</span>
+      </div>
+      <button type="button" class="btn-min-restore" onclick="event.stopPropagation(); window.restoreIpWindow()" title="Maximizar / Expandir Janela">
+        🗖 Expandir
+      </button>
+    </div>
+    <button type="button" class="btn-min-close" onclick="window.closeIpWindow()" title="Fechar">✕</button>
+  </div>
+
+  <footer class="admin-footer">
+    Papaléguas Inteligência e Mídia • Monitoramento Ativo com Geolocalização
+  </footer>
+
+  <script src="/papaleguas/admin.js?v=edge3"></script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+@policy(max_loops=200, no_network=true, zero_traces=true)
+
+// Módulo nativo PPL: Classificação de Intenção do Agente do Site + Políticas Adaptativas de Cache LRU
+
+export fn is_feedback_message(text: str) -> bool {
+  let s: str = str.trim(str.fold_diacritics(text));
+  if str.is_empty(s) {
+    return false;
+  }
+  if str.contains_ci(s, "feedback") or str.contains_ci(s, "melhor") or str.contains_ci(s, "sugest") {
+    return true;
+  }
+  if str.contains_ci(s, "bug") or str.contains_ci(s, "erro") or str.contains_ci(s, "trava") or str.contains_ci(s, "lento") or str.contains_ci(s, "quebr") or str.contains_ci(s, "corrig") {
+    return true;
+  }
+  if str.contains_ci(s, "falta") or str.contains_ci(s, "poderia") or str.contains_ci(s, "gostei") or str.contains_ci(s, "ador") or str.contains_ci(s, "ruim") or str.contains_ci(s, "problema") {
+    return true;
+  }
+  if str.contains_ci(s, "ideia") or str.contains_ci(s, "recurso") or str.contains_ci(s, "funcionalidade") or str.contains_ci(s, "critica") or str.contains_ci(s, "elogio") {
+    return true;
+  }
+  if str.contains_ci(s, "nota") or str.contains_ci(s, "avali") or str.contains_ci(s, "recomendo") or str.contains_ci(s, "parabens") {
+    return true;
+  }
+  return false;
+}
+
+export fn classify_agent_intent(message: str) -> u64 {
+  // 1=bot_api, 2=ppl_engine, 3=music_dj, 4=movies_cast,
+  // 5=baixatube, 6=feedback, 7=privacy_tor, 0=general
+  let s: str = str.trim(str.fold_diacritics(message));
+  if str.is_empty(s) {
+    return 0;
+  }
+  if str.contains_ci(s, "robo") or str.contains_ci(s, "bot") or str.contains_ci(s, "api") or str.contains_ci(s, "endpoint") or str.contains_ci(s, "crawler") or str.contains_ci(s, "agente externo") or str.contains_ci(s, "protocolo") {
+    return 1;
+  }
+  if str.contains_ci(s, "ppl") or str.contains_ci(s, "motor") or str.contains_ci(s, "linguagem") or str.contains_ci(s, "velocidade") or str.contains_ci(s, "rapido") or str.contains_ci(s, "wasm") or str.contains_ci(s, "c11") {
+    return 2;
+  }
+  if str.contains_ci(s, "musica") or str.contains_ci(s, "playlist") or str.contains_ci(s, "dj") or str.contains_ci(s, "som") or str.contains_ci(s, "spotify") or str.contains_ci(s, "audio") {
+    return 3;
+  }
+  if str.contains_ci(s, "filme") or str.contains_ci(s, "cinema") or str.contains_ci(s, "serie") or str.contains_ci(s, "tv") or str.contains_ci(s, "cast") or str.contains_ci(s, "chromecast") {
+    return 4;
+  }
+  if str.contains_ci(s, "baixatube") or str.contains_ci(s, "video") or str.contains_ci(s, "youtube") or str.contains_ci(s, "baixar") or str.contains_ci(s, "mp4") or str.contains_ci(s, "mp3") {
+    return 5;
+  }
+  if str.contains_ci(s, "tor") or str.contains_ci(s, "onion") or str.contains_ci(s, "privacidade") or str.contains_ci(s, "adblock") or str.contains_ci(s, "rastreamento") {
+    return 7;
+  }
+  if is_feedback_message(s) {
+    return 6;
+  }
+  return 0;
+}
+
+// --- Funções numéricas puras (compiladas também para WebAssembly .ppl.wasm) ---
+
+export fn compute_effective_cache_max(base_max: u64, pressure_pct: u64) -> u64 {
+  if base_max <= 10 {
+    return max_u64(base_max, 1);
+  }
+  if pressure_pct >= 90 {
+    return max_u64(base_max / 4, 10);
+  }
+  if pressure_pct >= 75 {
+    return max_u64(base_max / 2, 10);
+  }
+  if pressure_pct >= 60 {
+    return max_u64((base_max * 3) / 4, 10);
+  }
+  return base_max;
+}
+
+export fn score_cache_eviction_priority(
+  age_ms: u64,
+  ttl_ms: u64,
+  hit_count: u64,
+  pressure_pct: u64
+) -> u64 {
+  // Maior valor = maior prioridade de remoção (eviction)
+  if ttl_ms > 0 and age_ms >= ttl_ms {
+    return 1000;
+  }
+  let age_ratio: u64 = 0;
+  if ttl_ms > 0 {
+    age_ratio = math.pct_u64(age_ms, ttl_ms);
+  }
+  let score: u64 = age_ratio * 6 + pressure_pct * 2;
+  let hit_bonus: u64 = min_u64(hit_count * 25, 300);
+  if score > hit_bonus {
+    score -= hit_bonus;
+  } else {
+    score = 0;
+  }
+  return clamp_u64(score, 0, 1000);
+}

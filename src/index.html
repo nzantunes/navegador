@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <script>
+    (function () {
+      try {
+        var qs = String((window.location && window.location.search) || '');
+        if (window.PapaleguasAndroid || /[?&]native_apk=1\b/i.test(qs)) {
+          document.documentElement.classList.add('pl-native-apk', 'pl-installed-app');
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <title>Papaléguas — Baixar Vídeo do YouTube, Assistir Sem Propaganda, Filmes Online e Música Online</title>
+  <meta name="description" content="Baixar vídeo do YouTube em MP4 e MP3 grátis, assistir vídeo no YouTube sem propaganda em segundo plano, assistir filmes online completos dublados HD e ouvir música online sem anúncios no Papaléguas.">
+  <meta name="keywords" content="baixar video no youtube, baixar video do youtube, assistir video youtube sem propaganda, youtube sem propaganda, assistir filmes online, filmes online gratis, musica online, ouvir musica online gratis, google trends brasil, papaleguas, baixatube">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <link rel="canonical" href="https://papaleguas.app/">
+  <meta name="google-site-verification" content="SJH0DPmzrPqP6IQsWjyW-z1b_rAyECfY8s3XKWeyiD0" />
+  <meta name="google-site-verification" content="google4acffdc77e16ecda" />
+  <!-- Google tag (gtag.js): carregamento adiado (1ª interação ou 7s após o load) para não travar a thread principal -->
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-3PPDLGKC46');
+    (function () {
+      var done = false;
+      var evs = ['touchstart', 'pointerdown', 'scroll', 'keydown', 'mousemove'];
+      function addScript(src, cors) {
+        var s = document.createElement('script');
+        s.async = true;
+        s.src = src;
+        if (cors) s.crossOrigin = 'anonymous';
+        document.head.appendChild(s);
+      }
+      function loadThirdParty() {
+        if (done) return;
+        done = true;
+        evs.forEach(function (e) { window.removeEventListener(e, loadThirdParty, { passive: true }); });
+        addScript('https://www.googletagmanager.com/gtag/js?id=G-3PPDLGKC46', false);
+      }
+      evs.forEach(function (e) { window.addEventListener(e, loadThirdParty, { passive: true }); });
+      window.addEventListener('load', function () { setTimeout(loadThirdParty, 7000); });
+    })();
+  </script>
+  <!-- OpenGraph Padrão para Redes Sociais e WhatsApp -->
+  <meta property="og:site_name" content="Papaléguas">
+  <meta property="og:title" content="Papaléguas — Baixar Vídeo do YouTube, Assistir Sem Propaganda, Filmes Online e Música Online">
+  <meta property="og:description" content="Baixar vídeo do YouTube em MP4 e MP3 grátis, assistir vídeo no YouTube sem propaganda, assistir filmes online completos dublados e ouvir música online sem anúncios.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://papaleguas.app/">
+  <meta property="og:image" content="https://papaleguas.app/og-banner.jpg">
+  <meta property="og:image:secure_url" content="https://papaleguas.app/og-banner.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Papaléguas — Baixar Vídeo do YouTube, Assistir Sem Propaganda, Filmes Online e Música Online">
+  <meta name="twitter:description" content="Baixar vídeo do YouTube em MP4 e MP3 grátis, assistir vídeo no YouTube sem propaganda, assistir filmes online completos dublados e ouvir música online sem anúncios.">
+  <meta name="twitter:image" content="https://papaleguas.app/og-banner.jpg">
+  <meta name="theme-color" content="#0b0d14">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Papaléguas">
+  <meta name="ngrok-skip-browser-warning" content="1">
+  <meta name="papaleguas-version" content="2026.11.18-v151">
+  <!-- Feeds de Sindicatura Automática para Robôs, Agentes e Canais -->
+  <link rel="alternate" type="application/rss+xml" title="Papaléguas BaixaTube RSS Feed" href="https://papaleguas.app/feed.xml">
+  <link rel="alternate" type="application/feed+json" title="Papaléguas BaixaTube JSON Feed" href="https://papaleguas.app/feed.json">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=4">
+  <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png?v=4">
+  <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png?v=4">
+  <link rel="apple-touch-icon" sizes="512x512" href="/icon-512.png?v=4">
+  <script>
+    try {
+      document.cookie = 'ngrok-skip-browser-warning=1; path=/; max-age=31536000; SameSite=Lax';
+      document.cookie = 'ngrok-skip-browser-warning=true; path=/; max-age=31536000; SameSite=Lax';
+    } catch (e) {}
+  </script>
+
+  <script>
+    (function () {
+      if (window.self !== window.top) {
+        try { document.documentElement.style.display = 'none'; } catch (e) {}
+        return;
+      }
+      var ua = navigator.userAgent || '';
+      var uaMobile = !!(navigator.userAgentData && navigator.userAgentData.mobile);
+      var isElectron = /Electron/i.test(ua);
+
+      try {
+        if (window.history && typeof window.history.replaceState === 'function' && !isElectron) {
+          var p = (window.location && window.location.pathname || '').toLowerCase();
+          if (p !== '/' && p !== '/index.html') {
+            if (/(?:^|\/)(?:home|inicio|menu)(?:[/?#]|$)/i.test(p)) {
+              window.history.replaceState(null, '', '/');
+            }
+          }
+        }
+      } catch (e) {}
+
+      // Limpa bloqueio legado para que o instalador e botão de download apareçam sempre
+      try {
+        localStorage.removeItem('papaleguas_app_installed');
+        sessionStorage.removeItem('papaleguas_app_installed');
+        document.cookie = 'papaleguas_app_installed=; path=/; max-age=0';
+      } catch (e) {}
+
+      var standalone = (window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: minimal-ui)').matches)) || window.navigator.standalone === true;
+      var host = (location.hostname || '').toLowerCase();
+      var isPhone = !isElectron && (uaMobile || /Android|iPhone|iPod|iPad|Mobile|Opera Mini|IEMobile|webOS|BlackBerry/i.test(ua) || (window.matchMedia && window.matchMedia('(max-width: 900px)').matches) || Math.min(screen.width || 1200, window.innerWidth || 1200) <= 900);
+      var root = document.documentElement;
+      root.classList.add(isPhone ? 'client-phone' : 'client-pc');
+      root.classList.add(isElectron ? 'client-electron' : 'client-hosted');
+      if (standalone) {
+        root.classList.add('client-standalone');
+      }
+      var curPath = (window.location && window.location.pathname || '').toLowerCase();
+      if (/^\/(?:musicas?|music|filmes?)(?:\/|$)/i.test(curPath) || curPath.endsWith('/musica.html')) {
+        root.classList.add('portal-media-clean');
+      }
+
+      if (typeof onTunnel !== 'undefined' && onTunnel) root.classList.add('client-on-tunnel');
+
+      if (isPhone) {
+        var isLandscape = (window.innerWidth > window.innerHeight) || (screen.orientation && String(screen.orientation.type || '').indexOf('landscape') !== -1) || (Math.abs(window.orientation || 0) === 90);
+        if (isLandscape && window.innerHeight <= 640) {
+          root.classList.add('phone-landscape-fs');
+        }
+      }
+    })();
+  </script>
+  <style>
+    html,body{margin:0;padding:0;background:#0b0d14;color:#f1f5f9;font-family:Outfit,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;height:100%;overflow:hidden}
+    .browser-container{display:flex;flex-direction:column;height:100vh;width:100vw;background:#0b0d14}
+    .browser-header,.browser-toolbar{display:flex;align-items:center;background:#111522}
+    .webviews-container{flex:1;position:relative;min-height:0;background:#060913}
+    .hidden,[hidden]{display:none!important}
+    html.portal-media-clean .quick-shortcuts-bar,body.portal-media-clean .quick-shortcuts-bar{display:none!important}
+  </style>
+  <link rel="stylesheet" href="/styles.css?v=66" fetchpriority="high">
+  <link rel="dns-prefetch" href="https://fonts.googleapis.com">
+  <link rel="dns-prefetch" href="https://fonts.gstatic.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap"></noscript>
+  <script defer src="/hybrid-bridge.js?v=118"></script>
+  <script src="/ppl-i18n.js" defer></script>
+</head>
+<body>
+  <!-- Barra de progresso de navegação e carregamento de links -->
+  <div class="top-nav-progress-bar" id="top-nav-progress-bar" aria-hidden="true"></div>
+  <!-- Botão flutuante de loading ao clicar em qualquer link até a página abrir -->
+  <button type="button" class="link-loading-btn" id="link-loading-btn" title="Carregando página (toque para cancelar)" hidden>
+    <span class="link-loading-spinner" aria-hidden="true"></span>
+    <span class="link-loading-text-wrap">
+      <span class="link-loading-label" id="link-loading-label">Carregando página…</span>
+      <span class="link-loading-host" id="link-loading-host"></span>
+    </span>
+    <span class="link-loading-cancel" aria-hidden="true">✕</span>
+  </button>
+  <!-- OVERLAY DE VOZ -->
+  <div id="voice-overlay" class="voice-overlay" style="display: none;">
+    <div class="voice-overlay-content">
+      <div class="mic-icon-large" id="mic-icon-large">🎙️</div>
+      <h2 id="voice-overlay-text">Estou te ouvindo...</h2>
+      <p id="voice-overlay-sub">Fale seu comando. Detectarei automaticamente quando você terminar.</p>
+      <div style="margin: 18px auto 8px auto; width: 260px; height: 8px; background: rgba(255,255,255,0.08); border-radius: 6px; overflow: hidden;">
+        <div id="voice-meter-bar" style="width: 0%; height: 100%; background: linear-gradient(90deg, var(--accent), var(--priv-green)); transition: width 0.05s ease; border-radius: 6px;"></div>
+      </div>
+      <div id="voice-volume-hint" style="font-size: 13px; color: var(--text-muted); margin-bottom: 20px;">Aguardando sua voz...</div>
+      <div style="display: flex; gap: 12px; justify-content: center;">
+        <button id="btn-voice-finish" class="voice-action-btn voice-confirm">Concluir e Enviar</button>
+        <button id="btn-voice-cancel" class="voice-action-btn voice-cancel">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="browser-container">
+
+    <!-- HEADER: Tabs + Window Controls -->
+    <header class="browser-header">
+      <div class="private-mode-pill" id="private-mode-pill" title="Modo Privado Ativo">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span>Privado</span>
+      </div>
+      <div class="tabs-container" id="tabs-container"></div>
+      <button class="new-tab-btn" id="new-tab-btn" title="Nova Aba">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <button type="button" class="close-all-tabs-btn" id="btn-close-all-tabs" title="Fechar todas as abas abertas" hidden>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <span id="btn-close-all-tabs-label">Fechar abas</span>
+      </button>
+      <button type="button" class="install-app-btn header-install-app-btn" id="btn-install-app" title="Baixar e Instalar App no Celular com ícone Papaléguas">
+        <img class="papaleguas-btn-icon" src="icon-192.png" alt="Papaléguas" onerror="this.onerror=null;this.src='papaleguas_icon.png';" />
+        <span id="install-app-label">Baixar App</span>
+      </button>
+      <div class="header-status-area">
+        <div class="tor-badge" id="tor-badge" role="button" tabindex="0" title="Status PPL-PQC / Tor • Clique para gerenciar ou ativar rede Tor">
+          <span class="status-dot online" id="status-dot"></span>
+          <span class="badge-text" id="badge-text">⚛️ PPL-PQC: Ativo</span>
+        </div>
+        <button type="button" class="cf-badge cf-connecting" id="cf-badge" title="Túnel Cloudflare" style="display:none;">
+          <span class="status-dot pulse" id="cf-status-dot"></span>
+          <span class="badge-text" id="cf-badge-text">Cloudflare...</span>
+        </button>
+        <div class="ads-counter-pill" id="ads-counter-pill" title="Rastreadores bloqueados nesta sessão">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+          <span id="ads-blocked-count">0</span>
+        </div>
+        <div class="window-controls">
+          <button class="win-btn win-min" id="btn-win-min" title="Minimizar">
+            <svg width="11" height="11" viewBox="0 0 12 12"><rect y="5.5" width="12" height="1.5" fill="currentColor"/></svg>
+          </button>
+          <button class="win-btn win-max" id="btn-win-max" title="Maximizar / Restaurar">
+            <svg width="11" height="11" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+          </button>
+          <button class="win-btn win-close" id="btn-win-close" title="Fechar">
+            <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 2L10 10M10 2L2 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- TOOLBAR: Nav + Address Bar + Actions -->
+    <nav class="browser-toolbar">
+      <div class="nav-controls">
+        <button class="nav-btn" id="btn-back" title="Voltar" disabled>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <button class="nav-btn" id="btn-forward" title="Avancar" disabled>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+        <button class="nav-btn" id="btn-reload" title="Recarregar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+        </button>
+        <button class="nav-btn" id="btn-home" title="Inicio">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        </button>
+      </div>
+
+      <div class="address-bar-wrap" id="address-bar-wrap">
+      <div class="address-bar-container" id="address-bar-container">
+        <div class="security-badge" id="security-badge" title="Status de Privacidade">
+          <svg class="security-icon" id="security-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          </svg>
+        </div>
+        <input type="text" id="url-input" class="url-input"
+          placeholder="Pesquise com privacidade ou acesse um site..."
+          spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" aria-autocomplete="none" data-form-type="other" data-lpignore="true" data-1p-ignore="true" />
+        <span class="url-loading-chip" id="url-loading-chip" hidden>
+          <span class="url-loading-spin"></span>
+          <span class="url-loading-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span id="url-loading-chip-text">Tor</span>
+        </span>
+        <button type="button" class="url-clear-btn" id="btn-clear-search" title="Limpar pesquisa" hidden>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+        <button class="mic-btn" id="btn-mic" title="Comando de Voz">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+            <line x1="12" y1="19" x2="12" y2="23"></line>
+            <line x1="8" y1="23" x2="16" y2="23"></line>
+          </svg>
+        </button>
+        <button class="go-btn" id="btn-go" title="Ir">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+        </button>
+        <button class="bookmark-btn" id="btn-open-page-player" title="Abrir vídeo desta página no Player Papaléguas">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+        </button>
+        <button class="bookmark-btn" id="btn-reader-mode" title="Modo Leitura Limpo (Sem anúncios / distrações)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg>
+        </button>
+        <button class="bookmark-btn" id="btn-bookmark" title="Adicionar Favorito">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" id="bookmark-icon"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+        </button>
+        <button class="bookmark-btn" id="btn-open-external" title="Abrir página em nova aba">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+        </button>
+      </div>
+      <div class="url-suggest-panel" id="url-suggest-panel" style="display:none !important;" hidden>
+        <div class="url-suggest-list" id="url-suggest-list"></div>
+        <div class="url-suggest-status" id="url-suggest-status" hidden></div>
+      </div>
+      </div>
+
+      <div class="toolbar-actions">
+        <button class="icon-action-btn chat-ia-btn" id="btn-chat-ia" title="Chat Papaléguas IA (Offline no Celular)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+          <span>IA</span>
+        </button>
+        <button class="icon-action-btn spotify-btn" id="btn-spotify" title="Músicas">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="music-btn-icon">
+            <path d="M9 18V5l12-2v13"></path>
+            <circle cx="6" cy="18" r="3" fill="currentColor"></circle>
+            <circle cx="18" cy="16" r="3" fill="currentColor"></circle>
+          </svg>
+        </button>
+        <button class="icon-action-btn movies-btn" id="btn-movies" title="Filmes Online">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"></rect><line x1="7" y1="2" x2="7" y2="22"></line><line x1="17" y1="2" x2="17" y2="22"></line><line x1="2" y1="12" x2="22" y2="12"></line></svg>
+          <span>Filmes</span>
+        </button>
+        <button class="icon-action-btn youtube-btn" id="btn-youtube" title="BaixaTube">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="24" height="24" rx="5.5" fill="url(#btgrad)" />
+            <path d="M8.5 7C8.5 6 9.5 5.5 10.3 6L17.2 10.5C18 11 18 12 17.2 12.5L10.3 17C9.5 17.5 8.5 17 8.5 16V7Z" fill="white" />
+            <path d="M10.8 9.5H12.2V12.5H13.5L11.5 15L9.5 12.5H10.8V9.5Z" fill="#cc0000" />
+            <defs>
+              <linearGradient id="btgrad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#ff1a1a"/>
+                <stop offset="1" stop-color="#b30000"/>
+              </linearGradient>
+            </defs>
+          </svg>
+          <span>BaixaTube</span>
+        </button>
+        <button class="tor-toggle-btn" id="btn-toggle-tor" title="Túnel Pós-Quântico PPL ativo • Clique para ligar/desligar a rede Tor (.onion ativa Tor automaticamente)">
+          <span class="tor-toggle-dot"></span>
+          <span id="tor-toggle-label">⚛️ PPL-PQC</span>
+        </button>
+        <button class="icon-action-btn circuit-btn" id="btn-circuit" title="Circuito Tor, PPL-PQC e IP">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/><path d="M2 12h20"/></svg>
+          <span>Circuito</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- BOOKMARKS BAR -->
+    <div class="quick-shortcuts-bar" id="quick-shortcuts-bar">
+      <div class="tabs-menu-wrap" id="tabs-menu-wrap">
+        <button class="shortcut-item-btn add-bookmark-btn" id="btn-add-bookmark" title="Abas abertas e favoritos (Ctrl+K)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+          <span>Adicionar</span>
+          <span class="tabs-count-badge" id="tabs-count-badge" style="font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(56,189,248,0.2);color:#38bdf8;font-weight:700;">1</span>
+        </button>
+        <div class="tabs-menu" id="tabs-menu" hidden>
+          <div class="tabs-menu-head">
+            <span>Abas abertas</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="tabs-menu-new" id="btn-open-cmd-palette" title="Central de Comandos (Ctrl+K)">⚡ Comandos</button>
+              <button type="button" class="tabs-menu-new" id="tabs-menu-new">Nova aba</button>
+            </div>
+          </div>
+          <div class="tabs-menu-list" id="tabs-menu-list"></div>
+          <div class="tabs-menu-footer-actions">
+            <button type="button" class="tabs-menu-close-all" id="tabs-menu-close-all">🗑️ Fechar todas as abas</button>
+            <button type="button" class="tabs-menu-save-all" id="tabs-menu-save-all">Salvar todas como favoritas</button>
+          </div>
+        </div>
+      </div>
+      <button type="button" class="shortcut-item-btn close-all-tabs-bar-btn" id="btn-bar-close-all-tabs" title="Fechar todas as abas abertas" hidden>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <span id="btn-bar-close-all-tabs-label">Fechar abas</span>
+      </button>
+      <div class="bookmarks-separator" id="bookmarks-separator" style="display:block;">|</div>
+      <div class="bookmarks-bar-items" id="bookmarks-bar-items" style="display:flex; gap:8px;"></div>
+    </div>
+
+    <!-- MODAL MULTIPLATAFORMA: BAIXAR APP (WINDOWS, ANDROID, IOS, LINUX) -->
+    <div class="circuit-modal hidden" id="install-app-modal">
+      <div class="circuit-header">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <img src="icon-192.png" alt="Papaléguas" width="26" height="26" loading="lazy" decoding="async" style="width:26px;height:26px;border-radius:8px;object-fit:cover;box-shadow:0 0 10px rgba(56,189,248,0.5);" onerror="this.onerror=null;this.src='papaleguas_icon.png';" />
+          <h3 id="install-modal-title" style="font-size:15px;margin:0;">Baixar Super Navegador Papaléguas</h3>
+        </div>
+        <button class="close-modal-btn" id="close-install-modal-btn">&times;</button>
+      </div>
+      <div class="circuit-content" style="padding:16px;">
+        <div style="display:flex;align-items:center;gap:14px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:12px;margin-bottom:12px;">
+          <img src="icon-192.png" alt="Papaléguas" width="52" height="52" loading="lazy" decoding="async" style="width:52px;height:52px;border-radius:12px;box-shadow:0 4px 16px rgba(2,132,199,0.35);flex-shrink:0;" onerror="this.onerror=null;this.src='papaleguas_icon.png';" />
+          <div>
+            <h4 style="margin:0 0 4px 0;font-size:14.5px;color:#f8fafc;font-weight:700;">Super Navegador Papaléguas <span id="install-modal-app-version" style="font-size:10.5px;color:#10b981;margin-left:4px;font-weight:bold;background:rgba(16,185,129,0.18);padding:2px 7px;border-radius:6px;border:1px solid rgba(16,185,129,0.35);">Rust Engine v2.0</span></h4>
+            <p id="install-detected-os-banner" style="margin:0;font-size:12px;color:#38bdf8;font-weight:600;line-height:1.35;">🔍 Detectando seu sistema operacional...</p>
+          </div>
+        </div>
+
+        <div id="install-auto-status-box" style="display:none;margin-bottom:12px;padding:10px 12px;border-radius:10px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.45);color:#6ee7b7;font-size:12px;font-weight:700;text-align:center;">
+          ⚡ Iniciando download e instalação automática...
+        </div>
+
+        <div id="pwa-install-action-box" style="margin-bottom:12px;text-align:center;">
+          <button type="button" id="btn-trigger-pwa-install" class="pwa-primary-install-btn" style="width:100%;justify-content:center;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span id="btn-trigger-pwa-install-label">Baixar e Instalar Automaticamente</span>
+          </button>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <span style="font-size:11px;color:#94a3b8;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;display:block;margin-bottom:8px;">Escolha ou baixe para qualquer sistema operacional:</span>
+          <div id="os-download-grid" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">
+            <a href="/api/download-app?os=windows" rel="nofollow noopener" download="Instalar-Papaleguas-Windows.cmd" data-os="windows" class="os-download-card" style="display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);color:#f8fafc;text-decoration:none;font-size:12px;font-weight:700;transition:all 0.2s;">
+              <span style="font-size:18px;">🪟</span>
+              <span style="display:flex;flex-direction:column;line-height:1.2;">
+                <span>Windows</span>
+                <small style="font-size:10px;color:#94a3b8;font-weight:500;">Win 10 / 11 (64-bit)</small>
+              </span>
+            </a>
+            <a href="/api/download-app?os=android" rel="nofollow noopener" download="Papaleguas-Android-App.html" data-os="android" class="os-download-card" style="display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);color:#f8fafc;text-decoration:none;font-size:12px;font-weight:700;transition:all 0.2s;">
+              <span style="font-size:18px;">🤖</span>
+              <span style="display:flex;flex-direction:column;line-height:1.2;">
+                <span>Android</span>
+                <small style="font-size:10px;color:#94a3b8;font-weight:500;">Celular / Tablet / TV</small>
+              </span>
+            </a>
+            <a href="/api/download-app?os=ios" rel="nofollow noopener" download="Papaleguas-iOS.mobileconfig" data-os="ios" class="os-download-card" style="display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);color:#f8fafc;text-decoration:none;font-size:12px;font-weight:700;transition:all 0.2s;">
+              <span style="font-size:18px;">🍎</span>
+              <span style="display:flex;flex-direction:column;line-height:1.2;">
+                <span>iOS (iPhone/iPad)</span>
+                <small style="font-size:10px;color:#94a3b8;font-weight:500;">WebClip Tela Cheia</small>
+              </span>
+            </a>
+            <a href="/api/download-app?os=linux" rel="nofollow noopener" download="instalar-papaleguas-linux.sh" data-os="linux" class="os-download-card" style="display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);color:#f8fafc;text-decoration:none;font-size:12px;font-weight:700;transition:all 0.2s;">
+              <span style="font-size:18px;">🐧</span>
+              <span style="display:flex;flex-direction:column;line-height:1.2;">
+                <span>Linux</span>
+                <small style="font-size:10px;color:#94a3b8;font-weight:500;">Ubuntu / Debian / Mint</small>
+              </span>
+            </a>
+          </div>
+        </div>
+
+        <div id="install-update-card" style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.25);">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:18px;">⚡</span>
+            <div style="line-height:1.2;">
+              <strong style="font-size:12px;color:#f8fafc;display:block;">Atualizar Navegador / App</strong>
+              <small style="font-size:10.5px;color:#94a3b8;">Verificar se há nova versão e atualizar imediatamente</small>
+            </div>
+          </div>
+          <button type="button" id="btn-modal-update-app" onclick="if(window.papaleguasForceUpdate)window.papaleguasForceUpdate();else window.location.reload();" style="padding:6px 12px;font-size:11px;font-weight:700;color:#04070e;background:#38bdf8;border:none;border-radius:8px;cursor:pointer;white-space:nowrap;transition:all 0.2s;">Atualizar Agora</button>
+        </div>
+
+        <div id="install-external-link-card" style="margin-bottom:12px;background:rgba(2,132,199,0.12);border:1px solid rgba(56,189,248,0.35);border-radius:12px;padding:10px;text-align:center;">
+          <span style="font-size:11px;color:#94a3b8;display:block;margin-bottom:4px;">Link oficial multiplataforma (Windows • Android • iOS • Linux):</span>
+          <a id="install-external-link" href="https://papaleguas.app" target="_blank" style="font-size:12px;color:#38bdf8;font-weight:700;word-break:break-all;text-decoration:none;">https://papaleguas.app</a>
+          <div style="margin-top:6px;">
+            <button type="button" id="btn-copy-install-link" style="padding:4px 12px;font-size:11px;font-weight:700;color:#fff;background:rgba(56,189,248,0.25);border:1px solid rgba(56,189,248,0.5);border-radius:6px;cursor:pointer;">📋 Copiar Link de Instalação</button>
+          </div>
+        </div>
+
+        <div class="install-instructions-card" id="install-os-instructions-card">
+          <strong id="install-steps-title" style="color:#38bdf8;display:block;margin-bottom:8px;font-size:12.5px;">📲 Como instalar no seu sistema:</strong>
+          <div class="install-step-item">
+            <span class="install-step-badge">1</span>
+            <span id="install-step-1">Clique no botão principal acima ou escolha seu sistema (Windows, Android, iOS ou Linux).</span>
+          </div>
+          <div class="install-step-item">
+            <span class="install-step-badge">2</span>
+            <span id="install-step-2">Execute o instalador baixado ou confirme <strong>"Instalar aplicativo"</strong>.</span>
+          </div>
+          <div class="install-step-item">
+            <span class="install-step-badge">3</span>
+            <span id="install-step-3">O <strong>Super Navegador Papaléguas</strong> ficará salvo com ícone oficial na sua Área de Trabalho ou Tela Inicial!</span>
+          </div>
+        </div>
+      </div>
+      <div style="flex-shrink:0;padding:10px 16px;border-top:1px solid rgba(148,163,184,0.16);background:#0f1320;display:flex;justify-content:flex-end;">
+        <button type="button" id="close-install-modal-footer-btn" onclick="document.getElementById('install-app-modal').classList.add('hidden')" style="padding:7px 18px;border-radius:8px;background:rgba(239,68,68,0.2);border:1px solid rgba(239,68,68,0.5);color:#fecaca;font-size:12.5px;font-weight:700;cursor:pointer;">✕ Fechar</button>
+      </div>
+    </div>
+
+    <!-- Cast Modal -->
+    <div class="circuit-modal hidden" id="cast-modal">
+      <div class="circuit-header">
+        <h3>Transmitir e Espelhar Tela</h3>
+        <button class="close-modal-btn" id="close-cast-modal-btn">&times;</button>
+      </div>
+      <div class="circuit-content">
+        <div class="cast-current-media" id="cast-current-media">
+          <div class="cast-media-badge">VIDEO DETECTADO NA ABA ATIVA</div>
+          <div class="cast-media-title" id="cast-media-title">Nenhum video em reproducao no momento</div>
+          <div class="cast-media-url" id="cast-media-url">Carregue um video ou filme para transmitir</div>
+        </div>
+        <p class="modal-subtitle">Smart TVs e Receptores na rede local Wi-Fi:</p>
+        <div class="devices-list" id="cast-devices-list">
+          <div class="scanning-text">Procurando Smart TVs na rede...</div>
+        </div>
+        <div class="cast-feedback hidden" id="cast-feedback"></div>
+        <div class="cast-agent-card" id="cast-agent-card">
+          <div class="cast-agent-header">
+            <div class="cast-agent-avatar">AI</div>
+            <div class="cast-agent-meta">
+              <span class="cast-agent-title">Agente Inteligente de Transmissao</span>
+              <span class="cast-agent-badge" id="cast-agent-badge">Pronto para Conectar</span>
+            </div>
+          </div>
+          <div class="cast-agent-body" id="cast-agent-status-text">
+            O Agente analisa o filme, acha a melhor rota na sua Smart TV e conecta automaticamente.
+          </div>
+          <div class="cast-agent-steps" id="cast-agent-steps"></div>
+        </div>
+        <div class="screen-mirror-section">
+          <div class="mirror-title">Espelhamento de Tela (Miracast / AirPlay)</div>
+          <p class="mirror-desc">Para projetar a imagem e som de todo o seu PC na sua Roku TV:</p>
+          <button class="mirror-btn" id="btn-open-screen-mirror">Abrir Configuracoes de Espelhamento</button>
+        </div>
+        <div class="modal-actions">
+          <button class="secondary-btn" id="btn-refresh-cast">Atualizar Lista</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Privacy & Tor Circuit Modal -->
+    <div class="circuit-modal hidden" id="circuit-modal">
+      <div class="circuit-header">
+        <h3>Privacidade • Túnel Pós-Quântico PPL &amp; Tor</h3>
+        <button class="close-modal-btn" id="close-modal-btn">&times;</button>
+      </div>
+      <div class="circuit-content">
+        <div class="privacy-status-grid">
+          <div class="priv-status-card">
+            <div class="priv-status-label">Transporte Criptografado</div>
+            <div class="priv-status-value text-success" id="tor-mode-text">Túnel Pós-Quântico PPL (ML-KEM-768 + ChaCha20-Poly1305)</div>
+          </div>
+          <div class="priv-status-card">
+            <div class="priv-status-label" id="tor-ip-label">Sessão Pós-Quântica (FIPS 203 • NIST Nível 3)</div>
+            <div class="priv-status-value code-val" id="tor-ip-display">Inicializando ML-KEM-768...</div>
+          </div>
+          <div class="priv-status-card">
+            <div class="priv-status-label">Status de Proteção</div>
+            <div class="priv-status-value status-badge" id="tor-check-status">Verificando...</div>
+          </div>
+          <div class="priv-status-card">
+            <div class="priv-status-label">Protecao WebRTC</div>
+            <div class="priv-status-value text-success">Ativa (Sem vazamento de IP)</div>
+          </div>
+          <div class="priv-status-card">
+            <div class="priv-status-label">Rastreadores Bloqueados</div>
+            <div class="priv-status-value text-success" id="modal-ads-count">0 nesta sessao</div>
+          </div>
+          <div class="priv-status-card">
+            <div class="priv-status-label">Modo Privado</div>
+            <div class="priv-status-value text-success">Ativo -- Sem historico local</div>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="secondary-btn tor-action-btn" id="btn-modal-toggle-tor" title="Ativa roteamento pela rede Tor além do Túnel Pós-Quântico PPL (links .onion ativam o Tor automaticamente).">🧅 Ativar Modo Tor (Anônimo Extra)</button>
+          <button class="secondary-btn" id="btn-refresh-ip">Checar IP Atual</button>
+          <button class="secondary-btn" id="btn-check-tor-web">Abrir check.torproject.org</button>
+        </div>
+      </div>
+    </div>
+
+
+
+    <!-- Main Content -->
+    <main class="webviews-container" id="webviews-container">
+      <!-- Portal SSR Semântico (indexado por motores de busca, oculto visualmente para ir direto para a Home sem flash) -->
+      <section id="pl-ssr-home-portal" aria-hidden="true" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0;pointer-events:none;opacity:0;z-index:-1;">
+        <div style="max-width:960px;margin:0 auto;">
+          <h1 style="font-size:22px;line-height:1.3;margin:0 0 10px;color:#38bdf8;">Papaléguas — Baixar Vídeo do YouTube, Assistir Sem Propaganda, Filmes Online e Música Online</h1>
+          <p style="font-size:14px;line-height:1.6;color:#cbd5e1;margin:0 0 18px;">
+            Acesse tudo grátis, sem cadastro e sem anúncios: baixe vídeos do YouTube em MP4 e MP3, assista vídeos do YouTube sem propaganda com a tela apagada, veja filmes completos dublados online em HD e ouça música online com playlists ilimitadas.
+          </p>
+          <nav aria-label="Principais ferramentas do Papaléguas" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:22px;">
+            <a href="/baixar-video-youtube" style="display:block;padding:14px;border-radius:12px;background:rgba(14,165,233,0.12);border:1px solid rgba(56,189,248,0.35);color:#f8fafc;text-decoration:none;">
+              <strong style="display:block;font-size:14.5px;color:#38bdf8;margin-bottom:4px;">⬇️ Baixar Vídeo do YouTube</strong>
+              <span style="font-size:12.5px;color:#cbd5e1;">Download grátis em MP4 (1080p/720p) e áudio MP3 em alta velocidade.</span>
+            </a>
+            <a href="/youtube-sem-propaganda" style="display:block;padding:14px;border-radius:12px;background:rgba(239,68,68,0.12);border:1px solid rgba(248,113,113,0.35);color:#f8fafc;text-decoration:none;">
+              <strong style="display:block;font-size:14.5px;color:#fca5a5;margin-bottom:4px;">📺 YouTube Sem Propaganda</strong>
+              <span style="font-size:12.5px;color:#cbd5e1;">Assista vídeos do YouTube sem anúncios, em 2º plano e na Smart TV.</span>
+            </a>
+            <a href="/assistir-filmes-online" style="display:block;padding:14px;border-radius:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(251,191,36,0.35);color:#f8fafc;text-decoration:none;">
+              <strong style="display:block;font-size:14.5px;color:#fcd34d;margin-bottom:4px;">🎬 Assistir Filmes Online</strong>
+              <span style="font-size:12.5px;color:#cbd5e1;">Filmes completos dublados em HD sem propaganda e sem cadastro.</span>
+            </a>
+            <a href="/musica-online" style="display:block;padding:14px;border-radius:12px;background:rgba(16,185,129,0.12);border:1px solid rgba(52,211,153,0.35);color:#f8fafc;text-decoration:none;">
+              <strong style="display:block;font-size:14.5px;color:#6ee7b7;margin-bottom:4px;">🎵 Música Online Grátis</strong>
+              <span style="font-size:12.5px;color:#cbd5e1;">Ouça música online sem propaganda, crie playlists e baixe em MP3.</span>
+            </a>
+          </nav>
+          <div style="padding:14px 16px;border-radius:12px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.09);">
+            <h2 style="font-size:15px;margin:0 0 10px;color:#f8fafc;">🔥 Assuntos em Alta Hoje no Google Trends Brasil</h2>
+            <div id="pl-ssr-home-trends" style="display:flex;flex-wrap:wrap;gap:8px;font-size:12.5px;">
+              <!-- SSR_HOME_TRENDS_LIST -->
+            </div>
+          </div>
+        </div>
+      </section>
+      <!-- Webviews generated per tab -->
+      <div class="page-tor-loading" id="page-tor-loading" hidden>
+        <div class="page-tor-loading-card">
+          <div class="page-tor-orb" id="page-tor-orb">
+            <div class="page-tor-ring"></div>
+            <div class="page-tor-core">🧅</div>
+          </div>
+          <div class="page-direct-orb" id="page-direct-orb" hidden>
+            <div class="page-direct-bars"><i></i><i></i><i></i><i></i></div>
+          </div>
+          <div class="page-tor-title" id="page-tor-loading-title">Aguarde um momento</div>
+          <div class="page-tor-url" id="page-tor-loading-url" hidden></div>
+          <div class="page-tor-hint" id="page-tor-loading-hint" hidden></div>
+          <button type="button" class="page-tor-cancel-btn" id="btn-cancel-page-loading">
+            <span class="link-loading-spinner" aria-hidden="true"></span>
+            <span id="page-tor-cancel-label">Aguarde um momento…</span>
+            <span class="page-tor-cancel-x">Cancelar ✕</span>
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Video Sniffer Bar -->
+    <div class="video-sniffer-bar" id="video-sniffer-bar" style="display: none;">
+      <div class="vsniff-left">
+        <div class="vsniff-icon-pulse">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2"><rect x="2" y="2" width="20" height="20" rx="2.18"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+        </div>
+        <div class="vsniff-text">
+          <div class="vsniff-badge">VIDEO DETECTADO</div>
+          <div class="vsniff-title" id="vsniff-title">Video na pagina</div>
+        </div>
+      </div>
+      <div class="vsniff-actions">
+        <button class="vsniff-btn vsniff-watch" id="vsniff-btn-watch">Assistir</button>
+        <button class="vsniff-btn vsniff-mp4" id="vsniff-btn-mp4">Baixar MP4</button>
+        <button class="vsniff-btn vsniff-mp3" id="vsniff-btn-mp3">Audio MP3</button>
+        <button class="vsniff-close" id="vsniff-btn-close">x</button>
+      </div>
+    </div>
+
+    <div class="page-player" id="page-player" hidden>
+      <div class="page-player-card">
+        <div class="page-player-top">
+          <div class="page-player-heading">
+            <div class="page-player-badge">Player Papaléguas</div>
+            <div class="page-player-title" id="page-player-title">Vídeo</div>
+          </div>
+          <div class="page-player-top-actions">
+            <button type="button" class="page-player-disable-btn" id="page-player-disable-top" title="Desativar reconhecimento de vídeo neste site">🚫 Desativar no Site</button>
+            <button type="button" class="page-player-close" id="page-player-close" title="Fechar e voltar para a página">✕</button>
+          </div>
+        </div>
+        <div class="page-player-stage">
+          <iframe id="page-player-frame" hidden allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+          <video id="page-player-video" hidden controls playsinline></video>
+          <div class="page-player-status" id="page-player-status">Abrindo no player do Papaléguas…</div>
+        </div>
+        <div class="page-player-actions">
+          <button type="button" id="page-player-speed" class="page-player-act-btn" title="Velocidade de reprodução">⚡ 1x</button>
+          <button type="button" id="page-player-pip" class="page-player-act-btn" title="Picture-in-Picture">📺 PiP</button>
+          <button type="button" id="page-player-fs" class="page-player-act-btn" title="Tela Cheia">⛶ Tela Cheia</button>
+          <button type="button" id="page-player-tab" class="page-player-act-btn" title="Abrir em aba dedicada do Player Papaléguas">↗ Aba Player</button>
+          <button type="button" id="page-player-mp4" class="page-player-act-btn mp4">🎬 Baixar MP4</button>
+          <button type="button" id="page-player-mp3" class="page-player-act-btn mp3">🎵 Baixar MP3</button>
+          <button type="button" id="page-player-disable" class="page-player-act-btn disable" title="Desativar reconhecimento de vídeo neste site">🚫 Desativar Reconhecimento no Site</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Botão flutuante transparente para reativar reconhecimento de vídeo no site -->
+    <button type="button" class="btn-reactivate-video-recognition" id="btn-reactivate-video-recognition" style="display: none;" title="Clique para reativar o reconhecimento de vídeo neste site">
+      <span class="reactivate-icon">🎥</span>
+      <span class="reactivate-text">Ativar Reconhecimento de Vídeo</span>
+    </button>
+
+    <!-- Media Download Modal -->
+    <div class="circuit-modal hidden" id="global-media-download-modal">
+      <div class="circuit-header">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span style="font-size:20px;" id="gmedia-modal-icon">Download</span>
+          <h3 id="gmedia-modal-title">Download de Video / Audio</h3>
+        </div>
+        <button class="close-modal-btn" id="close-gmedia-modal-btn">&times;</button>
+      </div>
+      <div class="circuit-content" style="padding:16px;">
+        <div id="gmedia-loading" style="padding:10px 0;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span id="gmedia-status-text" style="color:var(--text-primary);font-weight:700;font-size:13px;">Conectando ao video...</span>
+            <span id="gmedia-progress-pct" style="font-size:12px;font-weight:800;color:var(--accent);background:var(--accent-dim);border:1px solid var(--accent-glow);padding:2px 8px;border-radius:6px;">0%</span>
+          </div>
+          <div style="width:100%;height:8px;background:rgba(255,255,255,0.06);border-radius:4px;overflow:hidden;margin-bottom:8px;">
+            <div id="gmedia-progress-fill" style="height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--priv-green));border-radius:4px;transition:width 0.25s ease;"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;">
+            <span id="gmedia-progress-speed" style="font-size:11px;color:var(--accent-light);font-weight:600;">Iniciando motor de download...</span>
+            <span id="gmedia-progress-total" style="font-size:11px;color:var(--text-secondary);"></span>
+          </div>
+        </div>
+        <div id="gmedia-success" style="display:none;">
+          <div style="background:rgba(255,255,255,0.04);padding:12px;border-radius:10px;margin-bottom:12px;border:1px solid var(--border-color);">
+            <div id="gmedia-file-title" style="font-weight:700;font-size:13px;color:var(--text-primary);">Nome do Arquivo</div>
+            <div id="gmedia-file-meta" style="font-size:11px;color:var(--text-secondary);margin-top:2px;">Duracao: --:--</div>
+          </div>
+          <audio id="gmedia-audio-player" controls style="display:none;width:100%;margin-bottom:12px;"></audio>
+          <video id="gmedia-video-player" controls style="display:none;width:100%;max-height:200px;border-radius:8px;margin-bottom:12px;"></video>
+          <a id="gmedia-save-link" href="#" class="primary-btn" style="display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;padding:10px;border-radius:8px;font-weight:700;" download>Salvar Arquivo</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Mini Player Flutuante Global do Papaléguas Music (Arrastável sobre qualquer aba) -->
+    <div class="global-music-mini-player hidden" id="global-music-mini-player">
+      <div class="gm-drag-header" id="gm-drag-header" title="Segure e arraste para posicionar onde quiser na tela">
+        <div class="gm-brand">
+          <img src="icon-192.png" class="gm-brand-icon" alt="" width="20" height="20" loading="lazy" decoding="async" onerror="if(!this.dataset.retry){this.dataset.retry='1';this.src='/icon-192.png';}" />
+        </div>
+        <div class="gm-window-actions">
+          <button class="gm-action-btn" id="gm-btn-maximize" title="Maximizar / Ir para a aba da música">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          </button>
+          <button class="gm-action-btn gm-close-btn" id="gm-btn-close" title="Fechar Mini Player">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="gm-content">
+        <img src="icon-192.png" class="gm-track-thumb" id="gm-track-thumb" alt="Capa da música" width="42" height="42" loading="lazy" decoding="async" onerror="if(!this.dataset.retry){this.dataset.retry='1';this.src='/icon-192.png';}" />
+        <div class="gm-track-details">
+          <div class="gm-track-title" id="gm-track-title">--</div>
+          <div class="gm-track-artist" id="gm-track-artist">Nenhuma faixa tocando</div>
+          <div class="gm-progress-container" id="gm-progress-container" title="Clique para avançar/voltar">
+            <div class="gm-progress-bar" id="gm-progress-bar"></div>
+          </div>
+        </div>
+        <div class="gm-controls">
+          <button class="gm-ctrl-btn" id="gm-btn-prev" title="Faixa Anterior">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+          <button class="gm-ctrl-btn gm-play-btn" id="gm-btn-play" title="Reproduzir / Pausar">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" id="gm-play-icon"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          </button>
+          <button class="gm-ctrl-btn" id="gm-btn-next" title="Próxima Faixa">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="global-yt-mini-player hidden" id="global-yt-mini-player">
+      <div class="gyt-chrome" id="gyt-drag-header">
+        <span class="gyt-label">BaixaTube</span>
+        <div class="gyt-actions">
+          <button type="button" class="gm-action-btn" id="gyt-btn-expand" title="Voltar ao vídeo">▢</button>
+          <button type="button" class="gm-action-btn gm-close-btn" id="gyt-btn-close" title="Fechar">✕</button>
+        </div>
+      </div>
+      <div class="gyt-video-box">
+        <img id="gyt-thumb" class="gyt-thumb" alt="Vídeo" width="240" height="135" loading="lazy" decoding="async">
+        <iframe id="gyt-iframe" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+      </div>
+      <div class="gyt-meta">
+        <div id="gyt-title" class="gyt-title">BaixaTube</div>
+        <div class="gyt-controls">
+          <button type="button" id="gyt-btn-play" class="gm-ctrl-btn gm-play-btn" title="Reproduzir / Pausar">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" id="gyt-play-icon"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <!-- Botão Flutuante Central de Histórico (Voltar / Avançar sem atrapalhar a visão) -->
+    <div class="floating-nav-pill is-hidden" id="floating-nav-pill" role="toolbar" aria-label="Navegação rápida de página" hidden>
+      <button type="button" class="floating-nav-btn floating-nav-back" id="floating-nav-back" title="Voltar para a página anterior (Alt + Seta Esquerda)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="15 18 9 12 15 6"></polyline>
+        </svg>
+        <span class="floating-nav-text">Voltar</span>
+      </button>
+      <div class="floating-nav-divider"></div>
+      <button type="button" class="floating-nav-btn floating-nav-forward" id="floating-nav-forward" title="Ir para a frente (Alt + Seta Direita)">
+        <span class="floating-nav-text">Avançar</span>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="9 18 15 12 9 6"></polyline>
+        </svg>
+      </button>
+    </div>
+    <audio id="yt-notify-audio" playsinline webkit-playsinline></audio>
+    <video id="yt-pip-video" playsinline webkit-playsinline muted disablepictureinpicture="false" style="position:fixed;width:160px;height:90px;left:-200px;bottom:0;opacity:0.02;pointer-events:none;z-index:0;"></video>
+
+    <!-- Status Bar -->
+    <footer class="browser-footer">
+      <div class="footer-left">
+        <div class="footer-privacy-dot"></div>
+        <span id="footer-status">Pronto</span>
+      </div>
+      <div class="footer-right">
+        <span class="safe-badge" id="safe-badge">Modo Privado -- Sem rastreamento</span>
+      </div>
+    </footer>
+
+  </div>
+
+  <!-- Modal Global: Modo Leitura Limpo -->
+  <div class="circuit-modal hidden" id="reader-mode-modal" style="max-width:780px;width:94vw;">
+    <div class="circuit-header">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+        <span style="font-size:11px;font-weight:700;padding:3px 8px;border-radius:6px;background:rgba(56,189,248,0.2);color:#38bdf8;">📖 MODO LEITURA</span>
+        <h3 id="reader-modal-title" style="font-size:14px;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Artigo sem anúncios</h3>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button type="button" id="reader-font-dec" style="padding:3px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.06);color:#e2e8f0;font-size:11.5px;font-weight:700;cursor:pointer;">A-</button>
+        <button type="button" id="reader-font-inc" style="padding:3px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.06);color:#e2e8f0;font-size:11.5px;font-weight:700;cursor:pointer;">A+</button>
+        <button class="close-modal-btn" id="close-reader-modal-btn">&times;</button>
+      </div>
+    </div>
+    <div class="circuit-content" id="reader-modal-body" style="padding:18px;max-height:74vh;overflow-y:auto;line-height:1.72;font-size:16px;color:#e2e8f0;"></div>
+  </div>
+
+  <!-- Modal Global: Command Palette (Ctrl+K) -->
+  <div class="circuit-modal hidden" id="command-palette-modal" style="max-width:560px;width:92vw;">
+    <div class="circuit-header">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span style="font-size:15px;">⚡</span>
+        <h3 style="font-size:14px;margin:0;">Central de Comandos Rápidos (Ctrl+K)</h3>
+      </div>
+      <button class="close-modal-btn" id="close-cmd-palette-btn">&times;</button>
+    </div>
+    <div class="circuit-content" style="padding:14px;">
+      <div style="display:flex;align-items:center;gap:6px;margin-bottom:10px;">
+        <input type="text" id="cmd-palette-input" placeholder="Buscar abas abertas, favoritos ou comandos rápidos..." autocomplete="off" spellcheck="false" style="flex:1;padding:10px 12px;border-radius:10px;border:1px solid rgba(56,189,248,0.4);background:rgba(15,23,42,0.9);color:#fff;font-size:13.5px;outline:none;" />
+        <button type="button" class="ppl-voice-mic-btn" id="cmd-palette-mic" title="Falar comando rápido por voz">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+        </button>
+      </div>
+      <div id="cmd-palette-list" style="max-height:56vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>
+    </div>
+  </div>
+
+  <!-- Aba de pesquisa em tela cheia: abre ao clicar no campo de busca -->
+  <div class="search-fs" id="search-fs" hidden>
+    <div class="search-fs-top">
+      <button type="button" class="search-fs-close" id="search-fs-close" title="Fechar pesquisa (Esc)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <div class="search-fs-field">
+        <svg class="search-fs-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" id="search-fs-input" class="search-fs-input" placeholder="Pesquise na web ou digite um endereço" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" aria-autocomplete="none" data-form-type="other" data-lpignore="true" data-1p-ignore="true" />
+        <button type="button" class="search-fs-clear" id="search-fs-clear" title="Limpar" hidden>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+        <button type="button" class="search-fs-mic" id="search-fs-mic" title="Pesquisar por voz">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1"/><line x1="12" y1="18" x2="12" y2="22"/></svg>
+          <span class="search-fs-mic-wave" id="search-fs-mic-wave"></span>
+        </button>
+        <button type="button" class="search-fs-go" id="search-fs-go" title="Pesquisar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+        </button>
+      </div>
+      <span class="search-fs-net" id="search-fs-net">Conexão direta</span>
+    </div>
+    <div class="search-fs-modes" id="search-fs-modes" role="tablist" aria-label="Tipo de pesquisa antes de buscar">
+      <button type="button" class="search-fs-mode-pill is-active" data-mode="all" title="Pesquisar em tudo">🌟 Tudo</button>
+      <button type="button" class="search-fs-mode-pill" data-mode="web" title="Busca rápida na Web via Motor Papaléguas (PPL)">⚡ Web (PPL)</button>
+      <button type="button" class="search-fs-mode-pill" data-mode="images" title="Buscar apenas imagens">🖼️ Imagens</button>
+      <button type="button" class="search-fs-mode-pill" data-mode="videos" title="Buscar apenas vídeos em vários sites">🎬 Vídeos</button>
+      <button type="button" class="search-fs-mode-pill" data-mode="pdf" title="Buscar apenas arquivos e documentos PDF">📄 PDF</button>
+      <button type="button" class="search-fs-mode-pill" data-mode="ipcam" title="Buscar câmeras IP e webcams públicas acessíveis">📹 Câmera IP</button>
+      <button type="button" class="search-fs-mode-pill" data-mode="tor" title="Buscar apenas sites .onion (rede Tor)">🧅 .onion</button>
+    </div>
+    <div class="search-fs-body" id="search-fs-body">
+      <section class="search-fs-section" id="search-fs-recent-box" style="display:none !important;" hidden></section>
+      <div class="search-fs-list" id="search-fs-list"></div>
+      <div class="search-fs-status" id="search-fs-status" hidden></div>
+    </div>
+  </div>
+
+  <button id="btn-open-system-browser" style="display:none;"></button>
+  <script>
+    try {
+      document.cookie = "ngrok-skip-browser-warning=1; path=/; max-age=31536000; SameSite=Lax";
+    } catch (e) {}
+
+    // Detector imediato de Sistema Operacional + Auto-Instalador (independente de cache de scripts externos)
+    (function initImmediateOsInstaller() {
+      function detectOsNow() {
+        var ua = (navigator.userAgent || '').toLowerCase();
+        var plat = (navigator.platform || '').toLowerCase();
+        var isTouchMac = /macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+        if (/iphone|ipad|ipod/.test(ua) || isTouchMac) {
+          return { osId: 'ios', osName: 'iPhone / iPad (iOS)', icon: '🍎', btn: '🍎 Baixar e Instalar no iPhone / iPad (iOS)', topLabel: 'Baixar App iOS' };
+        }
+        if (/android/.test(ua)) {
+          return { osId: 'android', osName: 'Android (Smartphone / Tablet / TV)', icon: '🤖', btn: '🤖 Baixar e Instalar no Android Agora', topLabel: 'Baixar App Android' };
+        }
+        if (/win/.test(plat) || /windows|win64|win32/.test(ua)) {
+          return { osId: 'windows', osName: 'Windows 10 / 11 (64-bit)', icon: '🪟', btn: '🪟 Baixar e Instalar no Windows Agora', topLabel: 'Baixar p/ Windows' };
+        }
+        if (/linux/.test(plat) || /linux|x11|ubuntu/.test(ua)) {
+          return { osId: 'linux', osName: 'Linux (Ubuntu / Debian / Mint • 64-bit)', icon: '🐧', btn: '🐧 Baixar e Instalar no Linux Agora', topLabel: 'Baixar p/ Linux' };
+        }
+        return { osId: 'windows', osName: 'Multiplataforma (Windows / Android / iOS / Linux)', icon: '🚀', btn: '🚀 Baixar e Instalar Super Navegador', topLabel: 'Baixar App' };
+      }
+
+      var osInfo = detectOsNow();
+      window.__plDetectedOs = osInfo;
+
+      function syncImmediateUi(selectedOsId) {
+        var activeId = selectedOsId || osInfo.osId;
+        var bannerEl = document.getElementById('install-detected-os-banner');
+        if (bannerEl) {
+          bannerEl.innerHTML = osInfo.icon + ' Sistema reconhecido: <strong style="color:#10b981;">' + osInfo.osName + '</strong>';
+        }
+        var topLabelEl = document.getElementById('install-app-label');
+        if (topLabelEl) {
+          topLabelEl.textContent = 'Baixar App';
+          topLabelEl.setAttribute('data-os-locked', 'true');
+        }
+        var btnLabelEl = document.getElementById('btn-trigger-pwa-install-label');
+        if (btnLabelEl) {
+          btnLabelEl.textContent = osInfo.btn;
+        }
+        var cards = document.querySelectorAll('.os-download-card');
+        for (var i = 0; i < cards.length; i++) {
+          var c = cards[i];
+          var isMatch = c.getAttribute('data-os') === activeId;
+          c.style.borderColor = isMatch ? 'rgba(16, 185, 129, 0.9)' : 'rgba(255,255,255,0.12)';
+          c.style.background = isMatch ? 'rgba(16, 185, 129, 0.18)' : 'rgba(255,255,255,0.04)';
+          c.style.boxShadow = isMatch ? '0 0 15px rgba(16, 185, 129, 0.3)' : 'none';
+        }
+      }
+
+      if (window.location && window.location.protocol !== 'file:') {
+        var winCtrls = document.querySelector('.window-controls');
+        if (winCtrls) winCtrls.style.display = 'none';
+      }
+
+      syncImmediateUi(osInfo.osId);
+
+      window.__plRunAutoInstall = function(targetOsId) {
+        var osTarget = targetOsId || osInfo.osId || 'linux';
+        syncImmediateUi(osTarget);
+        var statusBox = document.getElementById('install-auto-status-box');
+        if (statusBox) {
+          statusBox.style.display = 'block';
+          statusBox.style.background = 'rgba(2, 132, 199, 0.18)';
+          statusBox.style.borderColor = 'rgba(56, 189, 248, 0.55)';
+          statusBox.style.color = '#7dd3fc';
+          statusBox.innerHTML = '⏳ Baixando, instalando e abrindo a <strong>Janela Nativa Própria</strong> para <strong>' + osTarget.toUpperCase() + '</strong>...';
+        }
+
+        // 1. Dispara instalação no sistema e abre a Janela Nativa Própria via API (/api/auto-install-app + /api/open-native-window)
+        fetch('/api/open-native-window', { method: 'POST' }).catch(function() {});
+        fetch('/api/auto-install-app?os=' + encodeURIComponent(osTarget), { method: 'POST' })
+          .then(function(r) { return r.json(); })
+          .then(function(res) {
+            if (statusBox) {
+              statusBox.style.background = 'rgba(16, 185, 129, 0.18)';
+              statusBox.style.borderColor = 'rgba(16, 185, 129, 0.65)';
+              statusBox.style.color = '#6ee7b7';
+              if (res && res.hostAutoInstalled) {
+                statusBox.innerHTML = '✅ <strong>Janela Nativa aberta e instalada!</strong> O aplicativo próprio do <em>Papaléguas Super Navegador</em> foi aberto em janela dedicada e salvo na sua Área de Trabalho.';
+              } else {
+                statusBox.innerHTML = '✅ <strong>Instalador ' + osTarget.toUpperCase() + ' baixado automaticamente!</strong> Clique no arquivo baixado para abrir a janela nativa.';
+              }
+            }
+          })
+          .catch(function() {});
+
+        // 2. Inicia o download automático do pacote/instalador do sistema operacional
+        try {
+          var savedId = '';
+          try { savedId = localStorage.getItem('papaleguas_install_id') || ''; } catch (e) {}
+          var idParam = (savedId && /^[a-zA-Z0-9_-]{6,40}$/.test(savedId)) ? ('&install_id=' + encodeURIComponent(savedId)) : '';
+          var dlFrame = document.getElementById('pl-hidden-dl-frame');
+          if (!dlFrame) {
+            dlFrame = document.createElement('iframe');
+            dlFrame.id = 'pl-hidden-dl-frame';
+            dlFrame.style.display = 'none';
+            document.body.appendChild(dlFrame);
+          }
+          dlFrame.src = '/api/download-app?os=' + encodeURIComponent(osTarget) + idParam + '&t=' + Date.now();
+        } catch (e) {
+          window.location.href = '/api/download-app?os=' + encodeURIComponent(osTarget);
+        }
+      };
+    })();
+  </script>
+  <button type="button" id="fs-home-btn" class="fs-home-btn" title="Voltar para a Home" aria-label="Home">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>
+    <span>Home</span>
+  </button>
+  <script defer src="/auto-update.js?v=138"></script>
+  <script defer src="/fab-drag.js?v=109"></script>
+  <script defer src="/client-cast.js?v=111"></script>
+  <script defer src="/ppl-net-crypto.js?v=5"></script>
+  <script defer src="/ppl-client-offload.js?v=2"></script>
+  <script defer src="/hls.min.js"></script>
+  <script defer src="/cast-hub.js?v=111"></script>
+  <script defer src="/renderer.js?v=149"></script>
+  <script defer src="/i18n-ip.js?v=108"></script>
+</body>
+</html>

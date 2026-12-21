@@ -1,0 +1,72 @@
+@policy(max_loops=200, no_network=true, zero_traces=true)
+import clamp_percent;
+
+export fn sum_dynamic_scores(a: i64, b: i64, c: i64) -> i64 {
+  let v = vec.new();
+  vec.push(v, a);
+  vec.push(v, b);
+  vec.push(v, c);
+  return vec.sum(v);
+}
+
+export fn lookup_lang_feature(key: str) -> str {
+  let m = map.new();
+  map.set(m, "arena", "256KB-thread-local");
+  map.set(m, "collections", "vec+map-C11");
+  map.set(m, "tests", "native-at-test");
+  return map.get(m, str.to_lower(str.trim(key)));
+}
+
+export fn mix_u64_roundtrip(a: u64, b: u64) -> u64 {
+  return (a ^ 0x50504C5F32303236) + b;
+}
+
+export fn echo_i64(v: i64) -> i64 {
+  return v;
+}
+
+export fn str_byte_len(s: str) -> u64 {
+  return str.len(s);
+}
+
+@test fn test_import_ai_module() {
+  assert_eq_u64(clamp_percent(42), 42);
+  assert_eq_u64(clamp_percent(250), 100);
+}
+
+@test fn test_arena_strings() {
+  arena.reset();
+  let s1 = str.trim("   Papaleguas PPL v5   ");
+  let s2 = str.to_upper(s1);
+  let s3 = str.replace(s2, "V5", "IMBATIVEL");
+  assert_eq_str(s3, "PAPALEGUAS PPL IMBATIVEL");
+  let folded = str.fold_diacritics("Ação Rápida Papaléguas!");
+  assert_eq_str(folded, "acao rapida papaleguas!");
+  assert_eq_str(str.fold_diacritics(""), "");
+  assert(arena.used() > 0);
+}
+
+@test fn test_dynamic_vec() {
+  let v = vec.new();
+  vec.push(v, 10);
+  vec.push(v, 25);
+  vec.push(v, 65);
+  assert_eq_u64(vec.len(v), 3);
+  assert(vec.get(v, 1) == 25);
+  assert(vec.sum(v) == 100);
+  let popped = vec.pop(v);
+  assert(popped == 65);
+  assert_eq_u64(vec.len(v), 2);
+}
+
+@test fn test_native_hashmap() {
+  let m = map.new();
+  map.set(m, "engine", "C11-AVX2");
+  map.set(m, "security", "PPL-PQC");
+  assert_eq_u64(map.len(m), 2);
+  assert(map.has(m, "engine"));
+  assert_eq_str(map.get(m, "security"), "PPL-PQC");
+  assert(map.del(m, "engine"));
+  assert(not map.has(m, "engine"));
+  assert_eq_u64(map.len(m), 1);
+}

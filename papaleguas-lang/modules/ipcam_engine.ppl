@@ -1,0 +1,105 @@
+@policy(max_loops=200, no_network=true, zero_traces=true)
+
+// Módulo nativo PPL: Motor de Busca, Validação SSRF-Safe e Ranking de Câmeras IP Ao Vivo
+
+export fn is_generic_cam_query(query: str) -> bool {
+  let q: str = str.trim(str.fold_diacritics(query));
+  if str.is_empty(q) {
+    return true;
+  }
+  if str.equals_ci(q, "cam") or str.equals_ci(q, "camera") or str.equals_ci(q, "cameras") {
+    return true;
+  }
+  if str.equals_ci(q, "ipcam") or str.equals_ci(q, "ip cam") or str.equals_ci(q, "webcam") or str.equals_ci(q, "webcams") {
+    return true;
+  }
+  if str.equals_ci(q, "live") or str.equals_ci(q, "ao vivo") or str.equals_ci(q, "mundo") or str.equals_ci(q, "world") or str.equals_ci(q, "all") or str.equals_ci(q, "todas") {
+    return true;
+  }
+  return false;
+}
+
+export fn is_valid_cam_stream_url(url: str) -> bool {
+  let u: str = str.trim(url);
+  if str.len(u) < 12 or str.len(u) > 512 {
+    return false;
+  }
+  if not str.starts_with_ci(u, "http://") and not str.starts_with_ci(u, "https://") {
+    return false;
+  }
+  if str.contains(u, " ") or str.contains(u, "@") {
+    return false;
+  }
+  // Bloqueio SSRF de endereços internos/loopback/metadata
+  if str.contains_ci(u, "://127.") or str.contains_ci(u, "://localhost") or str.contains_ci(u, "://0.") {
+    return false;
+  }
+  if str.contains_ci(u, "://169.254.") or str.contains_ci(u, "://10.") or str.contains_ci(u, "://192.168.") or str.contains_ci(u, "://[::1]") {
+    return false;
+  }
+  return true;
+}
+
+export fn classify_cam_protocol(url: str) -> u64 {
+  // 1=mjpeg, 2=hls_m3u8, 3=snapshot_jpg, 4=axis_cgi, 5=rtsp, 0=generic_http
+  let u: str = str.trim(url);
+  if str.starts_with_ci(u, "rtsp://") {
+    return 5;
+  }
+  if str.contains_ci(u, ".m3u8") {
+    return 2;
+  }
+  if str.contains_ci(u, "axis-cgi") {
+    return 4;
+  }
+  if str.contains_ci(u, "mjpg") or str.contains_ci(u, "mjpeg") or str.contains_ci(u, "video.cgi") or str.contains_ci(u, "videostream") {
+    return 1;
+  }
+  if str.contains_ci(u, ".jpg") or str.contains_ci(u, ".jpeg") or str.contains_ci(u, "oneshot") or str.contains_ci(u, "snapshot") {
+    return 3;
+  }
+  return 0;
+}
+
+export fn score_ipcam_candidate(title: str, url: str, query: str) -> i64 {
+  let score: i64 = 50;
+  let q: str = str.trim(str.fold_diacritics(query));
+  let t: str = str.trim(str.fold_diacritics(title));
+  if not str.is_empty(q) and not is_generic_cam_query(q) {
+    if str.contains_ci(t, q) {
+      score += 45;
+    }
+    if str.contains_ci(url, q) {
+      score += 20;
+    }
+  }
+  let proto: u64 = classify_cam_protocol(url);
+  match proto {
+    1 | 2 => { score += 22; }
+    4 => { score += 18; }
+    3 => { score += 12; }
+    _ => { score += 4; }
+  }
+  if str.contains_ci(t, "hd") or str.contains_ci(t, "hq") or str.contains_ci(t, "ptz") or str.contains_ci(t, "axis") {
+    score += 14;
+  }
+  if str.is_empty(t) {
+    score -= 20;
+  }
+  return score;
+}
+
+// --- Função numérica pura (compilada também para WebAssembly .ppl.wasm) ---
+
+export fn compute_cam_probe_timeout_ms(is_retry: bool, active_streams: u64) -> u64 {
+  let base: u64 = 2400;
+  if is_retry {
+    base = 3800;
+  }
+  if active_streams >= 8 {
+    base += 600;
+  } else if active_streams >= 4 {
+    base += 300;
+  }
+  return clamp_u64(base, 1500, 6000);
+}

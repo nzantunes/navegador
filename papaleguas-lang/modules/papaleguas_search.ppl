@@ -1,0 +1,58 @@
+@policy(max_loops=200, allow_network=true, zero_traces=true)
+
+// Motor de Busca Web & Conhecimento 100% Nativo em PPL (C11 + OpenSSL + Ranking UTF-8)
+// Usado diretamente pela Papaléguas IA no chat e no auto-aprendizado contínuo.
+
+@policy(allow_network=true)
+export fn search_news(query: str, limit: u64) -> str {
+  let q: str = str.trim(query);
+  if str.is_empty(q) {
+    q = "Brasil";
+  }
+  return net.search_web_ppl(q, clamp_u64(limit, 1, 10));
+}
+
+@policy(allow_network=true)
+export fn search_rss_feed(feed_url: str, limit: u64) -> str {
+  let u: str = str.trim(feed_url);
+  if str.is_empty(u) {
+    return "{\"ok\":false,\"results\":[]}";
+  }
+  return net.search_rss(u, clamp_u64(limit, 1, 12));
+}
+
+@policy(allow_network=true)
+export fn search_wiki_pt(query: str, max_chars: u64) -> str {
+  let q: str = str.trim(query);
+  if str.is_empty(q) {
+    return "{}";
+  }
+  return net.search_wiki_pt(q, clamp_u64(max_chars, 400, 4000));
+}
+
+@policy(allow_network=true)
+export fn scrape_page(url: str) -> str {
+  let u: str = str.trim(url);
+  if str.is_empty(u) {
+    return "";
+  }
+  return net.scrape_text(u);
+}
+
+@policy(allow_network=true)
+export fn crawl_page(url: str, max_links: u64) -> str {
+  let u: str = str.trim(url);
+  if str.is_empty(u) {
+    return "{\"ok\":false,\"links\":[]}";
+  }
+  return net.crawl_page(u, clamp_u64(max_links, 1, 28));
+}
+
+@policy(allow_network=true)
+export fn main() -> u64 {
+  let res: str = net.search_web_ppl("Brasil", 2);
+  if str.contains(res, "\"ok\":true") {
+    return 1;
+  }
+  return 0;
+}

@@ -1,0 +1,86 @@
+// Módulo Nativo de Computação Quântica da Linguagem Papaléguas (.ppl)
+// Expõe simulador quântico real (Statevector C11, 1 a 20 qubits) para a Papaléguas IA
+// e para qualquer módulo da aplicação Papaléguas.
+
+export fn run_bell(shots: u64) -> str {
+  return quantum.bell(shots);
+}
+
+export fn run_grover(n_qubits: u64, target: u64) -> str {
+  return quantum.grover(n_qubits, target);
+}
+
+// Estado GHZ de N qubits: (|00...0> + |11...1>) / sqrt(2) (emaranhamento multi-qubit)
+export fn run_ghz(n_qubits: u64, shots: u64) -> str {
+  let n: u64 = clamp_u64(n_qubits, 2, 16);
+  let ok: bool = quantum.init(n);
+  if !ok {
+    return "{\"ok\":false,\"error\":\"init_failed\"}";
+  }
+  quantum.h(0);
+  let i: u64 = 1;
+  while i < n {
+    quantum.cnot(0, i);
+    i = i + 1;
+  }
+  return quantum.measure(shots);
+}
+
+// Superposição uniforme de N qubits (gerador quântico de números aleatórios / QRNG)
+export fn run_superposition(n_qubits: u64, shots: u64) -> str {
+  let n: u64 = clamp_u64(n_qubits, 1, 16);
+  let ok: bool = quantum.init(n);
+  if !ok {
+    return "{\"ok\":false,\"error\":\"init_failed\"}";
+  }
+  let i: u64 = 0;
+  while i < n {
+    quantum.h(i);
+    i = i + 1;
+  }
+  return quantum.measure(shots);
+}
+
+// Circuito Variacional Quântico (VQC / QML de 2 qubits parametrizado por theta0 e theta1)
+export fn run_vqc_2q(theta0: f64, theta1: f64, shots: u64) -> str {
+  let ok: bool = quantum.init(2);
+  if !ok {
+    return "{\"ok\":false,\"error\":\"init_failed\"}";
+  }
+  quantum.ry(0, theta0);
+  quantum.ry(1, theta1);
+  quantum.cnot(0, 1);
+  quantum.rz(1, theta0 * 0.5);
+  return quantum.measure(shots);
+}
+
+// Gerador Quântico de Entropia Criptográfica (QRNG 8 qubits -> N bytes hex)
+export fn run_qrng(n_bytes: u64) -> str {
+  return quantum.qrng_hex(n_bytes);
+}
+
+// Protocolo de Criptografia Quântica BB84 (com ou sem espião Eve)
+export fn run_bb84(n_bits: u64, eve: bool) -> str {
+  return quantum.bb84(n_bits, eve);
+}
+
+// Cache Semântico Quântico (7-qubit H⊗7 + Fidelidade |<psi1|psi2>|^2) — 0% CPU LLM
+export fn cache_put(question: str, answer: str) -> bool {
+  return quantum.cache_put(question, answer);
+}
+
+export fn cache_query(question: str, min_fidelity: f64) -> str {
+  return quantum.cache_query(question, min_fidelity);
+}
+
+export fn cache_stats() -> str {
+  return quantum.cache_stats();
+}
+
+export fn main() -> u64 {
+  let g: str = quantum.grover(10, 777);
+  if str.contains(g, "\"ok\":true") {
+    return 1;
+  }
+  return 0;
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="papaleguas_ai_chat"
+        android:enabled="true"
+        android:icon="@mipmap/ic_chat_launcher"
+        android:shortcutShortLabel="@string/shortcut_chat_short"
+        android:shortcutLongLabel="@string/shortcut_chat_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="https://papaleguas.app/chat?app=android&amp;native_apk=1"
+            android:targetPackage="app.papaleguas.browser"
+            android:targetClass="app.papaleguas.browser.MainActivity" />
+    </shortcut>
+</shortcuts>

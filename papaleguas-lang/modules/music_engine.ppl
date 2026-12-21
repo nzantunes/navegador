@@ -1,0 +1,143 @@
+@policy(max_loops=200, no_network=true, zero_traces=true)
+
+// Módulo nativo PPL: Motor Musical, Ranking de Faixas, Deduplicação, EQ e Pré-aquecimento
+// Compilado para C11 LTO N-API (.ppl.node) + WebAssembly seletivo (.ppl.wasm)
+
+export fn score_track_match(title: str, artist: str, query: str) -> u64 {
+  let q: str = str.trim(str.fold_diacritics(query));
+  let t: str = str.trim(str.fold_diacritics(title));
+  let a: str = str.trim(str.fold_diacritics(artist));
+  if str.is_empty(q) or str.is_empty(t) {
+    return 0;
+  }
+
+  let score: u64 = 0;
+  if str.equals_ci(t, q) {
+    score += 140;
+  }
+  if not str.is_empty(a) {
+    let combo_ta: str = str.concat(str.concat(t, " "), a);
+    let combo_at: str = str.concat(str.concat(a, " "), t);
+    if str.equals_ci(combo_ta, q) or str.equals_ci(combo_at, q) {
+      score += 130;
+    }
+  }
+  if str.contains_ci(t, q) {
+    score += 80;
+  }
+  if str.len(t) > 3 and str.contains_ci(q, t) {
+    score += 55;
+  }
+  if not str.is_empty(a) {
+    if str.equals_ci(q, a) or str.contains_ci(q, a) or str.contains_ci(a, q) {
+      score += 50;
+    }
+  }
+  if str.contains_ci(t, "official") or str.contains_ci(t, "oficial") or str.contains_ci(t, "audio") {
+    score += 8;
+  }
+  return score;
+}
+
+export fn is_music_noise_title(title: str) -> bool {
+  let t: str = str.trim(title);
+  if str.is_empty(t) {
+    return true;
+  }
+  if str.contains_ci(t, "reaction") or str.contains_ci(t, "reagindo") or str.contains_ci(t, "react ") {
+    return true;
+  }
+  if str.contains_ci(t, "entrevista") or str.contains_ci(t, "interview") or str.contains_ci(t, "podcast") {
+    return true;
+  }
+  if str.contains_ci(t, "karaoke") or str.contains_ci(t, "playback") or str.contains_ci(t, "tutorial") or str.contains_ci(t, "aula de violao") {
+    return true;
+  }
+  if str.contains_ci(t, "10 hours") or str.contains_ci(t, "10 horas") or str.contains_ci(t, "1 hour loop") {
+    return true;
+  }
+  return false;
+}
+
+export fn track_dedup_hash(title: str, artist: str) -> u64 {
+  let t: str = str.trim(str.fold_diacritics(title));
+  let a: str = str.trim(str.fold_diacritics(artist));
+  let combined: str = str.concat(str.concat(t, "|"), a);
+  return str.hash_fnv1a_ci(combined);
+}
+
+// --- Funções numéricas puras (compiladas também para WebAssembly .ppl.wasm) ---
+
+export fn score_audio_candidate(
+  duration_sec: u64,
+  bitrate_kbps: u64,
+  is_official_channel: bool,
+  title_score: u64
+) -> u64 {
+  let score: u64 = 100 + min_u64(title_score, 300);
+
+  if duration_sec >= 90 and duration_sec <= 480 {
+    score += 45;
+  } else if duration_sec >= 45 and duration_sec < 90 {
+    score += 15;
+  } else if duration_sec > 480 and duration_sec <= 900 {
+    score += 10;
+  } else if duration_sec > 0 and duration_sec < 35 {
+    if score > 60 { score -= 60; } else { score = 0; }
+  } else if duration_sec > 1800 {
+    if score > 75 { score -= 75; } else { score = 0; }
+  }
+
+  if bitrate_kbps >= 256 {
+    score += 25;
+  } else if bitrate_kbps >= 128 {
+    score += 15;
+  } else if bitrate_kbps > 0 and bitrate_kbps < 64 {
+    if score > 20 { score -= 20; } else { score = 0; }
+  }
+
+  if is_official_channel {
+    score += 30;
+  }
+
+  return score;
+}
+
+export fn clamp_eq_gain_db(gain_x10: i64) -> i64 {
+  return clamp_i64(gain_x10, -120, 120);
+}
+
+export fn compute_prewarm_batch_size(queue_len: u64, cpu_pressure_pct: u64, is_mobile: bool) -> u64 {
+  if queue_len == 0 {
+    return 0;
+  }
+  let base: u64 = 3;
+  if is_mobile {
+    base = 2;
+  }
+  if cpu_pressure_pct >= 85 {
+    base = 1;
+  } else if cpu_pressure_pct >= 70 and base > 2 {
+    base = 2;
+  } else if cpu_pressure_pct <= 45 and not is_mobile and queue_len >= 8 {
+    base = 4;
+  }
+  return min_u64(base, queue_len);
+}
+
+export fn score_dj_playlist_diversity(same_artist_count: u64, recently_played: bool, position_idx: u64) -> i64 {
+  let score: i64 = 100;
+  if recently_played {
+    score -= 85;
+  }
+  if same_artist_count == 1 {
+    score -= 20;
+  } else if same_artist_count == 2 {
+    score -= 45;
+  } else if same_artist_count >= 3 {
+    score -= 80;
+  }
+  let pos_pen: i64 = clamp_i64(position_idx * 2, 0, 40);
+  score -= pos_pen;
+  return score;
+}

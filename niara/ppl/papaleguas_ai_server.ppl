@@ -1,0 +1,83 @@
+@policy(max_loops=0, daemon=true, allow_network=true, allow_fs=true, zero_traces=true)
+
+// Servidor Standalone 100% Nativo em PPL da Papaléguas IA (.pplbin)
+// Roda direto no hardware Linux sem Node.js e sem Python!
+// Endpoints:
+//   GET /health        -> status do servidor nativo
+//   GET /info          -> metadados do modelo .pplmodel + contagem de memória semântica
+//   GET /recall?q=...  -> busca na memória semântica nativa .pplmem (< 1ms)
+//   GET /chat?q=...    -> inferência direta Transformer + memória semântica em PPL
+
+export fn handle_client(cli_fd: i64) -> void {
+  let req: str = net.read_req(cli_fd);
+  let p: str = net.req_path(req);
+
+  if str.eq(p, "/health") {
+    net.send_http(cli_fd, 200, "application/json; charset=utf-8", "{\"ok\":true,\"engine\":\"Papaleguas-IA-Standalone-PPL\"}");
+    net.close(cli_fd);
+    return;
+  }
+
+  if str.eq(p, "/info") {
+    let info: str = ai.model_info();
+    net.send_http(cli_fd, 200, "application/json; charset=utf-8", info);
+    net.close(cli_fd);
+    return;
+  }
+
+  if str.starts_with(p, "/recall") {
+    let q: str = net.req_query(req, "q");
+    let mem: str = ai.mem_recall(q, 4);
+    net.send_http(cli_fd, 200, "text/plain; charset=utf-8", mem);
+    net.close(cli_fd);
+    return;
+  }
+
+  if str.starts_with(p, "/chat") {
+    let q: str = str.trim(net.req_query(req, "q"));
+    if str.is_empty(q) {
+      net.send_http(cli_fd, 400, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"missing_q\"}");
+      net.close(cli_fd);
+      return;
+    }
+    if not ai.is_loaded() {
+      net.send_http(cli_fd, 503, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"model_not_loaded\"}");
+      net.close(cli_fd);
+      return;
+    }
+    let ctx: str = ai.mem_recall(q, 3);
+    let sys: str = "<|im_start|>system\nVoce e a Papaleguas IA rodando 100% nativa em codigo de maquina PPL. Responda em portugues do Brasil de forma clara e direta.<|im_end|>\n";
+    let p1: str = str.concat(sys, "<|im_start|>user\n");
+    if not str.is_empty(ctx) {
+      let c1: str = str.concat("Memoria: ", ctx);
+      let c2: str = str.concat(c1, "\nPergunta: ");
+      p1 = str.concat(p1, c2);
+    }
+    let p2: str = str.concat(p1, q);
+    let prompt: str = str.concat(p2, "<|im_end|>\n<|im_start|>assistant\n");
+    let ans: str = str.trim(ai.generate(prompt, 128, 0.45, 0.85));
+    net.send_http(cli_fd, 200, "text/plain; charset=utf-8", ans);
+    net.close(cli_fd);
+    return;
+  }
+
+  net.send_http(cli_fd, 404, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"not_found\"}");
+  net.close(cli_fd);
+}
+
+@policy(max_loops=0, daemon=true, allow_network=true, allow_fs=true)
+export fn serve(port: u64, model_path: str, mem_path: str) -> i64 {
+  ai.load_model(model_path);
+  ai.mem_load(mem_path);
+  let srv: i64 = net.listen(port);
+  if srv < 0 {
+    return -1;
+  }
+  while true {
+    let cli: i64 = net.accept(srv);
+    if cli >= 0 {
+      net.spawn_handle_client(cli);
+    }
+  }
+  return 0;
+}

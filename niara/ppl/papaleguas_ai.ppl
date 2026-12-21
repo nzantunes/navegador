@@ -1,0 +1,260 @@
+@policy(max_loops=200, allow_fs=true, no_network=true, zero_traces=true)
+
+// Módulo Nativo PPL: Motor de IA Generativa Papaléguas (PPL-AI v1)
+// Orquestra carregamento seguro de modelos .pplmodel, RAG, controle de temperatura/top-p
+// e inferência Transformer multi-thread 100% nativa sem dependências externas.
+
+export fn load_model(model_path: str) -> bool {
+  let p: str = str.trim(model_path);
+  if str.is_empty(p) {
+    return false;
+  }
+  return ai.load_model(p);
+}
+
+export fn unload_model() -> void {
+  ai.unload_model();
+}
+
+export fn is_ready() -> bool {
+  return ai.is_loaded();
+}
+
+export fn get_model_info() -> str {
+  return ai.model_info();
+}
+
+export fn last_speed_tps() -> f64 {
+  return ai.last_tps();
+}
+
+export fn set_profile(mode: str) -> str {
+  return ai.set_profile(mode);
+}
+
+export fn set_threads(n: u64) -> bool {
+  return ai.set_threads(n);
+}
+
+export fn set_quantum_prune(enabled: bool) -> bool {
+  return ai.set_quantum_prune(enabled);
+}
+
+export fn set_sampling(repeat_penalty: f64, freq_penalty: f64, presence_penalty: f64, min_p: f64, top_k: u64) -> str {
+  let safe_rp: f64 = math.clamp_f64(repeat_penalty, 1.0, 1.5);
+  let safe_fp: f64 = math.clamp_f64(freq_penalty, 0.0, 1.0);
+  let safe_pp: f64 = math.clamp_f64(presence_penalty, 0.0, 1.0);
+  let safe_mp: f64 = math.clamp_f64(min_p, 0.0, 0.5);
+  let safe_tk: u64 = clamp_u64(top_k, 1, 64);
+  return ai.set_sampling(safe_rp, safe_fp, safe_pp, safe_mp, safe_tk);
+}
+
+export fn count_tokens(text: str) -> u64 {
+  if str.is_empty(text) {
+    return 0;
+  }
+  return ai.token_count(text);
+}
+
+export fn generate_raw(prompt: str, max_tokens: u64, temperature: f64, top_p: f64) -> str {
+  if not ai.is_loaded() {
+    return "";
+  }
+  let safe_tokens: u64 = 0;
+  if max_tokens > 0 {
+    safe_tokens = clamp_u64(max_tokens, 1, 1024);
+  }
+  let safe_temp: f64 = math.clamp_f64(temperature, 0.0, 1.5);
+  let safe_top_p: f64 = math.clamp_f64(top_p, 0.1, 1.0);
+  return ai.generate(prompt, safe_tokens, safe_temp, safe_top_p);
+}
+
+export fn build_rag_prompt(user_msg: str, rag_context: str) -> str {
+  let clean_msg: str = str.trim(user_msg);
+  let clean_ctx: str = str.trim(rag_context);
+  let sys_base: str = "Voce e a Papaleguas, uma inteligencia artificial amigavel, inteligente e aberta, criada na linguagem PPL. Responda qualquer tipo de pergunta sobre qualquer assunto em portugues do Brasil de forma natural, clara e completa.";
+  let sys_full: str = sys_base;
+  if not str.is_empty(clean_ctx) {
+    let s0: str = str.concat(sys_base, " Contexto: ");
+    sys_full = str.concat(s0, clean_ctx);
+  }
+  let p1: str = str.concat("<|im_start|>system\n", sys_full);
+  let p2: str = str.concat(p1, "<|im_end|>\n<|im_start|>user\n");
+  let p3: str = str.concat(p2, clean_msg);
+  return str.concat(p3, "<|im_end|>\n<|im_start|>assistant\n");
+}
+
+export fn chat_with_rag(user_msg: str, rag_context: str, max_tokens: u64, temperature: f64) -> str {
+  if not ai.is_loaded() {
+    return "";
+  }
+  let prompt: str = build_rag_prompt(user_msg, rag_context);
+  let safe_tokens: u64 = 0;
+  if max_tokens > 0 {
+    safe_tokens = clamp_u64(max_tokens, 8, 1024);
+  }
+  let safe_temp: f64 = math.clamp_f64(temperature, 0.0, 1.2);
+  return str.trim(ai.generate(prompt, safe_tokens, safe_temp, 0.9));
+}
+
+export fn stream_start(prompt: str, max_tokens: u64, temperature: f64, top_p: f64) -> bool {
+  if not ai.is_loaded() {
+    return false;
+  }
+  let safe_tokens: u64 = 0;
+  if max_tokens > 0 {
+    safe_tokens = clamp_u64(max_tokens, 1, 1024);
+  }
+  let safe_temp: f64 = math.clamp_f64(temperature, 0.0, 1.5);
+  let safe_top_p: f64 = math.clamp_f64(top_p, 0.1, 1.0);
+  return ai.gen_start(prompt, safe_tokens, safe_temp, safe_top_p);
+}
+
+export fn stream_next() -> str {
+  if not ai.is_loaded() {
+    return "";
+  }
+  return ai.gen_next();
+}
+
+export fn draft_propose(k: u64) -> str {
+  if not ai.is_loaded() {
+    return "";
+  }
+  let safe_k: u64 = clamp_u64(k, 1, 7);
+  return ai.draft_propose(safe_k);
+}
+
+export fn draft_sync(accepted_m: u64, k_drafted: u64, last_tok: u64) -> bool {
+  if not ai.is_loaded() {
+    return false;
+  }
+  return ai.draft_sync(accepted_m, k_drafted, last_tok);
+}
+
+export fn verify_drafts(drafts_csv: str) -> str {
+  if not ai.is_loaded() {
+    return "";
+  }
+  return ai.verify_drafts(drafts_csv);
+}
+
+// --- Memória Semântica Nativa em PPL (.pplmem: Cosine Embedding + Léxico) ---
+
+@policy(allow_fs=true)
+export fn mem_load(mem_path: str) -> u64 {
+  return ai.mem_load(mem_path);
+}
+
+@policy(allow_fs=true)
+export fn mem_save(mem_path: str) -> bool {
+  return ai.mem_save(mem_path);
+}
+
+export fn mem_add(topic: str, text: str) -> bool {
+  return ai.mem_add(topic, text);
+}
+
+export fn mem_recall(query: str, top_k: u64) -> str {
+  return ai.mem_recall(query, top_k);
+}
+
+export fn mem_count() -> u64 {
+  return ai.mem_count();
+}
+
+export fn mem_clear() -> bool {
+  return ai.mem_clear();
+}
+
+export fn mem_get(idx: u64) -> str {
+  return ai.mem_get(idx);
+}
+
+// --- Cérebro de Decisão & Roteamento 100% Nativo em PPL ---
+
+export fn detect_music_genre(message: str) -> str {
+  let s: str = str.to_lower(str.fold_diacritics(str.trim(message)));
+  if str.contains(s, "rock anos 80") { return "rock anos 80"; }
+  if str.contains(s, "rock anos 90") { return "rock anos 90"; }
+  if str.contains(s, "rock nacional") { return "rock nacional"; }
+  if str.contains(s, "rock") { return "rock"; }
+  if str.contains(s, "sertanejo universitario") { return "sertanejo universitario"; }
+  if str.contains(s, "sertanejo raiz") { return "sertanejo raiz"; }
+  if str.contains(s, "sertanejo") { return "sertanejo"; }
+  if str.contains(s, "modao") { return "modao"; }
+  if str.contains(s, "funk") { return "funk"; }
+  if str.contains(s, "pagode") { return "pagode"; }
+  if str.contains(s, "samba") { return "samba"; }
+  if str.contains(s, "gospel") or str.contains(s, "louvor") { return "gospel"; }
+  if str.contains(s, "mpb") { return "mpb"; }
+  if str.contains(s, "eletronica") or str.contains(s, "techno") or str.contains(s, "house") { return "eletronica"; }
+  if str.contains(s, "forro") { return "forro"; }
+  if str.contains(s, "piseiro") or str.contains(s, "pisadinha") { return "piseiro"; }
+  if str.contains(s, "arrocha") { return "arrocha"; }
+  if str.contains(s, "brega") { return "brega"; }
+  if str.contains(s, "reggae") { return "reggae"; }
+  if str.contains(s, "hip hop") or str.contains(s, "rap") or str.contains(s, "trap") { return "rap"; }
+  if str.contains(s, "jazz") { return "jazz"; }
+  if str.contains(s, "blues") { return "blues"; }
+  if str.contains(s, "lofi") or str.contains(s, "lo-fi") { return "lofi"; }
+  if str.contains(s, "k-pop") or str.contains(s, "kpop") { return "k-pop"; }
+  if str.contains(s, "pop") { return "pop"; }
+  if str.contains(s, "romantica") { return "romantica"; }
+  if str.contains(s, "anos 80") { return "anos 80"; }
+  if str.contains(s, "anos 90") { return "anos 90"; }
+  if str.contains(s, "flashback") { return "flashback"; }
+  if str.contains(s, "phonk") { return "phonk"; }
+  if str.contains(s, "afrobeat") { return "afrobeat"; }
+  if str.contains(s, "reggaeton") { return "reggaeton"; }
+  if str.contains(s, "indie") { return "indie"; }
+  if str.contains(s, "cumbia") { return "cumbia"; }
+  if str.contains(s, "schlager") { return "schlager"; }
+  if str.contains(s, "chanson") { return "chanson"; }
+  if str.contains(s, "soul") or str.contains(s, "disco") { return "soul"; }
+  return "";
+}
+
+export fn is_bot_intel_query(message: str) -> bool {
+  let s: str = str.to_lower(str.fold_diacritics(str.trim(message)));
+  if str.contains(s, "robo") or str.contains(s, "bot") or str.contains(s, "crawler") {
+    if str.contains(s, "acess") or str.contains(s, "procur") or str.contains(s, "pagina") or str.contains(s, "site") or str.contains(s, "relatorio") or str.contains(s, "agente") {
+      return true;
+    }
+  }
+  return false;
+}
+
+export fn needs_web_search(message: str) -> bool {
+  let s: str = str.to_lower(str.fold_diacritics(str.trim(message)));
+  if str.len(s) < 5 {
+    return false;
+  }
+  if str.contains(s, "noticia") or str.contains(s, "manchete") or str.contains(s, "clima") or str.contains(s, "temperatura") { return true; }
+  if str.contains(s, "placar") or str.contains(s, "campeonato") or str.contains(s, "pesquis") or str.contains(s, "busque") { return true; }
+  if str.contains(s, "quem ganhou") or str.contains(s, "cotacao") or str.contains(s, "tempo real") or str.contains(s, "que horas") { return true; }
+  if str.contains(s, "dicas") or str.contains(s, "piada") or str.contains(s, "receita") or str.contains(s, "funcao") or str.contains(s, "codigo") or str.contains(s, "desconto") or str.contains(s, "regra de tres") {
+    return false;
+  }
+  if str.contains(s, "2025") or str.contains(s, "2026") or str.contains(s, "novidade") or str.contains(s, "recente") { return true; }
+  return false;
+}
+
+export fn classify_route(message: str) -> u64 {
+  // 0=chat_livre, 1=musica_dj, 2=baixatube, 3=filmes, 4=baixar_app, 5=robos_site, 6=busca_web
+  let s: str = str.to_lower(str.fold_diacritics(str.trim(message)));
+  if str.is_empty(s) { return 0; }
+  if is_bot_intel_query(s) { return 5; }
+  if str.contains(s, "filme") or str.contains(s, "cinema") or str.contains(s, "serie") { return 3; }
+  if str.contains(s, "baixatube") or str.contains(s, "youtube") or str.contains(s, "video") { return 2; }
+  if (str.contains(s, "baixar") or str.contains(s, "instalar")) and (str.contains(s, "app") or str.contains(s, "apk")) { return 4; }
+  let g: str = detect_music_genre(s);
+  if not str.is_empty(g) { return 1; }
+  if str.contains(s, "musica") or str.contains(s, "playlist") or str.contains(s, "toca ") or str.contains(s, "tocar ") or str.contains(s, "ouvir ") or str.contains(s, "dj ") { return 1; }
+  if needs_web_search(s) { return 6; }
+  return 0;
+}
+
+export fn activation_silu(x: f64) -> f64 {
+  return math.silu(x);
+}

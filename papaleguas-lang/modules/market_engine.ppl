@@ -1,0 +1,210 @@
+@policy(max_loops=200, no_network=true, zero_traces=true)
+
+// Módulo nativo PPL: Motor de Análise Técnica do Mercado Financeiro
+// Calcula RSI(14), posição no range, volatilidade, relação Risco/Retorno,
+// sinal técnico de compra/venda e detecção de consultas financeiras em C11 LTO + WebAssembly.
+
+export fn is_market_analysis_query(query: str) -> bool {
+  let q: str = str.trim(str.fold_diacritics(query));
+  if str.len(q) < 2 {
+    return false;
+  }
+
+  // Termos explícitos de análise / mercado financeiro / perguntas de compra e venda
+  if str.contains_ci(q, "mercado financeiro") or str.contains_ci(q, "analise tecnica") or str.contains_ci(q, "preco de compra") or str.contains_ci(q, "preco de venda") {
+    return true;
+  }
+  if str.contains_ci(q, "ponto de compra") or str.contains_ci(q, "ponto de venda") or str.contains_ci(q, "comprar ou vender") or str.contains_ci(q, "hora de comprar") or str.contains_ci(q, "hora de vender") {
+    return true;
+  }
+  if str.contains_ci(q, "melhor comprar") or str.contains_ci(q, "melhor para comprar") or str.contains_ci(q, "melhor ativo") or str.contains_ci(q, "onde investir") or str.contains_ci(q, "o que comprar") or str.contains_ci(q, "qual comprar") {
+    return true;
+  }
+  if str.contains_ci(q, "suporte e resistencia") or str.contains_ci(q, "stop loss") or str.contains_ci(q, "stop-loss") or str.contains_ci(q, "risco retorno") or str.contains_ci(q, "risco/retorno") or str.contains_ci(q, "rsi") {
+    return true;
+  }
+  if str.contains_ci(q, "criptomoeda") or str.contains_ci(q, "criptoativo") or str.contains_ci(q, "cripto") or str.contains_ci(q, "bolsa de valores") or str.contains_ci(q, "dividendos") or str.contains_ci(q, "selic") {
+    return true;
+  }
+
+  // Criptomoedas populares (incluindo erros comuns de digitação e tickers diretos)
+  if str.contains_ci(q, "bitcoin") or str.contains_ci(q, "bitcon") or str.contains_ci(q, "biticoin") or str.contains_ci(q, "btcusd") or str.contains_ci(q, "btcbrl") or str.equals_ci(q, "btc") {
+    return true;
+  }
+  if str.contains_ci(q, "ethereum") or str.contains_ci(q, "eterium") or str.contains_ci(q, "ethusd") or str.equals_ci(q, "eth") or str.contains_ci(q, "solana") or str.contains_ci(q, "ripple") or str.equals_ci(q, "xrp") or str.equals_ci(q, "bnb") {
+    return true;
+  }
+  if str.contains_ci(q, "cardano") or str.contains_ci(q, "dogecoin") or str.equals_ci(q, "doge") or str.contains_ci(q, "litecoin") or str.contains_ci(q, "chainlink") or str.contains_ci(q, "avalanche") or str.equals_ci(q, "avax") or str.contains_ci(q, "polkadot") or str.contains_ci(q, "shiba") or str.equals_ci(q, "shib") or str.equals_ci(q, "pepe") or str.contains_ci(q, "toncoin") or str.equals_ci(q, "aave") or str.equals_ci(q, "bonk") or str.equals_ci(q, "floki") {
+    return true;
+  }
+
+  // Moedas, índices e commodities (mesmo digitados sozinhos no chat)
+  if str.contains_ci(q, "ibovespa") or str.contains_ci(q, "ibov") or str.contains_ci(q, "sp500") or str.contains_ci(q, "s&p 500") or str.contains_ci(q, "s&p500") or str.contains_ci(q, "nasdaq") or str.contains_ci(q, "dow jones") {
+    return true;
+  }
+  if str.contains_ci(q, "dolar") or str.contains_ci(q, "usd/brl") or str.contains_ci(q, "usdbrl") or str.contains_ci(q, "eur/brl") or str.contains_ci(q, "eurbrl") or str.equals_ci(q, "euro") or str.equals_ci(q, "libra") or str.equals_ci(q, "ouro") or str.equals_ci(q, "prata") or str.contains_ci(q, "petroleo") or str.contains_ci(q, "brent") {
+    return true;
+  }
+
+  // Empresas/ações de mercado financeiro inequívocas ou digitadas sozinhas no chat
+  if str.contains_ci(q, "petrobras") or str.contains_ci(q, "embraer") or str.contains_ci(q, "eletrobras") or str.contains_ci(q, "suzano") or str.contains_ci(q, "klabin") or str.contains_ci(q, "gerdau") or str.contains_ci(q, "cemig") or str.contains_ci(q, "copel") or str.contains_ci(q, "taesa") or str.contains_ci(q, "palantir") or str.contains_ci(q, "coinbase") {
+    return true;
+  }
+  if str.equals_ci(q, "itau") or str.equals_ci(q, "bradesco") or str.equals_ci(q, "banco do brasil") or str.equals_ci(q, "santander") or str.equals_ci(q, "nubank") or str.equals_ci(q, "magalu") or str.equals_ci(q, "magazine luiza") or str.equals_ci(q, "ambev") or str.equals_ci(q, "sabesp") or str.equals_ci(q, "localiza") {
+    return true;
+  }
+  if str.equals_ci(q, "nvidia") or str.equals_ci(q, "tesla") or str.equals_ci(q, "apple") or str.equals_ci(q, "microsoft") or str.equals_ci(q, "amazon") or str.equals_ci(q, "alphabet") or str.equals_ci(q, "netflix") or str.equals_ci(q, "mercado livre") or str.equals_ci(q, "coca cola") {
+    return true;
+  }
+
+  // Tickers B3 e EUA populares
+  if str.contains_ci(q, "petr4") or str.contains_ci(q, "petr3") or str.contains_ci(q, "vale3") or str.contains_ci(q, "itub4") or str.contains_ci(q, "itsa4") or str.contains_ci(q, "bbas3") or str.contains_ci(q, "bbdc4") or str.contains_ci(q, "wege3") or str.contains_ci(q, "mglu3") or str.contains_ci(q, "abev3") or str.contains_ci(q, "b3sa3") or str.contains_ci(q, "prio3") or str.contains_ci(q, "mxrf11") or str.contains_ci(q, "hglg11") or str.contains_ci(q, "xpml11") or str.contains_ci(q, "bova11") or str.contains_ci(q, "ivvb11") or str.contains_ci(q, "sanb11") {
+    return true;
+  }
+  if str.contains_ci(q, "nvda") or str.contains_ci(q, "aapl") or str.contains_ci(q, "tsla") or str.contains_ci(q, "msft") or str.contains_ci(q, "amzn") or str.contains_ci(q, "googl") or str.contains_ci(q, "pltr") or str.contains_ci(q, "mstr") or str.contains_ci(q, "meli") {
+    return true;
+  }
+
+  // Combinações de intenção financeira + ativo ou marca listada em bolsa
+  let has_fin_intent: bool = str.contains_ci(q, "analise") or str.contains_ci(q, "analisar") or str.contains_ci(q, "analisa") or str.contains_ci(q, "cotacao") or str.contains_ci(q, "preco") or str.contains_ci(q, "comprar") or str.contains_ci(q, "vender") or str.contains_ci(q, "investir") or str.contains_ci(q, "grafico") or str.contains_ci(q, "tendencia") or str.contains_ci(q, "ativo") or str.contains_ci(q, "acao") or str.contains_ci(q, "acoes") or str.contains_ci(q, "fii");
+  if has_fin_intent {
+    if str.contains_ci(q, "btc") or str.contains_ci(q, "eth") or str.contains_ci(q, "bnb") or str.contains_ci(q, "xrp") or str.contains_ci(q, "sol") or str.contains_ci(q, "ada") or str.contains_ci(q, "doge") or str.contains_ci(q, "pepe") or str.contains_ci(q, "crypto") {
+      return true;
+    }
+    if str.contains_ci(q, "euro") or str.contains_ci(q, "libra") or str.contains_ci(q, "ouro") or str.contains_ci(q, "prata") or str.contains_ci(q, "weg") or str.contains_ci(q, "vale") or str.contains_ci(q, "mercado") or str.contains_ci(q, "bolsa") or str.contains_ci(q, "ativos") or str.contains_ci(q, "carteira") {
+      return true;
+    }
+    if str.contains_ci(q, "nvidia") or str.contains_ci(q, "tesla") or str.contains_ci(q, "apple") or str.contains_ci(q, "microsoft") or str.contains_ci(q, "amazon") or str.contains_ci(q, "alphabet") or str.contains_ci(q, "netflix") or str.contains_ci(q, "mercado livre") or str.contains_ci(q, "coca cola") {
+      return true;
+    }
+    if str.contains_ci(q, "itau") or str.contains_ci(q, "bradesco") or str.contains_ci(q, "banco do brasil") or str.contains_ci(q, "santander") or str.contains_ci(q, "nubank") or str.contains_ci(q, "magalu") or str.contains_ci(q, "magazine luiza") or str.contains_ci(q, "ambev") or str.contains_ci(q, "sabesp") or str.contains_ci(q, "localiza") {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+// --- Funções numéricas puras (compiladas também para WebAssembly .ppl.wasm) ---
+
+export fn compute_rsi_x100(avg_gain_x10000: u64, avg_loss_x10000: u64) -> u64 {
+  // RSI(14) exato escalado em x100 (0..10000 => 0.00..100.00)
+  // Identidade algébrica: 100 - 100/(1 + G/L) = 100 * G / (G + L)
+  let total: u64 = avg_gain_x10000 + avg_loss_x10000;
+  if total == 0 {
+    return 5000;
+  }
+  if avg_loss_x10000 == 0 {
+    return 10000;
+  }
+  let raw: u64 = (avg_gain_x10000 * 10000) / total;
+  return clamp_u64(raw, 0, 10000);
+}
+
+export fn compute_range_position_pct(current_x100: u64, low_x100: u64, high_x100: u64) -> u64 {
+  if high_x100 <= low_x100 {
+    return 50;
+  }
+  if current_x100 <= low_x100 {
+    return 0;
+  }
+  if current_x100 >= high_x100 {
+    return 100;
+  }
+  let span: u64 = high_x100 - low_x100;
+  let dist: u64 = current_x100 - low_x100;
+  return math.pct_u64(dist, span);
+}
+
+export fn compute_volatility_bps(high_x100: u64, low_x100: u64, close_x100: u64) -> u64 {
+  if close_x100 == 0 or high_x100 <= low_x100 {
+    return 0;
+  }
+  let spread: u64 = high_x100 - low_x100;
+  return (spread * 10000) / close_x100;
+}
+
+export fn compute_risk_reward_x100(entry_x100: u64, target_x100: u64, stop_x100: u64) -> u64 {
+  // Relação Risco/Retorno escalada em x100 (ex: 220 => 2.20:1)
+  if target_x100 <= entry_x100 or entry_x100 <= stop_x100 {
+    return 0;
+  }
+  let reward: u64 = target_x100 - entry_x100;
+  let risk: u64 = entry_x100 - stop_x100;
+  if risk == 0 {
+    return 0;
+  }
+  let rr: u64 = (reward * 100) / risk;
+  return clamp_u64(rr, 0, 2000);
+}
+
+export fn classify_trade_signal(
+  rsi_x100: u64,
+  above_sma7: bool,
+  above_sma21: bool,
+  sma7_above_sma21: bool,
+  pct_24h_x100: i64,
+  pos_in_range_pct: u64
+) -> u64 {
+  // 5 = Compra Forte, 4 = Compra / Acumulação, 3 = Neutro / Aguardar Pullback,
+  // 2 = Realização / Venda Parcial, 1 = Venda / Cautela
+  let score: i64 = 50;
+
+  // 1. RSI (14) — sobrevenda favorece compra, sobrecompra favorece realização
+  if rsi_x100 <= 3000 {
+    score += 24;
+  } else if rsi_x100 <= 4200 {
+    score += 14;
+  } else if rsi_x100 >= 7500 {
+    score -= 24;
+  } else if rsi_x100 >= 6500 {
+    score -= 13;
+  }
+
+  // 2. Alinhamento de Médias Móveis (SMA7 / SMA21)
+  if above_sma7 { score += 7; } else { score -= 5; }
+  if above_sma21 { score += 8; } else { score -= 8; }
+  if sma7_above_sma21 { score += 8; } else { score -= 7; }
+
+  // 3. Posição no canal de 30 dias (0 = suporte/fundo, 100 = resistência/topo)
+  if pos_in_range_pct <= 25 {
+    score += 12;
+  } else if pos_in_range_pct >= 82 {
+    score -= 12;
+  }
+
+  // 4. Exaustão / momentum intradiário extremo
+  if pct_24h_x100 >= 800 {
+    score -= 6;
+  } else if pct_24h_x100 <= -600 and rsi_x100 <= 3500 {
+    score += 6;
+  }
+
+  if score >= 70 { return 5; }
+  if score >= 57 { return 4; }
+  if score >= 43 { return 3; }
+  if score >= 30 { return 2; }
+  return 1;
+}
+
+export fn compute_confidence_score(candles_count: u64, signal_code: u64, rr_x100: u64) -> u64 {
+  let conf: u64 = 45;
+  if candles_count >= 25 {
+    conf += 20;
+  } else if candles_count >= 14 {
+    conf += 12;
+  } else if candles_count >= 7 {
+    conf += 6;
+  }
+  if signal_code == 5 or signal_code == 1 {
+    conf += 12;
+  } else if signal_code == 4 or signal_code == 2 {
+    conf += 7;
+  }
+  if rr_x100 >= 200 {
+    conf += 15;
+  } else if rr_x100 >= 140 {
+    conf += 8;
+  }
+  return clamp_u64(conf, 35, 95);
+}

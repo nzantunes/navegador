@@ -1,0 +1,2084 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const https = require('https');
+const { swallowed } = require('../../main/logger');
+
+let pplRuntime = null;
+try { pplRuntime = require('../../papaleguas-lang/runtime'); } catch (e) {}
+let pplAiWorker = null;
+try { pplAiWorker = require('./ppl-ai-worker'); } catch (e) {}
+let niaraConcepts = null;
+try { niaraConcepts = require('./niara-concepts'); } catch (e) {}
+let niaraI18n = null;
+try { niaraI18n = require('./niara-i18n'); } catch (e) {}
+let pplSearchWorker = null;
+try { pplSearchWorker = require('../../main/ppl-search-worker'); } catch (e) {}
+let externalStorage = null;
+try { externalStorage = require('../../main/external-storage'); } catch (e) {}
+let nativeCore = null;
+try { nativeCore = require('../../main/native-core'); } catch (e) {}
+let pplReasoning = null;
+try { pplReasoning = require('./ppl-reasoning'); } catch (e) {}
+
+const DATA_DIR = path.join(__dirname, '../../papaleguas/data');
+const MEMORY_FILE = path.join(DATA_DIR, 'niara_memory.json');
+const MEMORY_PPLZ_FILE = path.join(DATA_DIR, 'niara_memory.pplz');
+const ARCHIVE_FILE = path.join(DATA_DIR, 'niara_memory_archive.ndjson');
+const PPL_MEM_FILE = path.join(DATA_DIR, 'papaleguas_memory.pplmem');
+const HOT_RAM_ENTRIES = 50000;                // Janela quente em RAM (50k); excedente vai para arquivo ilimitado em disco sem perda!
+const MAX_CRAWL_DEPTH = 4;                    // Evita loops infinitos em sites de estatísticas (ex: depth 58)
+const WINDOW_24H_MS = 24 * 60 * 60 * 1000;    // Janela estrita de 24 horas para conteúdo recente
+const CONTINUOUS_GAP_MS = 25000;              // 25s entre ciclos (3,5x mais rápido com save em lote de 2-3 min e proteção de CPU!)
+const USER_PRIORITY_PAUSE_MS = 12000;         // Se houver usuário conversando no chat, aguarda 12s para nunca travar o chat
+
+const STUDY_TOPICS = [
+  { topic: 'notícias Brasil hoje', kind: 'news' },
+  { topic: 'tecnologia e inteligência artificial', kind: 'news' },
+  { topic: 'economia Brasil dólar selic', kind: 'news' },
+  { topic: 'esportes futebol Brasil hoje', kind: 'news' },
+  { topic: 'ciência e espaço descobertas', kind: 'news' },
+  { topic: 'saúde e medicina novidades', kind: 'news' },
+  { topic: 'cinema e música lançamentos', kind: 'news' },
+  { topic: 'meio ambiente e clima Brasil', kind: 'news' },
+  { topic: 'mercado financeiro e bolsa hoje', kind: 'news' },
+  { topic: 'segurança digital e cibersegurança', kind: 'news' },
+  { topic: 'carros elétricos e mobilidade', kind: 'news' },
+  { topic: 'agronegócio e inovação Brasil', kind: 'news' },
+  { topic: 'energia solar e renovável Brasil', kind: 'news' },
+  { topic: 'educação e vestibulares Brasil', kind: 'news' },
+  { topic: 'games e lançamentos tecnologia', kind: 'news' },
+  { topic: 'telecomunicações 5G e satélites', kind: 'news' },
+  { topic: 'aviação e drones tecnologia', kind: 'news' },
+  { topic: 'empreendedorismo e startups Brasil', kind: 'news' },
+  { topic: 'astronomia e espaço novidades', kind: 'news' },
+  { topic: 'robótica e automação', kind: 'news' }
+];
+
+let memory = {
+  version: 1,
+  totalLearned: 0,
+  archivedCount: 0,
+  studyCycles: 0,
+  lastStudiedAt: null,
+  lastTopic: null,
+  lastChoice24h: null,
+  entries: [],
+  activityLog: [],
+  crawlFrontier: [],
+  visitedUrls: [],
+  webNavStats: {
+    pagesCrawled: 0,
+    sublinksDiscovered: 0,
+    sublinksFollowed: 0,
+    lastCrawledAt: null,
+    lastUrl: null,
+    recentTrail: []
+  }
+};
+
+const AUTONOMOUS_WEB_SEEDS = [
+  // Notícias e jornalismo aberto (sem paywall)
+  { url: 'https://g1.globo.com/', topic: 'notícias Brasil hoje' },
+  { url: 'https://g1.globo.com/tecnologia/', topic: 'tecnologia e inovação' },
+  { url: 'https://g1.globo.com/ciencia/', topic: 'ciência e descobertas' },
+  { url: 'https://g1.globo.com/economia/', topic: 'economia Brasil' },
+  { url: 'https://g1.globo.com/saude/', topic: 'saúde e medicina' },
+  { url: 'https://agenciabrasil.ebc.com.br/geral', topic: 'notícias Brasil hoje' },
+  { url: 'https://agenciabrasil.ebc.com.br/economia', topic: 'economia Brasil' },
+  { url: 'https://agenciabrasil.ebc.com.br/esportes', topic: 'esportes Brasil hoje' },
+  { url: 'https://www.bbc.com/portuguese', topic: 'mundo e análises' },
+  { url: 'https://www.bbc.com/portuguese/topics/c340q430z4vt', topic: 'ciência e saúde' },
+  { url: 'https://www.cnnbrasil.com.br/', topic: 'notícias Brasil hoje' },
+  // Dados oficiais & Ciência brasileira
+  { url: 'https://agenciadenoticias.ibge.gov.br/', topic: 'dados IBGE e economia Brasil' },
+  { url: 'https://revistapesquisa.fapesp.br/', topic: 'ciência e pesquisa Brasil' },
+  // Enciclopédia & Educação PT-BR (conhecimento duradouro de alta qualidade)
+  { url: 'https://pt.wikipedia.org/wiki/Portal:Eventos_atuais', topic: 'eventos atuais mundo' },
+  { url: 'https://pt.wikipedia.org/wiki/Wikip%C3%A9dia:Artigos_destacados', topic: 'enciclopédia conhecimento geral' },
+  { url: 'https://www.todamateria.com.br/', topic: 'educação ciência e história' },
+  { url: 'https://brasilescola.uol.com.br/', topic: 'educação ciência e história' },
+  // Tecnologia, Programação & Saúde confiável PT-BR
+  { url: 'https://tecnoblog.net/', topic: 'tecnologia e inovação' },
+  { url: 'https://canaltech.com.br/', topic: 'tecnologia inteligência artificial' },
+  { url: 'https://developer.mozilla.org/pt-BR/docs/Web', topic: 'programação e desenvolvimento web' },
+  { url: 'https://drauziovarella.uol.com.br/', topic: 'saúde e medicina' },
+  // Fontes internacionais abertas para aprendizado multilíngue contínuo (EN, ES, DE, FR, IT)
+  // English (US / UK / Global)
+  { url: 'https://www.bbc.com/news', topic: 'world news today', lang: 'en' },
+  { url: 'https://www.bbc.com/news/technology', topic: 'technology and AI', lang: 'en' },
+  { url: 'https://www.bbc.com/news/science_and_environment', topic: 'science and space', lang: 'en' },
+  { url: 'https://apnews.com/', topic: 'world news today', lang: 'en' },
+  { url: 'https://www.npr.org/sections/news/', topic: 'world news today', lang: 'en' },
+  { url: 'https://www.theguardian.com/international', topic: 'world news analysis', lang: 'en' },
+  { url: 'https://arstechnica.com/', topic: 'technology and science', lang: 'en' },
+  { url: 'https://techcrunch.com/', topic: 'startups and AI technology', lang: 'en' },
+  { url: 'https://www.nasa.gov/news/all-news/', topic: 'space and astronomy', lang: 'en' },
+  { url: 'https://en.wikipedia.org/wiki/Portal:Current_events', topic: 'current world events', lang: 'en' },
+  // Español (España / Latinoamérica)
+  { url: 'https://www.bbc.com/mundo', topic: 'noticias del mundo hoy', lang: 'es' },
+  { url: 'https://www.dw.com/es/temas/s-30684', topic: 'noticias internacionales', lang: 'es' },
+  { url: 'https://www.france24.com/es/', topic: 'actualidad mundial', lang: 'es' },
+  { url: 'https://www.xataka.com/', topic: 'tecnología e inteligencia artificial', lang: 'es' },
+  { url: 'https://es.wikipedia.org/wiki/Portal:Actualidad', topic: 'actualidad enciclopedia', lang: 'es' },
+  // Deutsch (Deutschland / DACH)
+  { url: 'https://www.dw.com/de/themen/s-9077', topic: 'nachrichten heute', lang: 'de' },
+  { url: 'https://www.tagesschau.de/', topic: 'aktuelle nachrichten deutschland', lang: 'de' },
+  { url: 'https://www.heise.de/', topic: 'technologie und ki', lang: 'de' },
+  { url: 'https://de.wikipedia.org/wiki/Wikipedia:Hauptseite', topic: 'wissen enzyklopädie', lang: 'de' },
+  // Français (France / Francophonie)
+  { url: 'https://www.france24.com/fr/', topic: 'actualités monde', lang: 'fr' },
+  { url: 'https://www.rfi.fr/fr/', topic: 'actualités internationales', lang: 'fr' },
+  { url: 'https://www.futura-sciences.com/', topic: 'sciences et technologie', lang: 'fr' },
+  { url: 'https://fr.wikipedia.org/wiki/Portail:Actualit%C3%A9', topic: 'actualités encyclopédie', lang: 'fr' },
+  // Italiano (Italia)
+  { url: 'https://www.ansa.it/', topic: 'notizie oggi italia', lang: 'it' },
+  { url: 'https://www.rainews.it/', topic: 'ultime notizie mondo', lang: 'it' },
+  { url: 'https://www.ilpost.it/', topic: 'approfondimenti e notizie', lang: 'it' },
+  { url: 'https://it.wikipedia.org/wiki/Portale:Attualit%C3%A0', topic: 'attualità enciclopedia', lang: 'it' }
+];
+const MAX_FRONTIER_URLS = 320;
+const MAX_VISITED_URLS = 600;
+const MAX_RECENT_TRAIL = 30;
+
+function pushActivityLog(entry) {
+  if (!Array.isArray(memory.activityLog)) memory.activityLog = [];
+  memory.activityLog.push(Object.assign({ at: new Date().toISOString() }, entry));
+  if (memory.activityLog.length > 40) {
+    memory.activityLog = memory.activityLog.slice(-40);
+  }
+}
+
+let saveTimer = null;
+let pplMemSaveTimer = null;
+let saveInFlight = false;
+let saveQueued = false;
+let studyTimer = null;
+let studyIndex = 0;
+let isStudying = false;
+let existingKeysCache = null;
+
+function rebuildExistingKeysCache() {
+  existingKeysCache = new Set();
+  for (const e of memory.entries) {
+    if (!e || !e.text) continue;
+    const k = normalizeText(e.text).slice(0, 80);
+    if (k) existingKeysCache.add(k);
+  }
+}
+
+function getBm25Ppl() {
+  try { return pplRuntime ? pplRuntime.loadNativeModule('bm25_engine') : null; } catch (e) { return null; }
+}
+
+function getAiMemPpl() {
+  try {
+    const mod = pplRuntime ? pplRuntime.loadNativeModule('papaleguas_ai') : null;
+    return (mod && typeof mod.mem_add === 'function' && typeof mod.mem_recall === 'function') ? mod : null;
+  } catch (e) { return null; }
+}
+
+function getPplCompressPpl() {
+  try {
+    const mod = pplRuntime ? pplRuntime.loadNativeModule('ppl_compress') : null;
+    return (mod && typeof mod.write_file === 'function' && typeof mod.read_file === 'function') ? mod : null;
+  } catch (e) { return null; }
+}
+
+let pplMemSynced = false;
+function syncToNativePplMemory() {
+  const aiMem = getAiMemPpl();
+  if (!aiMem) return;
+  try {
+    if (!pplMemSynced) {
+      pplMemSynced = true;
+      aiMem.mem_load(PPL_MEM_FILE);
+      for (const e of memory.entries) {
+        if (e && e.text) aiMem.mem_add(e.topic || '', e.text);
+      }
+      aiMem.mem_save(PPL_MEM_FILE);
+    }
+  } catch (e) {}
+}
+
+function normalizeText(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tokenizeWords(s) {
+  const stop = new Set(['de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'nos', 'nas', 'um', 'uma', 'os', 'as', 'o', 'a', 'e', 'ou', 'que', 'para', 'com', 'por', 'como', 'qual', 'quais', 'quem', 'onde', 'quando', 'sobre', 'mais', 'muito', 'seu', 'sua', 'voce', 'niara', 'me', 'te', 'se']);
+  return normalizeText(s)
+    .split(' ')
+    .filter((w) => w.length >= 3 && !stop.has(w));
+}
+
+function loadMemory() {
+  try {
+    let rawJson = '';
+    const zMod = getPplCompressPpl();
+    if (zMod && fs.existsSync(MEMORY_PPLZ_FILE)) {
+      try {
+        rawJson = String(zMod.read_file(MEMORY_PPLZ_FILE) || '');
+      } catch (e) { rawJson = ''; }
+    }
+    if (!rawJson && fs.existsSync(MEMORY_FILE)) {
+      rawJson = fs.readFileSync(MEMORY_FILE, 'utf8');
+    }
+    if (rawJson) {
+      const parsed = JSON.parse(rawJson);
+      if (parsed && Array.isArray(parsed.entries)) {
+        memory = Object.assign(memory, parsed);
+        if (!Array.isArray(memory.crawlFrontier)) memory.crawlFrontier = [];
+        if (!Array.isArray(memory.visitedUrls)) memory.visitedUrls = [];
+        if (!memory.webNavStats || typeof memory.webNavStats !== 'object') {
+          memory.webNavStats = { pagesCrawled: 0, sublinksDiscovered: 0, sublinksFollowed: 0, lastCrawledAt: null, lastUrl: null, recentTrail: [] };
+        }
+        if (!Array.isArray(memory.webNavStats.recentTrail)) memory.webNavStats.recentTrail = [];
+        // Sincroniza contagem exata do arquivo histórico ilimitado em disco (niara_memory_archive.ndjson)
+        try {
+          if (fs.existsSync(ARCHIVE_FILE)) {
+            const rawArc = fs.readFileSync(ARCHIVE_FILE, 'utf8');
+            const arcLines = rawArc ? rawArc.split('\n').filter(Boolean).length : 0;
+            if (arcLines > Number(memory.archivedCount || 0)) {
+              memory.archivedCount = arcLines;
+            }
+          }
+        } catch (e) {}
+        pruneMemory();
+      }
+    }
+  } catch (e) {
+    swallowed(e, 'niaraLearner:loadMemory');
+  }
+}
+
+function isUserChatPriorityActive() {
+  if (!pplAiWorker) return false;
+  if (typeof pplAiWorker.hasActiveUserQuestion === 'function' && pplAiWorker.hasActiveUserQuestion()) return true;
+  if (typeof pplAiWorker.isUserRecentlyActive === 'function' && pplAiWorker.isUserRecentlyActive(30000)) return true;
+  return false;
+}
+
+function schedulePplMemSave() {
+  if (pplMemSaveTimer) return;
+  pplMemSaveTimer = setTimeout(() => {
+    pplMemSaveTimer = null;
+    if (isUserChatPriorityActive()) {
+      schedulePplMemSave();
+      return;
+    }
+    const aiMem = getAiMemPpl();
+    if (aiMem) {
+      try {
+        aiMem.mem_save(PPL_MEM_FILE);
+        if (externalStorage) externalStorage.mirrorFileToExternal(PPL_MEM_FILE, 'memory');
+      } catch (e) {}
+    }
+  }, 180000);
+  if (pplMemSaveTimer.unref) pplMemSaveTimer.unref();
+}
+
+function flushMemorySync() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const payload = JSON.stringify(memory);
+    const zMod = getPplCompressPpl();
+    let wrotePplz = false;
+    if (zMod) {
+      try {
+        const zr = JSON.parse(String(zMod.write_file(MEMORY_PPLZ_FILE, payload) || '{}'));
+        wrotePplz = Boolean(zr && zr.ok);
+      } catch (e) {}
+    }
+    if (wrotePplz) {
+      if (externalStorage) externalStorage.mirrorFileToExternal(MEMORY_PPLZ_FILE, 'memory');
+    } else {
+      const tmp = `${MEMORY_FILE}.tmp`;
+      fs.writeFileSync(tmp, payload, 'utf8');
+      fs.renameSync(tmp, MEMORY_FILE);
+    }
+  } catch (e) {}
+  try {
+    const aiMem = getAiMemPpl();
+    if (aiMem) {
+      aiMem.mem_save(PPL_MEM_FILE);
+      if (externalStorage) externalStorage.mirrorFileToExternal(PPL_MEM_FILE, 'memory');
+    }
+  } catch (e) {}
+}
+
+function scheduleSave() {
+  if (saveTimer) return;
+  const waitMs = isUserChatPriorityActive() ? 180000 : 120000;
+  saveTimer = setTimeout(async () => {
+    saveTimer = null;
+    if (isUserChatPriorityActive()) {
+      scheduleSave();
+      return;
+    }
+    if (saveInFlight) {
+      saveQueued = true;
+      return;
+    }
+    saveInFlight = true;
+    try {
+      await fs.promises.mkdir(DATA_DIR, { recursive: true });
+      const payload = JSON.stringify(memory);
+      const zMod = getPplCompressPpl();
+      let wrotePplz = false;
+      if (zMod) {
+        try {
+          const zr = JSON.parse(String(zMod.write_file(MEMORY_PPLZ_FILE, payload) || '{}'));
+          wrotePplz = Boolean(zr && zr.ok);
+        } catch (e) {}
+      }
+      if (wrotePplz) {
+        if (externalStorage) externalStorage.mirrorFileToExternal(MEMORY_PPLZ_FILE, 'memory');
+      } else {
+        const tmp = `${MEMORY_FILE}.tmp`;
+        await fs.promises.writeFile(tmp, payload, 'utf8');
+        await fs.promises.rename(tmp, MEMORY_FILE);
+      }
+    } catch (e) {
+      swallowed(e, 'niaraLearner:saveMemory');
+    } finally {
+      saveInFlight = false;
+      if (saveQueued) {
+        saveQueued = false;
+        scheduleSave();
+      }
+    }
+  }, waitMs);
+  if (saveTimer.unref) saveTimer.unref();
+}
+
+process.once('SIGTERM', flushMemorySync);
+process.once('SIGINT', flushMemorySync);
+
+function parsePubDateMs(rawDate) {
+  const s = String(rawDate || '').trim();
+  if (!s) return 0;
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) && ms > 1577836800000 ? ms : 0;
+}
+
+function isWithinLast24Hours(pubMs, nowMs = Date.now()) {
+  if (!pubMs || !Number.isFinite(pubMs)) return false;
+  const age = nowMs - pubMs;
+  // Permite pequena folga futura (+3h) por fuso de servidores RSS, e exige idade máxima estrita de 24h
+  return age >= (-3 * 60 * 60 * 1000) && age <= WINDOW_24H_MS;
+}
+
+function formatRelativeAgePt(pubMs, nowMs = Date.now()) {
+  if (!pubMs || !Number.isFinite(pubMs)) return 'últimas 24h';
+  const diffMin = Math.max(0, Math.round((nowMs - pubMs) / 60000));
+  if (diffMin < 2) return 'agora';
+  if (diffMin < 60) return `há ${diffMin} min`;
+  const diffH = Math.round(diffMin / 60);
+  if (diffH <= 24) return `há ${diffH}h`;
+  return 'últimas 24h';
+}
+
+function hasCodeOrHtmlNoise(text) {
+  const t = String(text || '');
+  if (!t) return true;
+  // Detecta JavaScript, CSS, JSON-LD ou código vazado de páginas HTML
+  if (/(?:document\.(?:addEventListener|getElementById|querySelector|createElement|write|cookie)|window\.(?:addEventListener|location|dataLayer|__NEXT_DATA__|gtag)|function\s*\([^)]{0,40}\)\s*\{|\b(?:var|const|let)\s+[a-zA-Z_$][\w$]*\s*=|=>\s*\{|dataLayer\.push|gtag\s*\(|fbq\s*\(|__NEXT_DATA__|"@context"\s*:|"@type"\s*:|application\/ld\+json|@media\s*\(|font-family\s*:|background-color\s*:|z-index\s*:|display\s*:\s*(?:none|flex|block|grid)|Just a moment|__cf_chl_|Enable JavaScript|verify you are human)/i.test(t)) {
+    return true;
+  }
+  const withoutUrls = t.replace(/https?:\/\/\S+/gi, ' ');
+  // Muitos caracteres de código ({ } ; = < >) em relação ao tamanho do texto
+  const codeChars = (withoutUrls.match(/[{}<>;=\\]/g) || []).length;
+  if (withoutUrls.length >= 40 && (codeChars / withoutUrls.length) > 0.04) return true;
+  // Tokens sem espaço muito longos que não são URLs (hashes, base64, JS minificado)
+  if (/[A-Za-z0-9_$./-]{48,}/.test(withoutUrls)) return true;
+  // Proporção de letras e espaços muito baixa
+  const proseChars = (withoutUrls.match(/[a-zA-ZÀ-ÿ\s]/g) || []).length;
+  if (withoutUrls.length >= 45 && (proseChars / withoutUrls.length) < 0.72) return true;
+  return false;
+}
+
+function stripEncodedAndRawHtml(raw) {
+  let s = String(raw || '');
+  if (niaraI18n && typeof niaraI18n.decodeAndStripHtml === 'function') {
+    // Preserva o sufixo "| Fonte: https://..." se existir
+    const srcMatch = s.match(/(\|\s*Fonte:\s*https?:\/\/\S+)\s*$/i);
+    const core = srcMatch ? s.slice(0, srcMatch.index).trim() : s;
+    let cleaned = niaraI18n.decodeAndStripHtml(core);
+    // Se a descrição pós " — " ficou duplicando exatamente o título ou vazia, remove o " — " sobrando
+    const dashIdx = cleaned.indexOf(' — ');
+    if (dashIdx > 10) {
+      const head = cleaned.slice(0, dashIdx).trim();
+      const tail = cleaned.slice(dashIdx + 3).trim();
+      const normA = head.replace(/\s+[-–—|]\s+[^-–—|]{2,40}$/, '').toLowerCase().replace(/[^a-z0-9\u00c0-\u024f]+/g, ' ').trim();
+      const normB = tail.toLowerCase().replace(/[^a-z0-9\u00c0-\u024f]+/g, ' ').trim();
+      if (!tail || tail.length < 18 || normB === normA || normB.startsWith(normA) || normA.startsWith(normB)) {
+        cleaned = head;
+      }
+    }
+    return srcMatch ? `${cleaned} ${srcMatch[1]}` : cleaned;
+  }
+  return s.replace(/&lt;[^&]{1,400}&gt;/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function sanitizeExtractedText(raw, title = '') {
+  let s = stripEncodedAndRawHtml(raw)
+    .replace(/\r\n/g, '\n')
+    // Remove blocos de script/style/JSON inline que escaparam do parser C
+    .replace(/(?:document|window)\.[a-zA-Z_$][\w$.]*\s*\([^;\n]{0,400}\)\s*;?/g, ' ')
+    .replace(/function\s*[a-zA-Z0-9_$]*\s*\([^)]{0,80}\)\s*\{[^}]{0,600}\}/g, ' ')
+    .replace(/\{[^{}]{0,400}"@(?:context|type)"[^{}]{0,400}\}/g, ' ')
+    // Remove boilerplate de sites (copyright, cookies, privacidade, menus)
+    .replace(/[@©]\s*\d{4}\s*[-–—]?\s*(?:all\s+rights?\s+reserved|todos\s+os\s+direitos\s+reservados)[^.\n]*\.?/gi, ' ')
+    .replace(/designed\s+and\s+developed\s+by\s+[A-Za-z0-9_.-]+\.?/gi, ' ')
+    .replace(/(?:pol[ií]tica\s+de\s+privacidade|termos\s+de\s+uso|aceitar\s+(?:todos\s+os\s+)?cookies|gerenciar\s+cookies|assine\s+para\s+continuar|fa[cç]a\s+login|compartilhe\s+esta\s+not[ií]cia|leia\s+tamb[eé]m\s*:?)/gi, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  // Remove repetição imediata do título no início do corpo
+  if (title && title.length >= 12) {
+    const tClean = title.trim();
+    if (s.toLowerCase().startsWith(tClean.toLowerCase())) {
+      const rest = s.slice(tClean.length).replace(/^[\s\-–—:|]+/, '').trim();
+      if (rest.length >= 40) s = rest;
+    }
+  }
+
+  // Filtra sentenças/linhas individuais que ainda contenham código JS/CSS
+  const lines = s.split(/\n+/).map((l) => l.trim()).filter((l) => l.length >= 15 && !hasCodeOrHtmlNoise(l));
+  return lines.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function isNoiseOrAncientEntry(text, url = '') {
+  const t = String(text || '');
+  const u = String(url || '');
+  if (hasCodeOrHtmlNoise(t)) return true;
+  if (/wgRequestId|wgPageName|RLCONF|RLSTATE|mediawiki\.page|"outubro","novembro","dezembro"/i.test(t)) return true;
+  if (/Jogos[_ ]Pan-Americanos[_ ]de[_ ](?:19\d\d|20[01]\d|202[0-4])|Belize[_ ]nos[_ ]Jogos/i.test(t + ' ' + u)) return true;
+  if (/pt\.wikipedia\.org\/wiki\/[^?#]*(?:_de_)(?:18\d\d|19\d\d|20[01]\d|202[0-4])(?:[_/?#]|$)/i.test(u + ' ' + t)) return true;
+  return false;
+}
+
+function pruneMemory() {
+  const prevLen = memory.entries.length;
+  // Memória livre sem limite de capacidade e sem expiração por idade: apenas filtra ruído técnico quebrado e limpa HTML escapado antigo
+  memory.entries = memory.entries.filter((e) => {
+    if (!e || !e.text) return false;
+    if (/&lt;[a-z/]|&amp;nbsp;|<a\s+href=|<font\s+color=/i.test(e.text)) {
+      e.text = stripEncodedAndRawHtml(e.text);
+    }
+    if (isNoiseOrAncientEntry(e.text, e.sourceUrl || '')) return false;
+    return true;
+  });
+  if (Array.isArray(memory.crawlFrontier)) {
+    memory.crawlFrontier = memory.crawlFrontier.filter((x) => (
+      x && x.url &&
+      Number(x.depth || 0) <= MAX_CRAWL_DEPTH &&
+      !isNoiseOrAncientEntry(x.topic || '', x.url) &&
+      !/google\.com\/(?:custom|search)|gioscore\.com|sofascore\.|flashscore\.|livescore\./i.test(x.url)
+    ));
+  }
+  if (memory.entries.length > HOT_RAM_ENTRIES) {
+    // Consolida excedente em 1 arquivo diário (archive_YYYY-MM-DD.jsonl) com rotação automática de 7 dias
+    const overflowCount = memory.entries.length - HOT_RAM_ENTRIES;
+    const overflow = memory.entries.slice(0, overflowCount);
+    memory.entries = memory.entries.slice(overflowCount);
+    memory.archivedCount = Number(memory.archivedCount || 0) + overflow.length;
+    try {
+      const lines = overflow.map((e) => JSON.stringify(e)).join('\n') + '\n';
+      const arcDir = externalStorage ? externalStorage.getArchiveDir() : path.join(DATA_DIR, 'archive');
+      fs.mkdirSync(arcDir, { recursive: true });
+      const dayTag = new Date().toISOString().slice(0, 10);
+      const dailyFile = path.join(arcDir, `archive_${dayTag}.jsonl`);
+      fs.promises.appendFile(dailyFile, lines, 'utf8').catch(() => {});
+      // Rotação assíncrona esporádica: remove arquivos de arquivo com mais de 7 dias
+      if (!global.__plArchivePrunedAt || (Date.now() - global.__plArchivePrunedAt) > 6 * 3600 * 1000) {
+        global.__plArchivePrunedAt = Date.now();
+        fs.promises.readdir(arcDir).then((files) => {
+          const cutoff = Date.now() - 7 * 24 * 3600 * 1000;
+          for (const fname of files) {
+            if (!/^archive_/.test(fname)) continue;
+            const fp = path.join(arcDir, fname);
+            fs.promises.stat(fp).then((st) => {
+              if (st.mtimeMs < cutoff) fs.promises.unlink(fp).catch(() => {});
+            }).catch(() => {});
+          }
+        }).catch(() => {});
+      }
+    } catch (e) {}
+  }
+  if (memory.entries.length !== prevLen || !existingKeysCache) {
+    rebuildExistingKeysCache();
+  }
+}
+
+function learnFromSnippets(topic, snippets, kind = 'web', extraMeta = null) {
+  if (!Array.isArray(snippets) || snippets.length === 0) return 0;
+  const bm25 = getBm25Ppl();
+  let added = 0;
+  const now = Date.now();
+  if (!existingKeysCache) rebuildExistingKeysCache();
+
+  for (const raw of snippets) {
+    const isObj = raw && typeof raw === 'object';
+    let text = String(isObj ? (raw.text || '') : (raw || '')).trim();
+    const embeddedSrcM = text.match(/\|\s*Fonte:\s*(https?:\/\/\S+)/i);
+    const itemUrl = (isObj ? String(raw.url || '').trim() : '') || (embeddedSrcM ? embeddedSrcM[1].replace(/[.,;!?)]+$/, '') : '');
+    const itemPubAt = (isObj && raw.publishedAt) ? String(raw.publishedAt) : ((extraMeta && extraMeta.publishedAt) || '');
+    const itemPubMs = (isObj && raw.pubMs) ? Number(raw.pubMs) : parsePubDateMs(itemPubAt);
+    const itemFresh24h = Boolean(
+      (isObj && raw.fresh24h) ||
+      (extraMeta && extraMeta.fresh24h) ||
+      (itemPubMs > 0 && isWithinLast24Hours(itemPubMs, now))
+    );
+
+    const bodyWithoutSrc = text.replace(/\|\s*Fonte:\s*https?:\/\/\S+/gi, '').trim();
+    let cleanBody = bodyWithoutSrc;
+    if (bm25 && typeof bm25.clean_search_snippet === 'function') {
+      try { cleanBody = String(bm25.clean_search_snippet(cleanBody) || cleanBody); } catch (e) {}
+    }
+    cleanBody = cleanBody.replace(/\s+/g, ' ').trim();
+    if (itemUrl) {
+      const srcSuffix = ` | Fonte: ${itemUrl}`;
+      const maxBodyLen = Math.max(120, 760 - srcSuffix.length);
+      text = `${cleanBody.slice(0, maxBodyLen)}${srcSuffix}`;
+    } else {
+      text = cleanBody.slice(0, 760);
+    }
+    if (text.length < 24) continue;
+    if (isNoiseOrAncientEntry(text, itemUrl)) continue;
+    const key = normalizeText(text).slice(0, 80);
+    if (!key || existingKeysCache.has(key)) continue;
+    existingKeysCache.add(key);
+
+    const words = tokenizeWords(`${topic} ${text}`);
+    const itemLang = (isObj && raw.lang)
+      ? String(raw.lang).slice(0, 5).toLowerCase()
+      : (extraMeta && extraMeta.lang)
+        ? String(extraMeta.lang).slice(0, 5).toLowerCase()
+        : (niaraI18n ? niaraI18n.detectTextLanguage(text, itemUrl) : 'pt');
+    const entry = {
+      id: `nm_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      topic: String(topic || '').slice(0, 100),
+      text,
+      kind,
+      lang: itemLang,
+      ts: itemPubMs && isWithinLast24Hours(itemPubMs, now) ? itemPubMs : now,
+      learnedAt: now,
+      len: Math.max(1, words.length)
+    };
+    if (itemPubAt) entry.publishedAt = itemPubAt;
+    if (itemUrl) entry.sourceUrl = itemUrl;
+    if (itemFresh24h) entry.fresh24h = true;
+
+    memory.entries.push(entry);
+    const aiMem = getAiMemPpl();
+    if (aiMem) {
+      try { aiMem.mem_add(String(topic || '').slice(0, 90), text); } catch (e) {}
+    }
+    memory.totalLearned += 1;
+    added += 1;
+  }
+
+  if (added > 0) {
+    if (memory.entries.length > HOT_RAM_ENTRIES) pruneMemory();
+    scheduleSave();
+    schedulePplMemSave();
+  }
+  return added;
+}
+
+// Busca na memória própria da Papaléguas IA: prioriza memória semântica nativa em PPL (.pplmem) com filtro PT-BR e reranking
+const RECALL_STOPWORDS = new Set([
+  'quem', 'qual', 'quais', 'como', 'onde', 'quando', 'porque', 'por', 'para', 'com', 'sem',
+  'sobre', 'que', 'foi', 'era', 'sao', 'esta', 'estao', 'tem', 'tinha', 'ter', 'ser', 'fazer',
+  'uma', 'uns', 'umas', 'dos', 'das', 'nos', 'nas', 'pelo', 'pela', 'pelos', 'pelas', 'isso',
+  'esse', 'essa', 'este', 'esta', 'aquele', 'aquela', 'voce', 'voces', 'meu', 'minha', 'seu',
+  'sua', 'fale', 'conte', 'diga', 'explique', 'explica', 'sabe', 'sabem', 'hoje', 'agora', 'aqui'
+]);
+
+function extractMeaningfulTerms(query) {
+  const all = tokenizeWords(query);
+  const filtered = all.filter((w) => w.length >= 3 && !RECALL_STOPWORDS.has(w));
+  return filtered.length > 0 ? filtered : all;
+}
+
+function recall(query, topK = 3, preferredLang = '') {
+  syncToNativePplMemory();
+  const targetLang = String(preferredLang || '').trim().toLowerCase().slice(0, 2);
+  const contentTerms = extractMeaningfulTerms(query);
+  const expandedConcepts = (niaraConcepts && typeof niaraConcepts.expandQueryTerms === 'function' && contentTerms.length > 0)
+    ? niaraConcepts.expandQueryTerms(contentTerms, 4)
+    : [];
+  const minRequiredHits = contentTerms.length <= 1 ? 1 : Math.ceil(contentTerms.length * 0.6);
+  const aiMem = getAiMemPpl();
+  if (aiMem) {
+    try {
+      const fetchK = Math.min(12, Math.max(topK * 4, 8));
+      const enrichedQuery = expandedConcepts.length > 0
+        ? `${String(query || '')} ${expandedConcepts.slice(0, 2).map((c) => c.term).join(' ')}`
+        : String(query || '');
+      const raw = String(aiMem.mem_recall(enrichedQuery, fetchK) || '').trim();
+      if (!raw) return [];
+      const candidates = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+      const filtered = [];
+      for (const line of candidates) {
+        const srcM = line.match(/\|\s*Fonte:\s*(https?:\/\/\S+)/i);
+        const url = srcM ? srcM[1] : '';
+        if (isNoiseOrAncientEntry(line, url)) continue;
+        // Se o aparelho informou idioma (ex: pt, en, es, de, fr, it), filtra para entregar no idioma do usuário!
+        if (targetLang && niaraI18n && typeof niaraI18n.detectTextLanguage === 'function') {
+          const lineLang = niaraI18n.detectTextLanguage(line, url);
+          if (lineLang !== targetLang) continue;
+        }
+        const lNorm = normalizeText(line);
+        let hits = 0;
+        for (const qt of contentTerms) {
+          if (lNorm.includes(qt)) hits += 1;
+        }
+        let conceptHits = 0;
+        let conceptScore = 0;
+        for (const c of expandedConcepts) {
+          if (lNorm.includes(c.term)) {
+            conceptHits += 1;
+            conceptScore += 1.4 * (c.weight || 0.2);
+          }
+        }
+        const hasRule = /\[Regra\/Corre[cç][aã]o Verificada\]/i.test(line);
+        // Modo anti-desinformação + expansão conceitual: aceita >= 60% dos termos exatos OU termo exato + 2 conceitos associados aprendidos
+        const passesDirect = hits >= minRequiredHits;
+        const passesConcept = hits >= 1 && conceptHits >= 2;
+        if (contentTerms.length > 0 && !passesDirect && !passesConcept && !(hasRule && hits >= 1)) continue;
+        const score = hits * 3 + conceptScore + (url ? 1.0 : 0) + (hasRule ? 8.0 : 0);
+        filtered.push({ line, score });
+      }
+      filtered.sort((a, b) => b.score - a.score);
+      return filtered.slice(0, topK).map((x) => x.line);
+    } catch (e) {}
+  }
+  const qTerms = contentTerms;
+  if (qTerms.length === 0 || memory.entries.length === 0) return [];
+  const bm25 = getBm25Ppl();
+  const totalDocs = memory.entries.length;
+  let totalLen = 0;
+  for (const e of memory.entries) totalLen += (e.len || 15);
+  const avgDocLen = Math.max(1, Math.round(totalLen / totalDocs));
+
+  // Frequência de documento por termo da consulta
+  const docFreqs = new Map();
+  for (const term of qTerms) {
+    let df = 0;
+    for (const e of memory.entries) {
+      const hay = normalizeText(`${e.topic} ${e.text}`);
+      if (hay.includes(term)) df++;
+    }
+    docFreqs.set(term, Math.max(1, df));
+  }
+
+  const scored = [];
+  for (const e of memory.entries) {
+    const hay = normalizeText(`${e.topic} ${e.text}`);
+    let score = 0;
+    let matched = 0;
+    for (const term of qTerms) {
+      let tf = 0;
+      let idx = hay.indexOf(term);
+      while (idx !== -1) {
+        tf++;
+        idx = hay.indexOf(term, idx + term.length);
+      }
+      if (tf > 0) {
+        matched++;
+        const df = docFreqs.get(term) || 1;
+        if (bm25 && typeof bm25.bm25_term_score === 'function') {
+          try {
+            score += Number(bm25.bm25_term_score(tf, e.len || 15, avgDocLen, df, totalDocs)) || 0;
+          } catch (err) {
+            score += tf;
+          }
+        } else {
+          score += tf * (1 + Math.log((totalDocs + 1) / (df + 0.5)));
+        }
+      }
+    }
+    if (matched >= minRequiredHits && score >= 1.2) {
+      // Pequeno bônus para conhecimento mais recente
+      const ageHours = Math.max(0, (Date.now() - (e.ts || 0)) / 3600000);
+      const recencyBonus = ageHours < 24 ? 0.5 : (ageHours < 168 ? 0.2 : 0);
+      scored.push({ entry: e, score: score + recencyBonus, matched });
+    }
+  }
+
+  scored.sort((a, b) => (b.matched - a.matched) || (b.score - a.score));
+  return scored.slice(0, topK).map((s) => s.entry.text);
+}
+
+function extractDirectNewsUrl(rawLink) {
+  const s = String(rawLink || '').replace(/&amp;/g, '&').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    if (u.hostname.includes('bing.com') && u.searchParams.get('url')) {
+      return decodeURIComponent(u.searchParams.get('url'));
+    }
+    return s;
+  } catch (e) {
+    return s;
+  }
+}
+
+function parseRssXml24h(xml, maxItems = 6, allowUndated = false) {
+  const now = Date.now();
+  const items = [];
+  const re = /<item>([\s\S]*?)<\/item>/gi;
+  const dec = (s) => String(s || '')
+    .replace(/<!\[CDATA\[|\]\]>/g, ' ')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ')
+    .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  let m;
+  while ((m = re.exec(String(xml || ''))) !== null && items.length < maxItems * 2) {
+    const blk = m[1];
+    const tMatch = blk.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
+    const dMatch = blk.match(/<description>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/description>/i);
+    const lMatch = blk.match(/<link>([\s\S]*?)<\/link>/i);
+    const sMatch = blk.match(/<source(?:\s+url=["']([^"']+)["'])?[^>]*>([\s\S]*?)<\/source>/i);
+    const pMatch = blk.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
+    if (!tMatch || !tMatch[1]) continue;
+    const title = dec(tMatch[1]);
+    if (title.length < 15) continue;
+    const pubMs = pMatch ? parsePubDateMs(dec(pMatch[1])) : 0;
+    if (pubMs > 0) {
+      if (!isWithinLast24Hours(pubMs, now)) continue;
+    } else if (!allowUndated) {
+      continue;
+    }
+    const desc = dMatch ? dec(dMatch[1]).slice(0, 350) : '';
+    const sourceUrlFallback = sMatch && sMatch[1] ? extractDirectNewsUrl(sMatch[1]) : '';
+    const link = extractDirectNewsUrl(lMatch ? lMatch[1] : '') || sourceUrlFallback;
+    let host = '';
+    if (link) {
+      try { host = new URL(link).hostname.replace(/^www\./, ''); } catch (e) {}
+    }
+    let body = title;
+    if (desc && desc.length > title.length + 15 && !desc.toLowerCase().startsWith(title.toLowerCase().slice(0, 28))) {
+      body += ' — ' + desc;
+    }
+    body = body.slice(0, 580);
+    const publishedAt = pubMs ? new Date(pubMs).toISOString() : new Date(now).toISOString();
+    items.push({
+      title,
+      summary: desc && desc.length > 20 ? desc : title,
+      url: link,
+      host,
+      pubMs: pubMs || now,
+      publishedAt,
+      ageLabel: formatRelativeAgePt(pubMs || now, now),
+      fresh24h: true,
+      text: link ? `${body} | Fonte: ${link}` : body
+    });
+  }
+  items.sort((a, b) => (b.pubMs || 0) - (a.pubMs || 0));
+  return items.slice(0, maxItems);
+}
+
+function fetchHttpsRss24h(hostname, reqPath, timeoutMs = 3200, maxItems = 6, allowUndated = false) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (items) => { if (!settled) { settled = true; resolve(items); } };
+    const timer = setTimeout(() => done([]), timeoutMs);
+    if (timer.unref) timer.unref();
+    try {
+      const req = https.get({
+        hostname,
+        path: reqPath,
+        headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/124.0.0.0 Safari/537.36' }
+      }, (res) => {
+        let xml = '';
+        res.on('data', (c) => { if (xml.length < 180000) xml += c.toString('utf8'); });
+        res.on('end', () => {
+          clearTimeout(timer);
+          done(parseRssXml24h(xml, maxItems, allowUndated));
+        });
+      });
+      req.on('error', () => { clearTimeout(timer); done([]); });
+      req.end();
+    } catch (e) { clearTimeout(timer); done([]); }
+  });
+}
+
+async function fetchFreshNews24h(query, timeoutMs = 4000) {
+  const now = Date.now();
+  const cleanQ = String(query || '').trim().slice(0, 120);
+  const collected = [];
+  const seen = new Set();
+
+  const pushUnique = (item) => {
+    if (!item || !item.title || item.title.length < 15) return;
+    if (item.pubMs && !isWithinLast24Hours(item.pubMs, now)) return;
+    const k = normalizeText(item.title).slice(0, 60);
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    collected.push(item);
+  };
+
+  // 1. Motor de Busca Nativo PPL C11 (já filtra Bing News últimas 24h interval="7" + G1 + Google News when:1d)
+  if (pplSearchWorker && typeof pplSearchWorker.searchNewsPpl === 'function') {
+    try {
+      const pplRes = await pplSearchWorker.searchNewsPpl(cleanQ || 'Brasil', 8, timeoutMs);
+      if (pplRes && pplRes.ok && Array.isArray(pplRes.results)) {
+        for (const r of pplRes.results) {
+          const title = String(r.title || '').trim();
+          const desc = String(r.desc || '').trim();
+          const url = String(r.url || '').trim();
+          const pubMs = parsePubDateMs(r.date || '');
+          // Rejeita estritamente qualquer matéria publicada há mais de 24 horas!
+          if (!pubMs || !isWithinLast24Hours(pubMs, now)) continue;
+          let host = '';
+          if (url) {
+            try { host = new URL(url).hostname.replace(/^www\./, ''); } catch (e) {}
+          }
+          let body = title;
+          if (desc && desc.length > title.length + 15) body += ' — ' + desc;
+          body = body.slice(0, 580);
+          pushUnique({
+            title,
+            summary: desc && desc.length > 20 ? desc : title,
+            url,
+            host,
+            pubMs,
+            publishedAt: new Date(pubMs).toISOString(),
+            ageLabel: formatRelativeAgePt(pubMs, now),
+            fresh24h: true,
+            text: url ? `${body} | Fonte: ${url}` : body
+          });
+        }
+      }
+    } catch (e) {}
+  }
+
+  // 2. Se o motor C11 trouxe poucos itens nas últimas 24h, complementa em paralelo com Bing 24h + Google News when:1d
+  if (collected.length < 4 && cleanQ) {
+    const [bing24, gnews24] = await Promise.all([
+      fetchHttpsRss24h('www.bing.com', `/news/search?q=${encodeURIComponent(cleanQ)}&format=rss&mkt=pt-BR&qft=interval%3d%227%22`, timeoutMs, 6, false),
+      fetchHttpsRss24h('news.google.com', `/rss/search?q=${encodeURIComponent(cleanQ + ' when:1d')}&hl=pt-BR&gl=BR&ceid=BR:pt-419`, timeoutMs, 6, false)
+    ]);
+    for (const it of [...bing24, ...gnews24]) pushUnique(it);
+  }
+
+  // Ordena pelas notícias mais recentes (últimas horas no topo!)
+  collected.sort((a, b) => (b.pubMs || 0) - (a.pubMs || 0));
+  return collected.slice(0, 6);
+}
+
+async function fetchGoogleNewsTopic(query, timeoutMs = 3500) {
+  const fresh = await fetchFreshNews24h(query, timeoutMs);
+  return fresh.map((it) => it.text);
+}
+
+function fetchLocalSearchRich(query, timeoutMs = 3500) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (items) => { if (!settled) { settled = true; resolve(items); } };
+    const timer = setTimeout(() => done([]), timeoutMs);
+    if (timer.unref) timer.unref();
+    try {
+      const req = http.get({
+        hostname: '127.0.0.1',
+        port: Number(process.env.PORT) || 8080,
+        path: `/api/search-rich?q=${encodeURIComponent(query)}`,
+        headers: { 'Accept': 'application/json' }
+      }, (res) => {
+        let body = '';
+        res.on('data', (c) => { if (body.length < 180000) body += c.toString('utf8'); });
+        res.on('end', () => {
+          clearTimeout(timer);
+          try {
+            const j = JSON.parse(body);
+            const items = [];
+            if (j && j.wiki && j.wiki.extract) {
+              items.push(`${j.wiki.title || query}: ${String(j.wiki.extract).slice(0, 750)}${j.wiki.url ? ' | Fonte: ' + j.wiki.url : ''}`);
+            }
+            const webList = (j && Array.isArray(j.web)) ? j.web : [];
+            for (const r of webList.slice(0, 4)) {
+              const txt = `${r.title || ''}${r.snippet ? ' — ' + r.snippet : ''}`.replace(/\s+/g, ' ').trim();
+              if (txt.length > 20) items.push(`${txt.slice(0, 600)}${r.url ? ' | Fonte: ' + r.url : ''}`);
+            }
+            done(items);
+          } catch (e) { done([]); }
+        });
+      });
+      req.on('error', () => { clearTimeout(timer); done([]); });
+      req.end();
+    } catch (e) { clearTimeout(timer); done([]); }
+  });
+}
+
+// Divide artigos longos (até 4.000+ caracteres) em blocos semânticos limpos de ~750 chars para aprendizado profundo
+function chunkLongText(title, fullText, url = '', chunkSize = 750, maxChunks = 6) {
+  const clean = String(fullText || '').replace(/\s+/g, ' ').trim();
+  if (clean.length < 80) return [];
+  const chunks = [];
+  let pos = 0;
+  let part = 1;
+  while (pos < clean.length && chunks.length < maxChunks) {
+    let end = Math.min(clean.length, pos + chunkSize);
+    if (end < clean.length) {
+      const lastDot = clean.lastIndexOf('. ', end);
+      if (lastDot > pos + Math.floor(chunkSize * 0.55)) end = lastDot + 1;
+    }
+    const piece = clean.slice(pos, end).trim();
+    if (piece.length >= 60) {
+      const prefix = title ? `${title}${maxChunks > 1 && clean.length > chunkSize ? ` [parte ${part}]` : ''}: ` : '';
+      const suffix = url ? ` | Fonte: ${url}` : '';
+      chunks.push(`${prefix}${piece}${suffix}`.slice(0, 900));
+      part++;
+    }
+    pos = end;
+    while (pos < clean.length && clean[pos] === ' ') pos++;
+  }
+  return chunks;
+}
+
+// Busca artigos enciclopédicos completos na Wikipédia PT (até 4.000 chars por artigo fatiados em blocos!)
+async function fetchWikipediaPtDeep(query, timeoutMs = 4500) {
+  const cleanQ = String(query || '').trim().slice(0, 100);
+  if (!cleanQ) return [];
+
+  // Motor de Busca Wikipédia PT Nativo PPL (C11 + OpenSSL em papaleguas_search.ppl)
+  if (pplSearchWorker && typeof pplSearchWorker.searchWikiPtPpl === 'function') {
+    try {
+      const j = await pplSearchWorker.searchWikiPtPpl(cleanQ, 4000, timeoutMs);
+      const pages = (j && j.query && j.query.pages) ? Object.values(j.query.pages) : [];
+      if (pages.length > 0) {
+        const items = [];
+        for (const pg of pages) {
+          const ext = String(pg && pg.extract || '').replace(/\s+/g, ' ').trim();
+          const title = String(pg && pg.title || '').trim();
+          const url = String(pg && pg.fullurl || '').trim();
+          if (ext.length >= 80) {
+            const parts = chunkLongText(title, ext, url, 750, 5);
+            for (const p of parts) items.push(p);
+          }
+        }
+        if (items.length > 0) return items;
+      }
+    } catch (e) {}
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (items) => { if (!settled) { settled = true; resolve(items); } };
+    const timer = setTimeout(() => done([]), timeoutMs);
+    if (timer.unref) timer.unref();
+    try {
+      const apiPath = `/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(cleanQ)}&gsrlimit=2&prop=extracts|info&explaintext=1&exchars=4000&inprop=url&format=json`;
+      const req = https.get({
+        hostname: 'pt.wikipedia.org',
+        path: apiPath,
+        headers: { 'User-Agent': 'PapaleguasIA/1.0 (https://papaleguas.app)' }
+      }, (res) => {
+        let body = '';
+        res.on('data', (c) => { if (body.length < 220000) body += c.toString('utf8'); });
+        res.on('end', () => {
+          clearTimeout(timer);
+          try {
+            const j = JSON.parse(body);
+            const pages = (j && j.query && j.query.pages) ? Object.values(j.query.pages) : [];
+            const items = [];
+            for (const pg of pages) {
+              const ext = String(pg && pg.extract || '').replace(/\s+/g, ' ').trim();
+              const title = String(pg && pg.title || '').trim();
+              const url = String(pg && pg.fullurl || '').trim();
+              if (ext.length >= 80) {
+                const parts = chunkLongText(title, ext, url, 750, 5);
+                for (const p of parts) items.push(p);
+              }
+            }
+            done(items);
+          } catch (e) { done([]); }
+        });
+      });
+      req.on('error', () => { clearTimeout(timer); done([]); });
+      req.end();
+    } catch (e) { clearTimeout(timer); done([]); }
+  });
+}
+
+function fetchLiveTrendTopic(recentNormSet, timeoutMs = 2200) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+    const timer = setTimeout(() => done(null), timeoutMs);
+    if (timer.unref) timer.unref();
+    try {
+      const req = http.get({
+        hostname: '127.0.0.1',
+        port: Number(process.env.PORT) || 8080,
+        path: '/api/google-trends?country=BR&limit=20',
+        headers: { 'Accept': 'application/json' }
+      }, (res) => {
+        let body = '';
+        res.on('data', (c) => { if (body.length < 90000) body += c.toString('utf8'); });
+        res.on('end', () => {
+          clearTimeout(timer);
+          try {
+            const j = JSON.parse(body);
+            const list = (j && Array.isArray(j.trends)) ? j.trends : [];
+            for (const item of list) {
+              const title = String((item && item.title) || '').replace(/\s+/g, ' ').trim();
+              if (!title || title.length < 4 || title.length > 52) continue;
+              const n = normalizeText(title);
+              if (n && !recentNormSet.has(n)) {
+                return done({ topic: title, kind: 'news', chosenByAi: true });
+              }
+            }
+            done(null);
+          } catch (e) { done(null); }
+        });
+      });
+      req.on('error', () => { clearTimeout(timer); done(null); });
+      req.end();
+    } catch (e) { clearTimeout(timer); done(null); }
+  });
+}
+
+async function chooseNextTopicAutonomously() {
+  // Escolhe temas das ÚLTIMAS 24 HORAS sem ocupar o motor LLM (mantém a Papaléguas IA 100% livre para o chat humano!)
+  const recentTopics = Array.from(
+    new Set(memory.entries.slice(-40).map((e) => e && e.topic).filter(Boolean))
+  ).slice(-12);
+  const recentNormSet = new Set(recentTopics.map((t) => normalizeText(t)));
+
+  // Em 2 de cada 3 ciclos, prioriza assuntos em alta nas últimas 24h no Google Trends Brasil
+  if ((studyIndex % 3) !== 2) {
+    try {
+      const trendPick = await fetchLiveTrendTopic(recentNormSet, 2400);
+      if (trendPick && trendPick.topic) {
+        studyIndex += 1;
+        return trendPick;
+      }
+    } catch (e) {}
+  }
+
+  for (let tries = 0; tries < STUDY_TOPICS.length; tries++) {
+    const item = STUDY_TOPICS[studyIndex % STUDY_TOPICS.length];
+    studyIndex += 1;
+    if (!recentNormSet.has(normalizeText(item.topic))) {
+      return { topic: item.topic, kind: 'news', chosenByAi: true };
+    }
+  }
+  const item = STUDY_TOPICS[studyIndex % STUDY_TOPICS.length];
+  studyIndex += 1;
+  return { topic: item.topic, kind: 'news', chosenByAi: true };
+}
+
+async function studyTopicNow(topic, kind = 'news', chosenByAi = false) {
+  let cleanTopic = String(topic || '').trim();
+  if (!cleanTopic) return { ok: false, added: 0 };
+
+  // Busca ESTRITAMENTE conteúdo publicado nas últimas 24 horas primeiro!
+  let fresh24h = await fetchFreshNews24h(cleanTopic, 4200);
+
+  // Se o tema específico retornou 0 nas últimas 24h, amplia para as 2 palavras principais ainda dentro da janela de 24h
+  if (fresh24h.length === 0) {
+    const words = tokenizeWords(cleanTopic).sort((a, b) => b.length - a.length).slice(0, 2);
+    if (words.length > 0) {
+      const broader = words.join(' ');
+      const freshBroad = await fetchFreshNews24h(broader, 4000);
+      if (freshBroad.length > 0) {
+        fresh24h = freshBroad;
+        cleanTopic = `${cleanTopic} (${broader})`;
+      }
+    }
+  }
+
+  let extracted = [];
+  let effectiveKind = 'news';
+
+  if (fresh24h.length > 0) {
+    extracted = fresh24h;
+    effectiveKind = 'news';
+  } else if (!chosenByAi && kind === 'evergreen') {
+    // Apenas para estudos manuais enciclopédicos sem notícias nas últimas 24h
+    const [wiki, rich] = await Promise.all([
+      fetchWikipediaPtDeep(cleanTopic, 4000),
+      fetchLocalSearchRich(cleanTopic, 4000)
+    ]);
+    extracted = [...rich, ...wiki];
+    effectiveKind = 'evergreen';
+  } else {
+    // Fallback garantido das ÚLTIMAS 24 HORAS (G1 + Brasil hoje) — nunca mistura enciclopédia antiga na escolha da IA!
+    const fallback24h = await fetchHttpsRss24h('g1.globo.com', '/rss/g1/', 3500, 6, false);
+    if (fallback24h.length > 0) {
+      fresh24h = fallback24h;
+      extracted = fallback24h;
+      effectiveKind = 'news';
+      cleanTopic = 'notícias Brasil últimas 24h';
+    }
+  }
+
+  const added = learnFromSnippets(cleanTopic, extracted, effectiveKind, { fresh24h: fresh24h.length > 0 });
+  const snippetTexts = extracted.map((x) => (x && typeof x === 'object' ? (x.text || '') : String(x || ''))).filter(Boolean);
+  // Alimenta a fila de navegação autônoma com os links reais de hoje encontrados nas notícias das últimas 24h!
+  seedFrontierFromSnippets(cleanTopic, snippetTexts);
+
+  memory.studyCycles += 1;
+  memory.lastStudiedAt = new Date().toISOString();
+  memory.lastTopic = cleanTopic;
+  memory.lastChosenByAi = Boolean(chosenByAi);
+  memory.lastChoice24h = {
+    topic: cleanTopic,
+    at: memory.lastStudiedAt,
+    chosenByAi: Boolean(chosenByAi),
+    windowHours: 24,
+    items: fresh24h.slice(0, 6).map((it) => ({
+      title: it.title,
+      summary: it.summary,
+      url: it.url,
+      host: it.host,
+      publishedAt: it.publishedAt,
+      pubMs: it.pubMs,
+      ageLabel: it.ageLabel
+    }))
+  };
+  pushActivityLog({
+    source: chosenByAi ? 'autonomo-ia' : (kind === 'scraper' ? 'scraper-ppl' : 'estudo'),
+    topic: cleanTopic,
+    windowHours: 24,
+    foundCount: extracted.length,
+    addedCount: added,
+    samples: snippetTexts.slice(0, 4).map((s) => String(s).slice(0, 850))
+  });
+  scheduleSave();
+  return {
+    ok: true,
+    topic: cleanTopic,
+    chosenByAi: Boolean(chosenByAi),
+    windowHours: 24,
+    fresh24hCount: fresh24h.length,
+    found: extracted.length,
+    added,
+    totalMemory: memory.entries.length
+  };
+}
+
+function runAutonomousQuantumExperiment() {
+  if (!pplRuntime) return null;
+  try {
+    const qMod = pplRuntime.loadNativeModule('papaleguas_quantum');
+    if (!qMod) return null;
+    const mode = memory.studyCycles % 4;
+    let topic = 'Experimento Quântico PPL';
+    let fact = '';
+    if (mode === 0 && typeof qMod.run_grover === 'function') {
+      const nq = 10 + (memory.studyCycles % 3); // 10..12 qubits
+      const tgt = ((memory.studyCycles * 137) + 42) % (1 << nq);
+      const r = JSON.parse(String(qMod.run_grover(nq, tgt) || '{}'));
+      if (r && r.ok) {
+        topic = `Experimento Quântico Grover (${r.qubits} qubits)`;
+        fact = `Experimento Quântico PPL (Grover ${r.qubits} qubits, ${r.search_space} estados): encontrou alvo ${r.target_state} (índice ${r.target_index}) em ${r.grover_iterations} iterações quânticas vs ${r.classical_avg_steps} passos clássicos, com ${r.success_prob_pct.toFixed(2)}% de probabilidade de acerto em ${r.elapsed_us.toFixed(1)} us.`;
+      }
+    } else if (mode === 1 && typeof qMod.run_bb84 === 'function') {
+      const eve = (memory.studyCycles % 2) === 1;
+      const r = JSON.parse(String(qMod.run_bb84(128, eve) || '{}'));
+      if (r && r.ok) {
+        topic = eve ? 'Criptografia Quântica BB84 (com espião)' : 'Criptografia Quântica BB84 (canal seguro)';
+        fact = `Experimento Quântico PPL (BB84 ${r.qubits_sent} qubits, espião Eve=${r.eve_present ? 'sim' : 'não'}): ${r.sifted_bits} bits peneirados, QBER=${r.qber_pct.toFixed(2)}%, espionagem detectada=${r.eve_detected ? 'sim' : 'não'}, tempo=${r.elapsed_us.toFixed(1)} us.`;
+      }
+    } else if (mode === 2 && typeof qMod.run_ghz === 'function') {
+      const nq = 4 + (memory.studyCycles % 4);
+      const r = JSON.parse(String(qMod.run_ghz(nq, 1024) || '{}'));
+      if (r && r.ok) {
+        topic = `Emaranhamento Quântico GHZ (${r.qubits} qubits)`;
+        const top = (r.results || []).slice(0, 2).map((x) => `${x.state}=${x.pct.toFixed(1)}%`).join(', ');
+        fact = `Experimento Quântico PPL (GHZ ${r.qubits} qubits, 1024 medições): emaranhamento multi-qubit verificado (${top}), entropia de Shannon=${r.entropy_bits.toFixed(3)} bits.`;
+      }
+    } else if (typeof qMod.run_vqc_2q === 'function') {
+      const th0 = 0.5 + ((memory.studyCycles % 5) * 0.45);
+      const th1 = 0.4 + ((memory.studyCycles % 3) * 0.6);
+      const r = JSON.parse(String(qMod.run_vqc_2q(th0, th1, 1024) || '{}'));
+      if (r && r.ok) {
+        topic = 'Quantum Machine Learning (VQC 2 qubits)';
+        const top = (r.results || []).slice(0, 3).map((x) => `${x.state}=${x.pct.toFixed(1)}%`).join(', ');
+        fact = `Experimento Quântico PPL (VQC/QML theta0=${th0.toFixed(2)}, theta1=${th1.toFixed(2)}): medições ${top}, entropia=${r.entropy_bits.toFixed(3)} bits.`;
+      }
+    }
+    if (fact) {
+      const added = learnFromSnippets(topic, [fact], 'evergreen');
+      pushActivityLog({
+        source: 'quantico-ppl',
+        topic,
+        foundCount: 1,
+        addedCount: added,
+        samples: [fact]
+      });
+      return { topic, fact, added };
+    }
+  } catch (e) {}
+  return null;
+}
+
+// =========================================================================
+// NAVEGAÇÃO AUTÔNOMA NA WEB & DESCOBERTA DE SUBLINKS (Motor C11 PPL)
+// =========================================================================
+function normalizeCrawlUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    u.hash = '';
+    ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'fbclid', 'gclid'].forEach((k) => u.searchParams.delete(k));
+    let out = u.toString();
+    if (out.endsWith('/') && u.pathname.length > 1) out = out.slice(0, -1);
+    return out;
+  } catch (e) {
+    return '';
+  }
+}
+
+function isUrlVisited(normUrl) {
+  if (!normUrl) return true;
+  return Array.isArray(memory.visitedUrls) && memory.visitedUrls.includes(normUrl);
+}
+
+function markUrlVisited(normUrl) {
+  if (!normUrl) return;
+  if (!Array.isArray(memory.visitedUrls)) memory.visitedUrls = [];
+  if (!memory.visitedUrls.includes(normUrl)) {
+    memory.visitedUrls.push(normUrl);
+    if (memory.visitedUrls.length > MAX_VISITED_URLS) {
+      memory.visitedUrls = memory.visitedUrls.slice(-MAX_VISITED_URLS);
+    }
+  }
+}
+
+function recordDomainQuality(url, addedChunks, extractedChars) {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, '').toLowerCase();
+    if (!host) return;
+    if (!memory.domainQuality || typeof memory.domainQuality !== 'object') memory.domainQuality = {};
+    const cur = memory.domainQuality[host] || { ok: 0, fail: 0, avgLen: 0 };
+    if (addedChunks > 0 && extractedChars >= 180) {
+      cur.ok += 1;
+      cur.avgLen = Math.round(((cur.avgLen * (cur.ok - 1)) + extractedChars) / cur.ok);
+    } else {
+      cur.fail += 1;
+    }
+    memory.domainQuality[host] = cur;
+    const keys = Object.keys(memory.domainQuality);
+    if (keys.length > 400) {
+      delete memory.domainQuality[keys[0]];
+    }
+  } catch (e) {}
+}
+
+function getDomainQualityBonus(host) {
+  if (!host || !memory.domainQuality || !memory.domainQuality[host]) return 0;
+  const q = memory.domainQuality[host];
+  const total = (q.ok || 0) + (q.fail || 0);
+  if (total < 2) return 0;
+  const ratio = (q.ok || 0) / total;
+  if (ratio >= 0.75 && (q.avgLen || 0) >= 350) return 22;
+  if (ratio >= 0.5) return 8;
+  if (ratio <= 0.2 && total >= 3) return -35;
+  return -10;
+}
+
+function scoreDiscoveredSublink(sublink, parentHost, topicKeywords = []) {
+  const url = normalizeCrawlUrl(sublink && sublink.url);
+  if (!url || isUrlVisited(url)) return -999;
+  const anchor = String((sublink && sublink.anchor) || '').trim();
+  const loUrl = url.toLowerCase();
+  const loAnchor = normalizeText(anchor);
+
+  // Ignora páginas de desambiguação, navegação, paywall, login, tags, livros/citações vazias ou arquivos antigos (pré-2025)
+  if (isNoiseOrAncientEntry(anchor, url)) return -999;
+  if (/desambiguac|disambiguation|editar|imprimir|compartilh|inscreva|cadastre|assine|proxima materia|materia anterior|leia mais|ver mais|saiba mais|politica de privacidade|termos de uso|cookies|fale conosco|anuncie|expediente|newsletter|minha conta|entrar|login/i.test(loAnchor)) return -999;
+  if (/(?:especial-publicitario|\/video\/|\/videos\/|\/ao-vivo\/|\/podcasts\/|\/login|\/signin|\/cadastro|\/assine|\/checkout|\/carrinho|\/tag\/|\/tags\/|\/autor\/|\/author\/|\/politica-de-privacidade|\/termos-de-uso|youtube\.com|youtu\.be|books\.google\.|scholar\.google\.|google\.com\/(?:custom|search)|bing\.com\/search|web\.archive\.org|worldcat\.org|doi\.org|issn\.org|isbn|gioscore\.com|sofascore\.|flashscore\.|livescore\.|folha\.uol\.com\.br|estadao\.com\.br|oglobo\.globo\.com|valor\.globo\.com)/i.test(loUrl)) return -999;
+  if (/(?:_de_|\/)(?:18\d\d|19\d\d|20[01]\d|202[0-4])(?:[_/?#]|$)/i.test(loUrl)) return -999;
+  if (/jogos[_ ]pan-american|belize[_ ]nos/i.test(loUrl + ' ' + loAnchor)) return -999;
+
+  let score = 20;
+  let host = '';
+  let pathname = '';
+  try {
+    const u = new URL(url);
+    host = u.hostname.replace(/^www\./, '').toLowerCase();
+    pathname = u.pathname;
+  } catch (e) {
+    return -999;
+  }
+
+  const currentYear = new Date().getUTCFullYear();
+  const yearRe = new RegExp(`\\/(?:${currentYear}|${currentYear + 1})\\/`);
+
+  // Conteúdo editorial atual e fontes abertas de alto conhecimento em PT-BR
+  if (/\/(?:noticia|noticias|ciencia|tecnologia|economia|saude|mundo|brasil|artigo|materia|geral|esportes|wiki\/|docs\/)/i.test(pathname)) score += 28;
+  if (yearRe.test(pathname)) score += 32;
+  if (/agenciabrasil|ibge\.gov\.br|revistapesquisa\.fapesp|bbc\.com|todamateria|brasilescola|tecnoblog|canaltech|developer\.mozilla\.org|drauziovarella|g1\.globo\.com|cnnbrasil|olhardigital|infomoney|metropoles|uol\.com|terra\.com|r7\.com|apnews\.com|npr\.org|theguardian\.com|arstechnica\.com|techcrunch\.com|nasa\.gov|dw\.com|tagesschau\.de|heise\.de|france24\.com|rfi\.fr|futura-sciences\.com|ansa\.it|rainews\.it|ilpost\.it|xataka\.com/i.test(host)) score += 26;
+  if (/^(?:pt|en|es|de|fr|it)\.wikipedia\.org$/i.test(host)) score += 18;
+  score += getDomainQualityBonus(host);
+
+  // Qualidade da âncora (títulos descritivos de matérias ou conceitos)
+  if (anchor.length >= 16 && anchor.length <= 120) score += 20;
+  else if (anchor.length >= 8) score += 8;
+
+  // Relevância semântica com o tema atual
+  for (const kw of topicKeywords) {
+    if (kw.length >= 3 && (loAnchor.includes(kw) || loUrl.includes(kw))) {
+      score += 18;
+    }
+  }
+
+  // Diversidade: pequeno bônus se o sublink leva para outro domínio editorial ou novo subtópico profundo
+  if (parentHost && host && host !== parentHost) score += 10;
+  if (pathname.split('/').filter(Boolean).length >= 2) score += 6;
+
+  return score;
+}
+
+function enqueueFrontierUrl(item) {
+  const norm = normalizeCrawlUrl(item && item.url);
+  if (!norm || isUrlVisited(norm)) return false;
+  const nextDepth = Number((item && item.depth) || 0);
+  if (nextDepth > MAX_CRAWL_DEPTH) return false;
+  if (/gioscore\.com|sofascore\.|flashscore\.|livescore\.|news\.google\.com\/rss\/articles/i.test(norm)) return false;
+  if (pplReasoning && typeof pplReasoning.isForeignOrNoisyText === 'function' && pplReasoning.isForeignOrNoisyText(String((item && item.anchor) || ''), norm)) return false;
+  if (!Array.isArray(memory.crawlFrontier)) memory.crawlFrontier = [];
+  if (memory.crawlFrontier.some((x) => x && x.url === norm)) return false;
+  // Limita a 4 links por domínio na fronteira para evitar que a IA fique presa num único site
+  try {
+    const targetHost = new URL(norm).hostname.replace(/^www\./, '').toLowerCase();
+    let sameHostCount = 0;
+    for (const x of memory.crawlFrontier) {
+      if (!x || !x.url) continue;
+      try {
+        if (new URL(x.url).hostname.replace(/^www\./, '').toLowerCase() === targetHost) sameHostCount++;
+      } catch (e) {}
+    }
+    if (sameHostCount >= 4) return false;
+  } catch (e) {}
+  memory.crawlFrontier.push({
+    url: norm,
+    topic: String((item && item.topic) || '').trim().slice(0, 60),
+    anchor: String((item && item.anchor) || '').trim().slice(0, 120),
+    fromUrl: String((item && item.fromUrl) || '').trim().slice(0, 260),
+    depth: nextDepth,
+    score: Number((item && item.score) || 30),
+    queuedAt: Date.now()
+  });
+  // Mantém a fronteira ordenada pelos melhores sublinks e limitada em RAM
+  memory.crawlFrontier.sort((a, b) => (b.score || 0) - (a.score || 0));
+  if (memory.crawlFrontier.length > MAX_FRONTIER_URLS) {
+    memory.crawlFrontier = memory.crawlFrontier.slice(0, MAX_FRONTIER_URLS);
+  }
+  return true;
+}
+
+function seedFrontierFromSnippets(topic, snippets = []) {
+  if (!Array.isArray(snippets) || snippets.length === 0) return 0;
+  let queued = 0;
+  for (const s of snippets.slice(0, 6)) {
+    const m = String(s || '').match(/https?:\/\/[^\s"'<>]+/i);
+    if (!m) continue;
+    const rawUrl = m[0].replace(/[.,;!?)]+$/, '');
+    if (enqueueFrontierUrl({ url: rawUrl, topic, depth: 0, score: 65 })) {
+      queued += 1;
+    }
+  }
+  return queued;
+}
+
+function pickNextFrontierItem() {
+  if (!Array.isArray(memory.crawlFrontier)) memory.crawlFrontier = [];
+  // Remove já visitados
+  memory.crawlFrontier = memory.crawlFrontier.filter((x) => x && x.url && !isUrlVisited(x.url));
+  if (memory.crawlFrontier.length === 0) {
+    // Recarrega sementes editoriais confiáveis em português (reseta visitados se esgotou sementes)
+    let seeded = 0;
+    for (const s of AUTONOMOUS_WEB_SEEDS) {
+      if (enqueueFrontierUrl({ url: s.url, topic: s.topic, depth: 0, score: 50 })) seeded++;
+    }
+    if (seeded === 0) {
+      // Todos os seeds já foram visitados antes: re-enfileira um portal de notícias para descobrir novas matérias de hoje
+      const dynamicPortal = AUTONOMOUS_WEB_SEEDS[Math.floor(Date.now() / 60000) % 4];
+      const norm = normalizeCrawlUrl(dynamicPortal.url);
+      memory.visitedUrls = (memory.visitedUrls || []).filter((u) => u !== norm);
+      enqueueFrontierUrl({ url: norm, topic: dynamicPortal.topic, depth: 0, score: 55 });
+    }
+  }
+  return memory.crawlFrontier.shift() || null;
+}
+
+async function exploreWebAutonomously({ startUrl = '', topicHint = '', maxPages = 2, respectUserPriority = true } = {}) {
+  if (!pplSearchWorker || typeof pplSearchWorker.crawlPagePpl !== 'function') {
+    return { ok: false, error: 'crawl_worker_unavailable', visited: [], totalAdded: 0 };
+  }
+  const limitPages = Math.max(1, Math.min(4, Number(maxPages) || 2));
+  const visitedRun = [];
+  let totalAdded = 0;
+  let totalSublinksFound = 0;
+
+  let current = null;
+  if (startUrl) {
+    const normStart = normalizeCrawlUrl(startUrl);
+    if (!normStart) return { ok: false, error: 'invalid_url', visited: [], totalAdded: 0 };
+    // Se o usuário pediu explicitamente uma URL, permite re-visitar mesmo se já passou antes
+    memory.visitedUrls = (memory.visitedUrls || []).filter((u) => u !== normStart);
+    current = { url: normStart, topic: String(topicHint || '').trim(), anchor: '', fromUrl: '', depth: 0 };
+  } else {
+    current = pickNextFrontierItem();
+  }
+
+  for (let hop = 0; hop < limitPages && current && current.url; hop++) {
+    if (respectUserPriority && isUserChatPriorityActive()) break;
+
+    const normUrl = normalizeCrawlUrl(current.url);
+    if (!normUrl) break;
+    markUrlVisited(normUrl);
+
+    const crawlRes = await pplSearchWorker.crawlPagePpl(normUrl, 22, 6000);
+    if (!crawlRes || !crawlRes.ok) {
+      current = pickNextFrontierItem();
+      continue;
+    }
+
+    const pageTitle = String(crawlRes.title || '').replace(/\s*[-–—|]\s*(?:Wikip[eé]dia.*|g1|G1|UOL|Terra|Folha|Estad[aã]o)$/i, '').trim();
+    const rawPageText = String(crawlRes.text || '').trim();
+    const pageText = sanitizeExtractedText(rawPageText, pageTitle);
+    const rawLinks = Array.isArray(crawlRes.links) ? crawlRes.links : [];
+    const effectiveTopic = (current.topic && current.topic.length >= 4 && !/^https?:\/\//i.test(current.topic))
+      ? current.topic
+      : (pageTitle.slice(0, 48) || 'navegação web autônoma');
+
+    let addedHere = 0;
+    let firstChunkSample = '';
+    if (pageText.length >= 60 && !isNoiseOrAncientEntry(pageText, normUrl)) {
+      const formatted = chunkLongText(pageTitle || effectiveTopic, pageText, normUrl, 620, 3);
+      if (formatted.length === 0) {
+        const lead = pageTitle ? `${pageTitle} — ` : '';
+        formatted.push(`${(lead + pageText).slice(0, 650)} | Fonte: ${normUrl}`);
+      }
+      firstChunkSample = formatted[0] || '';
+      addedHere = learnFromSnippets(effectiveTopic, formatted, 'web-crawl', { fresh24h: false });
+      totalAdded += addedHere;
+      // Alimenta diretamente o índice próprio de busca Papaléguas (BM25 + PPLZ + HD Externo)!
+      if (nativeCore && typeof nativeCore.indexDocumentsBatch === 'function' && /^https?:\/\//i.test(normUrl)) {
+        try {
+          nativeCore.indexDocumentsBatch([{
+            url: typeof nativeCore.stripTrackingParams === 'function' ? nativeCore.stripTrackingParams(normUrl) : normUrl,
+            title: (pageTitle || effectiveTopic || normUrl).slice(0, 140),
+            snippet: pageText.replace(/\s+/g, ' ').slice(0, 320),
+            source: 'ppl-crawler'
+          }]);
+        } catch (e) {}
+      }
+    }
+    recordDomainQuality(normUrl, addedHere, (pageText || '').length);
+
+    // Pontua e enfileira os sublinks descobertos nesta página
+    let parentHost = '';
+    try { parentHost = new URL(normUrl).hostname.replace(/^www\./, '').toLowerCase(); } catch (e) {}
+    const topicKws = tokenizeWords(`${effectiveTopic} ${pageTitle}`).slice(0, 6);
+    const scoredLinks = [];
+    for (const ln of rawLinks) {
+      const sc = scoreDiscoveredSublink(ln, parentHost, topicKws);
+      if (sc > 0) {
+        const cleanSubUrl = normalizeCrawlUrl(ln.url);
+        scoredLinks.push({
+          url: cleanSubUrl,
+          anchor: String(ln.anchor || '').trim(),
+          score: sc
+        });
+      }
+    }
+    scoredLinks.sort((a, b) => b.score - a.score);
+    totalSublinksFound += scoredLinks.length;
+
+    // Salva os melhores sublinks na fronteira persistente para continuar navegando sozinha!
+    for (const sl of scoredLinks.slice(0, 10)) {
+      const subTopic = sl.anchor.length >= 8 && sl.anchor.length <= 52 ? sl.anchor : effectiveTopic;
+      enqueueFrontierUrl({
+        url: sl.url,
+        topic: subTopic,
+        anchor: sl.anchor,
+        fromUrl: normUrl,
+        depth: (current.depth || 0) + 1,
+        score: sl.score
+      });
+    }
+
+    // Atualiza estatísticas persistentes e trilha de navegação
+    if (!memory.webNavStats) {
+      memory.webNavStats = { pagesCrawled: 0, sublinksDiscovered: 0, sublinksFollowed: 0, lastCrawledAt: null, lastUrl: null, recentTrail: [] };
+    }
+    memory.webNavStats.pagesCrawled += 1;
+    memory.webNavStats.sublinksDiscovered += scoredLinks.length;
+    if (hop > 0 || (current.depth || 0) > 0) {
+      memory.webNavStats.sublinksFollowed += 1;
+    }
+    memory.webNavStats.lastCrawledAt = new Date().toISOString();
+    memory.webNavStats.lastUrl = normUrl;
+
+    const hopRecord = {
+      url: normUrl,
+      fromUrl: current.fromUrl || '',
+      title: pageTitle || normUrl,
+      topic: effectiveTopic,
+      depth: current.depth || 0,
+      added: addedHere,
+      sublinksFound: scoredLinks.length,
+      elapsedMs: Number(crawlRes.elapsed_ms || 0),
+      sample: firstChunkSample.slice(0, 260),
+      topSublinks: scoredLinks.slice(0, 5),
+      at: new Date().toISOString()
+    };
+    memory.webNavStats.recentTrail.push({
+      url: hopRecord.url,
+      fromUrl: hopRecord.fromUrl,
+      title: hopRecord.title.slice(0, 110),
+      topic: hopRecord.topic,
+      depth: hopRecord.depth,
+      added: hopRecord.added,
+      sublinksFound: hopRecord.sublinksFound,
+      at: hopRecord.at
+    });
+    if (memory.webNavStats.recentTrail.length > MAX_RECENT_TRAIL) {
+      memory.webNavStats.recentTrail = memory.webNavStats.recentTrail.slice(-MAX_RECENT_TRAIL);
+    }
+    visitedRun.push(hopRecord);
+
+    // Escolhe o MELHOR sublink recém-descoberto desta página para seguir imediatamente no próximo salto (navegação real!)
+    const nextDirectSublink = scoredLinks.find((sl) => !isUrlVisited(sl.url));
+    if (nextDirectSublink) {
+      // Remove da fronteira para não visitar 2x
+      memory.crawlFrontier = (memory.crawlFrontier || []).filter((x) => x && x.url !== nextDirectSublink.url);
+      current = {
+        url: nextDirectSublink.url,
+        topic: (nextDirectSublink.anchor.length >= 6 && nextDirectSublink.anchor.length <= 52) ? nextDirectSublink.anchor : effectiveTopic,
+        anchor: nextDirectSublink.anchor,
+        fromUrl: normUrl,
+        depth: (current.depth || 0) + 1
+      };
+    } else {
+      current = pickNextFrontierItem();
+    }
+  }
+
+  if (visitedRun.length > 0) {
+    const mainHop = visitedRun[0];
+    pushActivityLog({
+      source: 'navegacao-web',
+      topic: mainHop.topic,
+      foundCount: totalSublinksFound,
+      addedCount: totalAdded,
+      samples: visitedRun.map((v) => v.sample).filter(Boolean).slice(0, 4)
+    });
+    scheduleSave();
+  }
+
+  return {
+    ok: visitedRun.length > 0,
+    pagesVisited: visitedRun.length,
+    totalAdded,
+    totalSublinksFound,
+    frontierSize: (memory.crawlFrontier || []).length,
+    visited: visitedRun
+  };
+}
+
+function getWebNavigationStats() {
+  const st = memory.webNavStats || { pagesCrawled: 0, sublinksDiscovered: 0, sublinksFollowed: 0, lastCrawledAt: null, lastUrl: null, recentTrail: [] };
+  return {
+    pagesCrawled: st.pagesCrawled || 0,
+    sublinksDiscovered: st.sublinksDiscovered || 0,
+    sublinksFollowed: st.sublinksFollowed || 0,
+    frontierSize: Array.isArray(memory.crawlFrontier) ? memory.crawlFrontier.length : 0,
+    visitedCount: Array.isArray(memory.visitedUrls) ? memory.visitedUrls.length : 0,
+    lastCrawledAt: st.lastCrawledAt || null,
+    lastUrl: st.lastUrl || null,
+    recentTrail: (Array.isArray(st.recentTrail) ? st.recentTrail : []).slice(-10).reverse()
+  };
+}
+
+function postLocalPeerJson(peerUrl, reqPath, bodyObj, timeoutMs = 4500) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+    const timer = setTimeout(() => done(null), timeoutMs);
+    if (timer.unref) timer.unref();
+    try {
+      const u = new URL(reqPath, peerUrl);
+      const h = u.hostname.toLowerCase();
+      if (u.protocol !== 'http:' || (h !== '127.0.0.1' && h !== 'localhost' && h !== '::1' && h !== '[::1]')) {
+        clearTimeout(timer);
+        return done(null);
+      }
+      const payload = JSON.stringify(bodyObj || {});
+      const req = http.request({
+        hostname: u.hostname,
+        port: u.port || 80,
+        path: u.pathname + u.search,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Length': Buffer.byteLength(payload),
+          'Accept': 'application/json'
+        }
+      }, (res) => {
+        let data = '';
+        res.on('data', (c) => { if (data.length < 250000) data += c.toString('utf8'); });
+        res.on('end', () => {
+          clearTimeout(timer);
+          if ((res.statusCode || 0) < 200 || (res.statusCode || 0) >= 300) return done(null);
+          try { done(JSON.parse(data)); } catch (e) { done(null); }
+        });
+      });
+      req.on('error', () => { clearTimeout(timer); done(null); });
+      req.write(payload);
+      req.end();
+    } catch (e) {
+      clearTimeout(timer);
+      done(null);
+    }
+  });
+}
+
+async function talkToNiaraPeer(topicOrMessage = '') {
+  const peerBase = process.env.NIARA_PEER_URL || 'http://127.0.0.1:3000';
+  const cleanTopic = String(topicOrMessage || '').trim().slice(0, 120);
+  const myRecent = getRecentKnowledge(5)
+    .filter((e) => e && e.text && e.text.length >= 30)
+    .map((e) => ({ topic: e.topic || 'Papaléguas IA', text: String(e.text).slice(0, 620), url: e.sourceUrl || '' }));
+
+  const res = await postLocalPeerJson(peerBase, '/api/peer/message', {
+    from: 'Papaléguas IA',
+    fromUrl: `http://127.0.0.1:${Number(process.env.PORT) || 8080}`,
+    topic: cleanTopic,
+    message: cleanTopic || 'Compartilhe seus conhecimentos e aprendizados recentes',
+    facts: myRecent
+  }, 5000);
+
+  if (!res || !res.ok) {
+    return { ok: false, peerUrl: peerBase, added: 0, reply: '' };
+  }
+
+  let totalAdded = 0;
+  const incoming = Array.isArray(res.sharedFacts) ? res.sharedFacts : [];
+  for (const fact of incoming.slice(0, 8)) {
+    if (!fact || !fact.text) continue;
+    const t = String(fact.topic || cleanTopic || 'Niara IA').trim().slice(0, 70);
+    const txt = String(fact.text).trim();
+    if (txt.length >= 25) {
+      totalAdded += learnFromSnippets(t, [txt], 'peer-niara', { fresh24h: false });
+    }
+  }
+
+  if (totalAdded > 0) {
+    pushActivityLog({
+      source: 'peer-niara',
+      topic: cleanTopic || 'Troca com Niara IA (localhost:3000)',
+      foundCount: incoming.length,
+      addedCount: totalAdded,
+      samples: incoming.slice(0, 3).map((x) => String(x.text || '').slice(0, 180))
+    });
+  }
+
+  return {
+    ok: true,
+    peerName: res.from || 'Niara',
+    peerUrl: peerBase,
+    added: totalAdded,
+    sent: myRecent.length,
+    absorbedByPeer: Number(res.absorbed || 0),
+    reply: String(res.reply || '').trim(),
+    sharedFacts: incoming
+  };
+}
+
+const INTL_AUTO_STUDY_ROTATION = [
+  { locale: { lang: 'en', country: 'US', hl: 'en-US', gl: 'US' }, queries: ['world technology AI news', 'science space discoveries', 'global economy markets'] },
+  { locale: { lang: 'es', country: 'ES', hl: 'es', gl: 'ES' }, queries: ['noticias tecnología inteligencia artificial', 'ciencia espacio descubrimientos', 'economía mundial hoy'] },
+  { locale: { lang: 'de', country: 'DE', hl: 'de', gl: 'DE' }, queries: ['Technologie KI Nachrichten heute', 'Wissenschaft Raumfahrt Entdeckungen', 'Wirtschaft Deutschland heute'] },
+  { locale: { lang: 'fr', country: 'FR', hl: 'fr', gl: 'FR' }, queries: ['actualités technologie intelligence artificielle', 'sciences espace découvertes', 'économie monde aujourd hui'] },
+  { locale: { lang: 'it', country: 'IT', hl: 'it', gl: 'IT' }, queries: ['notizie tecnologia intelligenza artificiale', 'scienza spazio scoperte', 'economia Italia oggi'] }
+];
+
+async function runInternationalStudyStep() {
+  if (!niaraI18n || typeof niaraI18n.fetchLocalizedNewsRss !== 'function') return 0;
+  const idx = (memory.studyCycles || 0) % INTL_AUTO_STUDY_ROTATION.length;
+  const slot = INTL_AUTO_STUDY_ROTATION[idx];
+  const q = slot.queries[Math.floor((memory.studyCycles || 0) / INTL_AUTO_STUDY_ROTATION.length) % slot.queries.length];
+  try {
+    const items = await niaraI18n.fetchLocalizedNewsRss(q, slot.locale, 4, 4200);
+    if (!items || items.length === 0) return 0;
+    const added = learnFromSnippets(
+      q,
+      items.map((it) => ({ text: it.text, url: it.url, publishedAt: it.publishedAt, lang: slot.locale.lang, fresh24h: true })),
+      'news',
+      { lang: slot.locale.lang, fresh24h: true }
+    );
+    seedFrontierFromSnippets(q, items.map((it) => `${it.text} | Fonte: ${it.url}`));
+    return added;
+  } catch (e) {
+    return 0;
+  }
+}
+
+async function runAutonomousStudyCycle(force = false) {
+  if (isStudying) return;
+  // Prioridade absoluta para perguntas de usuários no chat e proteção automática de CPU!
+  if (!force && isUserChatPriorityActive()) return;
+  if (!force) {
+    try {
+      const load1m = (require('os').loadavg && require('os').loadavg()[0]) || 0;
+      if (load1m > 3.0) return;
+    } catch (e) {}
+  }
+  isStudying = true;
+  try {
+    // Estudo paralelo: 2 temas PT-BR + 1 idioma internacional em rotação (EN/ES/DE/FR/IT) + navegação web de 4 páginas!
+    const [pick1, pick2] = await Promise.all([
+      chooseNextTopicAutonomously(),
+      chooseNextTopicAutonomously()
+    ]);
+    if (!force && isUserChatPriorityActive()) return;
+    const tasks = [
+      studyTopicNow(pick1.topic, pick1.kind, pick1.chosenByAi),
+      runInternationalStudyStep()
+    ];
+    if (pick2 && pick2.topic && pick2.topic !== pick1.topic) {
+      tasks.push(studyTopicNow(pick2.topic, pick2.kind, pick2.chosenByAi));
+    }
+    if (!isUserChatPriorityActive()) {
+      tasks.push(exploreWebAutonomously({ maxPages: 4, respectUserPriority: true }));
+    }
+    await Promise.allSettled(tasks);
+    // A cada 2 ciclos, conversa com a Niara (localhost:3000) para trocar experiências e absorver novos aprendizados!
+    if (!isUserChatPriorityActive() && (memory.studyCycles % 2) === 0) {
+      await talkToNiaraPeer('');
+    }
+  } catch (e) {
+    swallowed(e, 'niaraLearner:studyCycle');
+  } finally {
+    isStudying = false;
+  }
+}
+
+let continuousStarted = false;
+
+function scheduleNextContinuousCycle() {
+  if (!continuousStarted) return;
+  const delayMs = isUserChatPriorityActive() ? 5000 : CONTINUOUS_GAP_MS;
+  studyTimer = setTimeout(async () => {
+    try {
+      await runAutonomousStudyCycle(false);
+    } catch (e) {
+      swallowed(e, 'niaraLearner:continuousLoop');
+    } finally {
+      scheduleNextContinuousCycle();
+    }
+  }, delayMs);
+  if (studyTimer.unref) studyTimer.unref();
+}
+
+function startAutonomousLearning() {
+  loadMemory();
+  if (continuousStarted) return;
+  continuousStarted = true;
+  const hasFreshChoice = Boolean(
+    memory.lastChoice24h &&
+    Array.isArray(memory.lastChoice24h.items) &&
+    memory.lastChoice24h.items.some((it) => isWithinLast24Hours(it.pubMs || parsePubDateMs(it.publishedAt)))
+  );
+  const bootDelayMs = hasFreshChoice ? 20000 : 8000;
+  // Inicia o estudo contínuo logo após o boot (sem espera de 10 minutos)
+  studyTimer = setTimeout(async () => {
+    try {
+      await runAutonomousStudyCycle(false);
+    } catch (e) {
+      swallowed(e, 'niaraLearner:bootCycle');
+    } finally {
+      scheduleNextContinuousCycle();
+    }
+  }, bootDelayMs);
+  if (studyTimer.unref) studyTimer.unref();
+}
+
+function getLastChoice24h() {
+  const now = Date.now();
+  const saved = memory.lastChoice24h;
+  if (saved && Array.isArray(saved.items) && saved.items.length > 0) {
+    const freshItems = saved.items
+      .map((it) => {
+        const pubMs = Number(it.pubMs || parsePubDateMs(it.publishedAt) || 0);
+        return Object.assign({}, it, {
+          pubMs,
+          ageLabel: formatRelativeAgePt(pubMs, now)
+        });
+      })
+      .filter((it) => isWithinLast24Hours(it.pubMs, now) && !isNoiseOrAncientEntry(it.title || it.summary || '', it.url || ''))
+      .sort((a, b) => (b.pubMs || 0) - (a.pubMs || 0));
+
+    if (freshItems.length > 0) {
+      return {
+        topic: saved.topic || memory.lastTopic || 'notícias últimas 24h',
+        at: saved.at || memory.lastStudiedAt || new Date(now).toISOString(),
+        chosenByAi: Boolean(saved.chosenByAi),
+        windowHours: 24,
+        items: freshItems.slice(0, 6)
+      };
+    }
+  }
+
+  // Fallback: reconstrói a partir das entradas mais frescas (<24h) já salvas na memória
+  const freshEntries = memory.entries
+    .filter((e) => e && e.text && e.fresh24h && e.kind === 'news' && isWithinLast24Hours(e.ts, now) && !isNoiseOrAncientEntry(e.text, e.sourceUrl || ''))
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+
+  if (freshEntries.length > 0) {
+    const topTopic = memory.lastTopic || freshEntries[0].topic || 'notícias últimas 24h';
+    const matching = freshEntries.filter((e) => normalizeText(e.topic) === normalizeText(topTopic));
+    const chosen = (matching.length > 0 ? matching : freshEntries).slice(0, 6);
+    return {
+      topic: topTopic,
+      at: memory.lastStudiedAt || new Date(chosen[0].ts || now).toISOString(),
+      chosenByAi: Boolean(memory.lastChosenByAi),
+      windowHours: 24,
+      items: chosen.map((e) => {
+        const rawUrl = e.sourceUrl || ((String(e.text || '').match(/https?:\/\/[^\s<>"']+/) || [])[0] || '');
+        const cleanUrl = rawUrl.replace(/[.,;!?)]+$/, '');
+        let host = '';
+        try { host = cleanUrl ? new URL(cleanUrl).hostname.replace(/^www\./, '') : ''; } catch (err) {}
+        const cleanBody = String(e.text || '').replace(/\|\s*Fonte:\s*https?:\/\/\S+/gi, '').trim();
+        const dashIdx = cleanBody.indexOf(' — ');
+        const title = dashIdx > 6 && dashIdx < 160 ? cleanBody.slice(0, dashIdx) : cleanBody.slice(0, 140);
+        const summary = dashIdx > 6 && dashIdx < 160 ? cleanBody.slice(dashIdx + 3) : '';
+        return {
+          title,
+          summary,
+          url: cleanUrl,
+          host,
+          publishedAt: e.publishedAt || new Date(e.ts).toISOString(),
+          pubMs: e.ts,
+          ageLabel: formatRelativeAgePt(e.ts, now)
+        };
+      })
+    };
+  }
+
+  return {
+    topic: memory.lastTopic || null,
+    at: memory.lastStudiedAt || null,
+    chosenByAi: Boolean(memory.lastChosenByAi),
+    windowHours: 24,
+    items: []
+  };
+}
+
+function getKnowledgeStats() {
+  syncToNativePplMemory();
+  const now = Date.now();
+  const aiMem = getAiMemPpl();
+  let pplNativeCount = 0;
+  if (aiMem) {
+    try { pplNativeCount = Number(aiMem.mem_count() || 0); } catch (e) {}
+  }
+  let fresh24hCount = 0;
+  for (const e of memory.entries) {
+    if (e && e.text && e.fresh24h && isWithinLast24Hours(e.ts, now) && !isNoiseOrAncientEntry(e.text, e.sourceUrl || '')) {
+      fresh24hCount += 1;
+    }
+  }
+  return {
+    activeEntries: memory.entries.length,
+    unlimited: true,
+    maxEntries: null,
+    hotRamWindow: HOT_RAM_ENTRIES,
+    archivedCount: Number(memory.archivedCount || 0),
+    totalStored: memory.entries.length + Number(memory.archivedCount || 0),
+    fresh24hCount,
+    windowHours: 24,
+    pplNativeMemoryEntries: pplNativeCount,
+    totalLearned: memory.totalLearned,
+    studyCycles: memory.studyCycles,
+    lastStudiedAt: memory.lastStudiedAt,
+    lastTopic: memory.lastTopic,
+    lastChosenByAi: Boolean(memory.lastChosenByAi),
+    autonomousChoice: true,
+    semanticPplMemory: Boolean(aiMem),
+    bm25NativePpl: Boolean(getBm25Ppl()),
+    webExplorer: getWebNavigationStats()
+  };
+}
+
+function getRecentKnowledge(limit = 30, preferredLang = '') {
+  const n = Math.max(1, Math.min(100, Number(limit) || 30));
+  const targetLang = String(preferredLang || '').trim().toLowerCase().slice(0, 2);
+  const now = Date.now();
+  const matchesLang = (e) => {
+    if (!targetLang || !niaraI18n) return true;
+    const entryLang = e.lang || niaraI18n.detectTextLanguage(`${e.topic || ''} ${e.text || ''}`, e.sourceUrl || '');
+    return entryLang === targetLang;
+  };
+
+  const enrich = (e) => Object.assign({}, e, {
+    text: (/&lt;[a-z/]|&amp;nbsp;|<a\s+href=|<font\s+color=/i.test(String(e.text || ''))) ? stripEncodedAndRawHtml(e.text) : e.text,
+    lang: e.lang || (niaraI18n ? niaraI18n.detectTextLanguage(`${e.topic || ''} ${e.text || ''}`, e.sourceUrl || '') : 'pt'),
+    within24h: isWithinLast24Hours(e.ts, now),
+    ageLabel: formatRelativeAgePt(e.ts, now)
+  });
+
+  const normTopicKey = (s) => String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+  const titleTokenSet = (e) => {
+    const head = String((e && e.text) || '').split(/\s+[—–|-]\s+/)[0] || String((e && e.text) || '').slice(0, 90);
+    return new Set(normTopicKey(head).split(' ').filter((w) => w.length >= 4));
+  };
+
+  // Deduplica por URL/título similar e garante diversidade de assuntos (1 card por tópico na 1ª passada)
+  const diversifyAndDedupe = (list, maxItems) => {
+    const seenUrls = new Set();
+    const seenTitleSets = [];
+    const seenHeadKeys = new Set();
+    const uniqueClean = [];
+
+    for (const e of list) {
+      if (!e || !e.text) continue;
+      const uKey = String(e.sourceUrl || '').trim().toLowerCase().replace(/#.*$/, '').replace(/[?&]utm_[^&]+/g, '');
+      if (uKey && seenUrls.has(uKey)) continue;
+
+      const headNorm = normTopicKey(String(e.text).slice(0, 65));
+      if (headNorm.length >= 16 && seenHeadKeys.has(headNorm)) continue;
+
+      const tSet = titleTokenSet(e);
+      let tooSimilar = false;
+      if (tSet.size >= 3) {
+        for (const prev of seenTitleSets) {
+          let inter = 0;
+          for (const w of tSet) { if (prev.has(w)) inter++; }
+          const minSz = Math.min(tSet.size, prev.size);
+          if (minSz >= 3 && (inter / minSz) >= 0.62) { tooSimilar = true; break; }
+        }
+      }
+      if (tooSimilar) continue;
+
+      if (uKey) seenUrls.add(uKey);
+      if (headNorm.length >= 16) seenHeadKeys.add(headNorm);
+      if (tSet.size >= 3) seenTitleSets.push(tSet);
+      uniqueClean.push(e);
+    }
+
+    // Passada 1: no máximo 1 card por tópico (evita 3 cards seguidos de "michael caine")
+    const picked = [];
+    const pickedIds = new Set();
+    const topicCounts = new Map();
+    for (const e of uniqueClean) {
+      if (picked.length >= maxItems) break;
+      const tk = normTopicKey(e.topic || '') || normTopicKey(String(e.text).slice(0, 32));
+      if ((topicCounts.get(tk) || 0) >= 1) continue;
+      topicCounts.set(tk, 1);
+      picked.push(e);
+      pickedIds.add(e);
+    }
+
+    // Passada 2 (fallback se houver poucos tópicos distintos): permite até 2 por tópico sem repetir lado a lado
+    if (picked.length < maxItems) {
+      for (const e of uniqueClean) {
+        if (picked.length >= maxItems) break;
+        if (pickedIds.has(e)) continue;
+        const tk = normTopicKey(e.topic || '') || normTopicKey(String(e.text).slice(0, 32));
+        if ((topicCounts.get(tk) || 0) >= 2) continue;
+        const lastTk = picked.length > 0 ? (normTopicKey(picked[picked.length - 1].topic || '') || '') : '';
+        if (tk && tk === lastTk) continue;
+        topicCounts.set(tk, (topicCounts.get(tk) || 0) + 1);
+        picked.push(e);
+        pickedIds.add(e);
+      }
+    }
+
+    return picked;
+  };
+
+  // 1) Prioridade máxima: notícias verificadas publicadas nas ÚLTIMAS 24 HORAS (fresh24h) no idioma do aparelho
+  const freshNews24h = memory.entries
+    .filter((e) => (
+      e && e.text &&
+      e.fresh24h &&
+      e.kind === 'news' &&
+      matchesLang(e) &&
+      isWithinLast24Hours(e.ts, now) &&
+      !isNoiseOrAncientEntry(e.text, e.sourceUrl || '')
+    ))
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+
+  const diversifiedFresh = diversifyAndDedupe(freshNews24h, n);
+  if (diversifiedFresh.length >= Math.min(n, 6)) {
+    return diversifiedFresh.map(enrich);
+  }
+
+  // 2) Complementa com outras entradas limpas aprendidas nas últimas 24h NO MESMO IDIOMA (nunca mistura PT em idiomas estrangeiros!)
+  const other24h = memory.entries
+    .filter((e) => (
+      e && e.text &&
+      !e.fresh24h &&
+      e.kind !== 'web-crawl' &&
+      matchesLang(e) &&
+      isWithinLast24Hours(e.ts, now) &&
+      !isNoiseOrAncientEntry(e.text, e.sourceUrl || '') &&
+      !/\[parte\s+[2-9]\d*\]/i.test(e.text)
+    ))
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+
+  const combined24h = diversifyAndDedupe(freshNews24h.concat(other24h), n);
+  if (combined24h.length > 0) {
+    return combined24h.map(enrich);
+  }
+
+  // 3) Fallback extremo mantendo estritamente o idioma solicitado (para não vazar PT em visitantes internacionais)
+  const fallbackList = memory.entries
+    .filter((e) => e && e.text && matchesLang(e) && !isNoiseOrAncientEntry(e.text, e.sourceUrl || ''))
+    .slice(-(n * 3))
+    .reverse();
+  return diversifyAndDedupe(fallbackList, n).map(enrich);
+}
+
+function getActivityLog(limit = 25) {
+  const n = Math.max(1, Math.min(40, Number(limit) || 25));
+  return (Array.isArray(memory.activityLog) ? memory.activityLog : []).slice(-n).reverse();
+}
+
+loadMemory();
+
+module.exports = {
+  startAutonomousLearning,
+  runAutonomousStudyCycle,
+  studyTopicNow,
+  exploreWebAutonomously,
+  getWebNavigationStats,
+  chunkLongText,
+  learnFromSnippets,
+  pushActivityLog,
+  recall,
+  getLastChoice24h,
+  getKnowledgeStats,
+  getRecentKnowledge,
+  getActivityLog,
+  talkToNiaraPeer
+};

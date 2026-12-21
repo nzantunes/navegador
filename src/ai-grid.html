@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>📱 Rede Edge IA — Papaléguas</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --card: #0f172a;
+      --border: rgba(56, 189, 248, 0.22);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --cyan: #22d3ee;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #0e1d36, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px 16px 40px;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    .hdr {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      background: rgba(15, 23, 42, 0.85); border: 1px solid var(--border); border-radius: 16px; padding: 16px 20px;
+    }
+    .hdr h1 { font-size: 20px; display: flex; align-items: center; gap: 10px; }
+    .hdr p { font-size: 13px; color: var(--muted); margin-top: 4px; }
+    .live-pill {
+      display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px;
+      background: rgba(34, 197, 94, 0.14); border: 1px solid rgba(34, 197, 94, 0.4); color: #86efac;
+      font-size: 12.5px; font-weight: 700;
+    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); animation: pulse 1.6s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+    .stat {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .stat .lbl { font-size: 12px; color: var(--muted); }
+    .stat .val { font-size: 26px; font-weight: 800; color: var(--cyan); }
+    .stat.is-green .val { color: var(--green); }
+    .stat.is-purple .val { color: var(--purple); }
+    .stat.is-amber .val { color: var(--amber); }
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 16px 18px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .panel-title { font-size: 15px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .panel-title small { font-size: 12px; font-weight: 500; color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid rgba(148, 163, 184, 0.14); }
+    th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .table-wrap { overflow-x: auto; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+    }
+    .b-on { background: rgba(34, 197, 94, 0.16); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.35); }
+    .b-rec { background: rgba(245, 158, 11, 0.16); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .b-off { background: rgba(148, 163, 184, 0.12); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.25); }
+    .b-kind { background: rgba(56, 189, 248, 0.14); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.3); }
+    .empty { padding: 24px 12px; text-align: center; color: var(--muted); font-size: 13.5px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #cbd5e1; }
+    .peer-row { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; color: #cbd5e1; }
+    .peer-chip { background: rgba(167, 139, 250, 0.14); border: 1px solid rgba(167, 139, 250, 0.35); padding: 6px 12px; border-radius: 10px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hdr">
+      <div>
+        <h1>🧠 Rede de Mini Neurônios (Linux, Windows, Android &amp; iOS) → Niara</h1>
+        <p>Monitor em tempo real dos apps processando tarefas públicas com quórum anti-envenenamento (zero segundo plano e zero coleta privada)</p>
+      </div>
+      <div class="live-pill"><span class="dot"></span><span id="live-ts">Atualizando...</span></div>
+    </header>
+
+    <section class="grid">
+      <div class="stat is-green"><span class="lbl">🟢 Conectados Agora</span><span class="val" id="s-online">0</span></div>
+      <div class="stat"><span class="lbl">📱 Ativos (últimos 10m)</span><span class="val" id="s-active">0</span></div>
+      <div class="stat"><span class="lbl">👥 Total de Aparelhos</span><span class="val" id="s-total-dev">0</span></div>
+      <div class="stat is-purple"><span class="lbl">⚡ Tarefas Concluídas</span><span class="val" id="s-tasks">0</span></div>
+      <div class="stat"><span class="lbl">🧠 Fatos Limpos (.pplmem)</span><span class="val" id="s-clean">0</span></div>
+      <div class="stat is-amber"><span class="lbl">📚 Pares SFT Aprovados</span><span class="val" id="s-sft">0</span></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">
+        <span>📲 Quem está conectado e compartilhando agora</span>
+        <small id="dev-sub">Aguardando aparelhos com APK v1.0.17+</small>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Aparelho / ID</th>
+              <th>CPU</th>
+              <th>Bateria &amp; Temp</th>
+              <th>Tarefas</th>
+              <th>CPU Doada</th>
+              <th>Atividade</th>
+            </tr>
+          </thead>
+          <tbody id="devices-body">
+            <tr><td colspan="7" class="empty">Carregando aparelhos conectados...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">
+        <span>🤝 Ponte Simbiótica (Papaléguas :8080 ↔ Niara :3000)</span>
+        <small id="peer-sub">Verificando...</small>
+      </div>
+      <div class="peer-row" id="peer-box">Carregando status da ponte entre as duas IAs...</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">
+        <span>🧾 Últimas contribuições recebidas dos APKs</span>
+        <small id="log-sub">Atualiza a cada 4s</small>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Hora</th>
+              <th>Aparelho</th>
+              <th>Tipo de Trabalho</th>
+              <th>Itens Aplicados</th>
+              <th>CPU</th>
+            </tr>
+          </thead>
+          <tbody id="results-body">
+            <tr><td colspan="5" class="empty">Nenhuma contribuição registrada ainda.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    function fmtIdle(sec) {
+      if (!Number.isFinite(sec) || sec > 864000) return '—';
+      if (sec < 5) return 'agora mesmo';
+      if (sec < 60) return `há ${sec}s`;
+      if (sec < 3600) return `há ${Math.floor(sec / 60)} min`;
+      return `há ${Math.floor(sec / 3600)} h`;
+    }
+    function fmtKind(k) {
+      if (k === 'clean_extract') return '🧠 Limpeza & TF-IDF (.pplmem)';
+      if (k === 'score_sft') return '📚 Curadoria SFT/LoRA';
+      if (k === 'simhash_dedup') return '🔍 Deduplicação SimHash';
+      return k || '—';
+    }
+    function fmtStatus(st) {
+      if (st === 'contributed_ok') return 'Contribuindo';
+      if (st === 'requesting_task') return 'Processando';
+      if (st === 'paused_media') return 'Pausado (mídia)';
+      if (st === 'waiting_wifi_battery') return 'Aguardando Wi-Fi/bateria';
+      return 'Conectado';
+    }
+
+    async function refresh() {
+      try {
+        const r = await fetch('/api/ai-grid/status', { cache: 'no-store' });
+        const d = await r.json();
+        if (d && d.ok) {
+          document.getElementById('s-online').textContent = d.onlineNow || 0;
+          document.getElementById('s-active').textContent = d.activeDevices || 0;
+          document.getElementById('s-total-dev').textContent = d.totalContributors || 0;
+          document.getElementById('s-tasks').textContent = d.totalTasksCompleted || 0;
+          document.getElementById('s-clean').textContent = d.cleanExtractedCount || 0;
+          document.getElementById('s-sft').textContent = `${d.sftApprovedCount || 0} / ${d.sftScoredCount || 0}`;
+          document.getElementById('live-ts').textContent = 'Ao vivo • ' + new Date().toLocaleTimeString('pt-BR');
+
+          const devs = Array.isArray(d.devices) ? d.devices : [];
+          document.getElementById('dev-sub').textContent = `${d.onlineNow || 0} online agora • ${devs.length} registrado(s) • CPU total doada: ${((d.totalEdgeCpuMs || 0) / 1000).toFixed(2)}s`;
+          const tbody = document.getElementById('devices-body');
+          if (devs.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" class="empty">Nenhum celular conectado ainda. Abra o <strong>APK Papaléguas v1.0.18+</strong> no Wi-Fi para aparecer aqui automaticamente!</td></tr>';
+          } else {
+            tbody.innerHTML = devs.map((dev) => {
+              const badge = dev.online
+                ? `<span class="badge b-on">🟢 Online</span>`
+                : (dev.recent ? `<span class="badge b-rec">🟡 Recente</span>` : `<span class="badge b-off">⚪ Offline</span>`);
+              const bat = dev.batteryPct !== null && dev.batteryPct !== undefined
+                ? `🔋 ${dev.batteryPct}%${dev.charging ? ' ⚡' : ''}${dev.tempC != null ? ` • ${dev.tempC.toFixed(1)}°C` : ''}`
+                : '—';
+              const net = dev.wifi === false ? ' • 4G/5G (pausado)' : ' • Wi-Fi';
+              return `<tr>
+                <td>${badge}<div style="font-size:11px;color:#94a3b8;margin-top:3px;">${esc(fmtStatus(dev.status))}</div></td>
+                <td><strong>${esc(dev.model || 'Android')}</strong>${dev.appVersion ? ` <span class="mono">v${esc(dev.appVersion)}</span>` : ''}<div class="mono">${esc(dev.deviceId)}</div></td>
+                <td>${esc(dev.cores || '?')} núcleos</td>
+                <td>${esc(bat)}<div style="font-size:11px;color:#94a3b8;">${esc(net)}</div></td>
+                <td><strong>${dev.tasksDone || 0}</strong></td>
+                <td class="mono">${dev.cpuMs || 0} ms</td>
+                <td>${esc(fmtIdle(dev.idleSec))}</td>
+              </tr>`;
+            }).join('');
+          }
+
+          const resList = Array.isArray(d.recentResults) ? d.recentResults : [];
+          const rBody = document.getElementById('results-body');
+          if (resList.length === 0) {
+            rBody.innerHTML = '<tr><td colspan="5" class="empty">Aguardando primeira micro-tarefa concluída por um APK...</td></tr>';
+          } else {
+            rBody.innerHTML = resList.map((it) => {
+              const hh = it.at ? new Date(it.at).toLocaleTimeString('pt-BR') : '—';
+              return `<tr>
+                <td class="mono">${esc(hh)}</td>
+                <td><strong>${esc(it.deviceModel || 'Android')}</strong> <span class="mono">(${esc(it.deviceId)})</span></td>
+                <td><span class="badge b-kind">${esc(fmtKind(it.kind))}</span></td>
+                <td><strong>+${it.applied || 0}</strong>${it.approvedNow ? ` (${it.approvedNow} SFT)` : ''}${it.dupesNow ? ` (${it.dupesNow} dup)` : ''}</td>
+                <td class="mono">${it.cpuMs || 0} ms</td>
+              </tr>`;
+            }).join('');
+          }
+        }
+      } catch (e) {}
+
+      try {
+        const pr = await fetch('/api/peer/status', { cache: 'no-store' });
+        if (pr.ok) {
+          const pd = await pr.json();
+          const peers = (pd.peers || []).filter((p) => p && p.online);
+          document.getElementById('peer-sub').textContent = `${peers.length} IA parceira online • ${pd.totalExchanges || 0} trocas`;
+          document.getElementById('peer-box').innerHTML = `
+            <div class="peer-chip">🧠 <strong>${esc(pd.self || 'Papaléguas IA')}</strong>: ${(pd.memCount || 0).toLocaleString('pt-BR')} memórias .pplmem</div>
+            <div class="peer-chip">📥 Recebidos da Niara: <strong>+${pd.factsReceived || 0}</strong> fatos • <strong>+${pd.rulesSyncedIn || 0}</strong> regras</div>
+            <div class="peer-chip">📤 Enviados p/ Niara: <strong>+${pd.factsSent || 0}</strong> fatos</div>
+            ${peers.map((p) => `<div class="peer-chip">🟢 <strong>${esc(p.name)}</strong> (${esc(p.url)}) • ${(p.memCount || 0).toLocaleString('pt-BR')} memórias</div>`).join('')}
+          `;
+        } else {
+          document.getElementById('peer-box').textContent = 'Disponível apenas via rede local (localhost).';
+        }
+      } catch (e) {}
+    }
+
+    refresh();
+    setInterval(refresh, 4000);
+  </script>
+</body>
+</html>

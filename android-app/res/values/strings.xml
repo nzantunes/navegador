@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Papaléguas</string>
+    <string name="chat_app_name">Papaléguas IA</string>
+    <string name="shortcut_chat_short">Chat IA</string>
+    <string name="shortcut_chat_long">Abrir Chat Papaléguas IA</string>
+    <string name="media_channel_name">Player em Segundo Plano</string>
+    <string name="media_channel_desc">Controles do player Papaléguas (BaixaTube e Música)</string>
+</resources>

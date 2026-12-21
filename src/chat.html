@@ -1,0 +1,3431 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Papaléguas IA • Chat Oficial</title>
+  <meta name="description" content="Converse em tempo real com a Papaléguas IA: pesquisa na web, mercado financeiro, DJ de músicas, BaixaTube, filmes e download do App Oficial Papaléguas." />
+  <meta name="theme-color" content="#0b0d14" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=4" />
+  <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png?v=4" />
+  <style>
+    :root {
+      --bg-page: #060a14;
+      --bg-surface: rgba(13, 20, 36, 0.96);
+      --bg-surface-2: rgba(15, 23, 42, 0.92);
+      --bg-bubble-agent: rgba(30, 41, 59, 0.94);
+      --border-subtle: rgba(148, 163, 184, 0.18);
+      --border-cyan: rgba(56, 189, 248, 0.34);
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent: #38bdf8;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior-y: none;
+      background:
+        radial-gradient(circle at 12% 0%, rgba(14, 165, 233, 0.14), transparent 36%),
+        radial-gradient(circle at 88% 100%, rgba(37, 99, 235, 0.14), transparent 38%),
+        var(--bg-page);
+      color: var(--text-main);
+      font-family: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+
+    .chat-app {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      max-width: 980px;
+      height: 100%;
+      height: 100dvh;
+      margin: 0 auto;
+      background: var(--bg-surface);
+      border-left: 1px solid rgba(56, 189, 248, 0.18);
+      border-right: 1px solid rgba(56, 189, 248, 0.18);
+      box-shadow: 0 0 60px rgba(0, 0, 0, 0.55);
+    }
+
+    /* Header */
+    .chat-header {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.14), rgba(15, 23, 42, 0.92));
+      border-bottom: 1px solid rgba(56, 189, 248, 0.24);
+    }
+    .chat-brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+    .chat-avatar {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      object-fit: cover;
+      border: 1.5px solid rgba(56, 189, 248, 0.6);
+      box-shadow: 0 4px 16px rgba(14, 165, 233, 0.35);
+      flex-shrink: 0;
+    }
+    .chat-brand-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .chat-title-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .chat-title {
+      margin: 0;
+      font-size: 16.5px;
+      font-weight: 800;
+      letter-spacing: -0.2px;
+      color: #f8fafc;
+    }
+    .chat-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #bae6fd;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      border-radius: 999px;
+      padding: 2px 8px;
+    }
+    .pl-agent-status-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 8px #22c55e;
+    }
+    .chat-subtitle {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .chat-header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .hdr-btn {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      color: #cbd5e1;
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.16s ease;
+      white-space: nowrap;
+    }
+    .hdr-btn:hover {
+      border-color: #38bdf8;
+      color: #fff;
+      background: rgba(56, 189, 248, 0.22);
+    }
+    .hdr-btn.is-primary {
+      background: linear-gradient(135deg, #06b6d4, #2563eb);
+      border-color: transparent;
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(6, 182, 212, 0.32);
+    }
+    .hdr-btn.is-primary:hover {
+      filter: brightness(1.08);
+    }
+    .hdr-btn.is-close:hover {
+      border-color: rgba(248, 113, 113, 0.7);
+      background: rgba(239, 68, 68, 0.22);
+      color: #fecaca;
+    }
+
+    /* Gaveta de Histórico de Conversas */
+    .chat-history-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(2, 6, 23, 0.6);
+      backdrop-filter: blur(4px);
+      display: none;
+    }
+    .chat-history-backdrop.is-open { display: block; }
+    .chat-history-drawer {
+      position: fixed;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: min(320px, 86vw);
+      z-index: 95;
+      background: #0d1424;
+      border-right: 1px solid rgba(56, 189, 248, 0.28);
+      box-shadow: 10px 0 36px rgba(0, 0, 0, 0.55);
+      transform: translateX(-104%);
+      transition: transform 0.22s ease;
+      display: flex;
+      flex-direction: column;
+      padding: 14px;
+      gap: 10px;
+    }
+    .chat-history-drawer.is-open { transform: translateX(0); }
+    .chat-history-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+    }
+    .chat-history-head strong { font-size: 14.5px; color: #f8fafc; }
+    .chat-history-list {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .chat-history-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 10px;
+      background: rgba(30, 41, 59, 0.65);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .chat-history-item:hover, .chat-history-item.is-active {
+      border-color: rgba(56, 189, 248, 0.55);
+      background: rgba(14, 165, 233, 0.16);
+    }
+    .chat-history-item-main { flex: 1; min-width: 0; }
+    .chat-history-item-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #f1f5f9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .chat-history-item-meta { font-size: 10.5px; color: #94a3b8; margin-top: 2px; }
+    .chat-history-del {
+      background: transparent;
+      border: none;
+      color: #94a3b8;
+      cursor: pointer;
+      padding: 4px 6px;
+      border-radius: 6px;
+      font-size: 12px;
+    }
+    .chat-history-del:hover { color: #fca5a5; background: rgba(239, 68, 68, 0.18); }
+
+    /* Barra de arquivo anexado */
+    .pl-agent-attach-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: rgba(14, 165, 233, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      font-size: 12px;
+      color: #bae6fd;
+    }
+    .pl-agent-attach-bar.is-visible { display: flex; }
+    .pl-agent-attach-remove {
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      color: #e2e8f0;
+      border-radius: 7px;
+      padding: 2px 7px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .pl-agent-attach-remove:hover { border-color: #f87171; color: #fecaca; }
+    body.light-mode .chat-history-drawer { background: #f8fafc; border-right-color: #cbd5e1; }
+    body.light-mode .chat-history-head strong { color: #0f172a; }
+    body.light-mode .chat-history-item { background: #ffffff; border-color: #cbd5e1; }
+    body.light-mode .chat-history-item-title { color: #0f172a; }
+
+    /* Modal IA Offline no Celular (ARM64 NEON) */
+    .local-ai-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 110;
+      background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .local-ai-modal.is-open { display: flex; }
+    .local-ai-card {
+      width: min(440px, 96vw);
+      background: #0d1424;
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      color: #f1f5f9;
+    }
+    .local-ai-progress-track {
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(30, 41, 59, 0.9);
+      overflow: hidden;
+      border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+    .local-ai-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #06b6d4, #2563eb);
+      transition: width 0.25s ease;
+    }
+    .local-ai-toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: rgba(30, 41, 59, 0.65);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .hdr-btn.is-local-on {
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(6, 182, 212, 0.34));
+      border-color: rgba(52, 211, 153, 0.7);
+      color: #a7f3d0;
+    }
+
+    /* Main chat container */
+    .pl-agent-chat-wrap {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 16px max(14px, env(safe-area-inset-bottom)) 16px;
+      overflow: hidden;
+    }
+    .pl-agent-messages {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 16px 14px;
+      border-radius: 16px;
+      background: rgba(6, 10, 20, 0.86);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      scrollbar-width: thin;
+      scrollbar-color: rgba(0, 240, 255, 0.4) rgba(255, 255, 255, 0.04);
+    }
+    .pl-agent-messages::-webkit-scrollbar { width: 6px; }
+    .pl-agent-messages::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.04); border-radius: 8px; }
+    .pl-agent-messages::-webkit-scrollbar-thumb { background: rgba(0, 240, 255, 0.35); border-radius: 8px; }
+    .pl-agent-messages::-webkit-scrollbar-thumb:hover { background: #00f0ff; }
+
+    .pl-agent-msg {
+      max-width: 86%;
+      padding: 12px 16px;
+      border-radius: 16px;
+      font-size: 14px;
+      line-height: 1.6;
+      white-space: pre-line;
+      word-break: break-word;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+    }
+    .pl-agent-msg.agent {
+      align-self: flex-start;
+      background: var(--bg-bubble-agent);
+      border: 1px solid rgba(56, 189, 248, 0.24);
+      color: #f1f5f9;
+      border-bottom-left-radius: 4px;
+    }
+    .pl-agent-msg.user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      color: #fff;
+      border-bottom-right-radius: 4px;
+    }
+    .pl-agent-msg.is-saved { border-color: rgba(34, 197, 94, 0.5); }
+
+    .pl-chat-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin: 3px 2px;
+      padding: 3px 9px;
+      border-radius: 8px;
+      background: rgba(14, 165, 233, 0.16);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #7dd3fc !important;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none !important;
+      transition: all 0.15s ease;
+      word-break: normal;
+    }
+    .pl-chat-link:hover {
+      background: rgba(14, 165, 233, 0.34);
+      border-color: #38bdf8;
+      color: #ffffff !important;
+    }
+
+    .pl-agent-msg-tools {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .pl-agent-copy-btn {
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      color: #94a3b8;
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .pl-agent-copy-btn:hover { border-color: #38bdf8; color: #e0f2fe; }
+    .pl-agent-fb-tag {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(34, 197, 94, 0.16);
+      color: #86efac;
+      border: 1px solid rgba(34, 197, 94, 0.4);
+    }
+
+    /* App Download Promo Card inside AI Welcome Message */
+    .pl-agent-app-promo {
+      margin-top: 10px;
+      margin-bottom: 6px;
+      padding: 12px 13px;
+      border-radius: 13px;
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.2), rgba(37, 99, 235, 0.2));
+      border: 1px solid rgba(56, 189, 248, 0.46);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      white-space: normal;
+      box-shadow: 0 8px 24px rgba(2, 132, 199, 0.16);
+    }
+    .pl-agent-app-promo-top {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+    .pl-agent-app-promo-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 11px;
+      flex-shrink: 0;
+      border: 1.5px solid rgba(56, 189, 248, 0.55);
+      box-shadow: 0 4px 12px rgba(2, 132, 199, 0.32);
+    }
+    .pl-agent-app-promo-title {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #f8fafc;
+      line-height: 1.25;
+    }
+    .pl-agent-app-promo-desc {
+      font-size: 12px;
+      color: #bae6fd;
+      line-height: 1.4;
+      margin-top: 3px;
+    }
+    .pl-agent-app-promo-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pl-agent-app-promo-cta {
+      flex: 1 1 180px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 9px 14px;
+      border-radius: 10px;
+      border: none;
+      background: linear-gradient(135deg, #06b6d4, #2563eb);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 5px 15px rgba(6, 182, 212, 0.38);
+      transition: transform 0.15s ease, filter 0.15s ease;
+    }
+    .pl-agent-app-promo-cta:hover {
+      filter: brightness(1.08);
+      transform: translateY(-1px);
+    }
+    .pl-agent-app-promo-later {
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid rgba(148, 163, 184, 0.32);
+      color: #cbd5e1;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .pl-agent-app-promo-later:hover {
+      border-color: #94a3b8;
+      color: #ffffff;
+      background: rgba(30, 41, 59, 0.9);
+    }
+
+    /* Action & Media Cards */
+    .pl-niara-action-card {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      white-space: normal;
+    }
+    .pl-niara-action-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #38bdf8;
+    }
+    .pl-niara-open-btn {
+      background: linear-gradient(135deg, #06b6d4, #2563eb);
+      border: none;
+      color: #fff;
+      border-radius: 8px;
+      padding: 5px 11px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .pl-niara-media-list { display: flex; flex-direction: column; gap: 6px; }
+    .pl-niara-media-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: rgba(30, 41, 59, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .pl-niara-media-thumb { width: 44px; height: 44px; border-radius: 7px; object-fit: cover; flex-shrink: 0; background: #0f172a; }
+    .pl-niara-media-info { flex: 1; min-width: 0; }
+    .pl-niara-media-title { font-size: 12.5px; font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pl-niara-media-sub { font-size: 11px; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pl-niara-play-btn {
+      background: rgba(56, 189, 248, 0.18);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #e0f2fe;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .pl-niara-play-btn:hover { background: rgba(56, 189, 248, 0.35); color: #fff; }
+    .pl-niara-audio-player { width: 100%; height: 34px; margin-top: 4px; border-radius: 8px; }
+
+    /* Market Cards */
+    .pl-mkt-list { display: flex; flex-direction: column; gap: 8px; white-space: normal; }
+    .pl-mkt-title-head { font-size: 13px; font-weight: 800; color: #38bdf8; margin-bottom: 2px; }
+    .pl-mkt-card { background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(56, 189, 248, 0.24); border-radius: 10px; padding: 10px 11px; display: flex; flex-direction: column; gap: 6px; }
+    .pl-mkt-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+    .pl-mkt-name { font-size: 13px; font-weight: 800; color: #f8fafc; }
+    .pl-mkt-price-wrap { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .pl-mkt-price { font-size: 13.5px; font-weight: 800; color: #38bdf8; }
+    .pl-mkt-pct { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 999px; }
+    .pl-mkt-pct.up { background: rgba(34, 197, 94, 0.18); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.38); }
+    .pl-mkt-pct.down { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.38); }
+    .pl-mkt-signal { display: inline-block; width: fit-content; font-size: 11.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; }
+    .pl-mkt-signal.buy { background: rgba(34, 197, 94, 0.16); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.4); }
+    .pl-mkt-signal.neutral { background: rgba(250, 204, 21, 0.15); color: #fde047; border: 1px solid rgba(250, 204, 21, 0.38); }
+    .pl-mkt-signal.sell { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
+    .pl-mkt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 6px; }
+    .pl-mkt-box { background: rgba(30, 41, 59, 0.65); border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 8px; padding: 6px 8px; }
+    .pl-mkt-lbl { font-size: 10px; color: #94a3b8; font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px; }
+    .pl-mkt-val { font-size: 12px; font-weight: 700; color: #f1f5f9; margin-top: 2px; }
+    .pl-mkt-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: #94a3b8; flex-wrap: wrap; }
+    .pl-mkt-rsi-bar { flex: 1; min-width: 60px; max-width: 120px; height: 5px; border-radius: 999px; background: rgba(148, 163, 184, 0.22); overflow: hidden; }
+    .pl-mkt-rsi-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #22c55e, #facc15, #ef4444); }
+    .pl-mkt-note { font-size: 11px; color: #94a3b8; line-height: 1.4; }
+
+    /* Retry chip */
+    .pl-agent-inline-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .pl-agent-inline-chip {
+      background: rgba(14, 165, 233, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.42);
+      color: #bae6fd;
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .pl-agent-inline-chip:hover { background: rgba(14, 165, 233, 0.3); border-color: #38bdf8; color: #ffffff; }
+
+    /* Research Carousel */
+    .pl-agent-carousel-wrap {
+      flex-shrink: 0;
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      min-width: 0;
+    }
+    .pl-agent-carousel-nav {
+      flex-shrink: 0;
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      border: 1px solid rgba(56, 189, 248, 0.42);
+      background: rgba(15, 23, 42, 0.96);
+      color: #7dd3fc;
+      font-size: 15px;
+      font-weight: 800;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.16s ease;
+      padding: 0;
+    }
+    .pl-agent-carousel-nav:hover { background: rgba(56, 189, 248, 0.25); color: #fff; border-color: #38bdf8; }
+    .pl-agent-chips {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scroll-behavior: smooth;
+      gap: 6px;
+      padding: 2px;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      mask-image: linear-gradient(90deg, transparent 0%, #000 3%, #000 97%, transparent 100%);
+      -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 3%, #000 97%, transparent 100%);
+    }
+    .pl-agent-chips::-webkit-scrollbar { display: none; }
+    .pl-agent-chip {
+      flex-shrink: 0;
+      white-space: nowrap;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      color: #e0f2fe;
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .pl-agent-chip:hover { background: rgba(56, 189, 248, 0.22); border-color: #38bdf8; color: #fff; }
+    .pl-agent-chip.is-active { background: rgba(250, 204, 21, 0.22); border-color: #facc15; color: #fef08a; box-shadow: 0 0 10px rgba(250, 204, 21, 0.25); }
+
+    /* Input form */
+    .pl-agent-input-hint { flex-shrink: 0; font-size: 12px; color: #fde047; padding: 0 4px; display: none; }
+    .pl-agent-input-hint.is-visible { display: block; }
+    .pl-agent-tools-row {
+      flex-shrink: 0;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding: 0 2px;
+    }
+    .pl-agent-tools-row::-webkit-scrollbar { display: none; }
+    .pl-agent-tool-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      background: rgba(15, 23, 42, 0.88);
+      color: #cbd5e1;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.16s ease;
+    }
+    .pl-agent-tool-pill:hover { background: rgba(56, 189, 248, 0.2); color: #fff; border-color: #38bdf8; }
+    body.light-mode .pl-agent-tool-pill { background: #ffffff; border-color: #cbd5e1; color: #0f172a; }
+    .pl-agent-form { flex-shrink: 0; display: flex; gap: 8px; align-items: center; }
+    .pl-agent-input {
+      flex: 1;
+      min-width: 0;
+      background: rgba(15, 23, 42, 0.95);
+      border: 1px solid rgba(148, 163, 184, 0.34);
+      color: #f8fafc;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 14.5px;
+      outline: none;
+      transition: border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .pl-agent-input:focus { border-color: #38bdf8; box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.22); }
+    .pl-agent-input.is-warn { border-color: #facc15 !important; box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.28) !important; }
+    .ppl-voice-mic-btn {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(15, 23, 42, 0.9);
+      color: #7dd3fc;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.16s ease;
+    }
+    .ppl-voice-mic-btn:hover { background: rgba(56, 189, 248, 0.22); color: #fff; border-color: #38bdf8; }
+    .ppl-voice-mic-btn.is-listening {
+      background: rgba(239, 68, 68, 0.24);
+      border-color: #ef4444;
+      color: #fca5a5;
+      box-shadow: 0 0 14px rgba(239, 68, 68, 0.45);
+    }
+    .pl-agent-send {
+      background: linear-gradient(135deg, #06b6d4, #2563eb);
+      border: none;
+      color: #fff;
+      border-radius: 12px;
+      padding: 12px 18px;
+      font-size: 13.5px;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: 0 4px 14px rgba(6, 182, 212, 0.3);
+      transition: filter 0.15s ease;
+    }
+    .pl-agent-send:hover { filter: brightness(1.08); }
+    .pl-agent-send:disabled { opacity: 0.55; cursor: wait; }
+
+    /* Mini links */
+    .pl-agent-mini-links {
+      flex-shrink: 0;
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    .pl-agent-mini-btn {
+      flex: 1 1 95px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 7px 10px;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      color: #cbd5e1;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .pl-agent-mini-btn:hover { border-color: #38bdf8; color: #fff; background: rgba(56, 189, 248, 0.14); }
+    #btn-portal-install-app {
+      background: linear-gradient(135deg, rgba(6, 182, 212, 0.24), rgba(37, 99, 235, 0.28));
+      border-color: rgba(56, 189, 248, 0.55);
+      color: #e0f2fe;
+      font-weight: 700;
+    }
+    #btn-portal-install-app:hover {
+      background: linear-gradient(135deg, #06b6d4, #2563eb);
+      color: #ffffff;
+    }
+
+    /* Light mode */
+    body.light-mode {
+      --bg-page: #e2e8f0;
+      --bg-surface: #ffffff;
+      --bg-bubble-agent: #ffffff;
+      --text-main: #0f172a;
+      --text-muted: #475569;
+    }
+    body.light-mode .chat-app {
+      border-color: #cbd5e1;
+      box-shadow: 0 0 40px rgba(15, 23, 42, 0.08);
+    }
+    body.light-mode .chat-header {
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.12), #f8fafc);
+      border-bottom-color: #cbd5e1;
+    }
+    body.light-mode .chat-title { color: #0f172a; }
+    body.light-mode .chat-badge { color: #0369a1; background: #e0f2fe; border-color: #7dd3fc; }
+    body.light-mode .hdr-btn { background: #ffffff; border-color: #cbd5e1; color: #334155; }
+    body.light-mode .hdr-btn:hover { background: #e0f2fe; border-color: #0284c7; color: #0369a1; }
+    body.light-mode .hdr-btn.is-primary { background: linear-gradient(135deg, #06b6d4, #2563eb); border-color: transparent; color: #ffffff; }
+    body.light-mode .pl-agent-messages { background: #f8fafc; border-color: #e2e8f0; }
+    body.light-mode .pl-agent-msg.agent { background: #ffffff; border-color: #cbd5e1; color: #0f172a; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06); }
+    body.light-mode .pl-agent-copy-btn { background: #f1f5f9; border-color: #cbd5e1; color: #475569; }
+    body.light-mode .pl-agent-copy-btn:hover { border-color: #0284c7; color: #0369a1; }
+    body.light-mode .pl-agent-fb-tag { background: #dcfce7; color: #166534; border-color: #86efac; }
+    body.light-mode .pl-agent-app-promo { background: linear-gradient(135deg, #e0f2fe, #dbeafe); border-color: #7dd3fc; }
+    body.light-mode .pl-agent-app-promo-title { color: #0c4a6e; }
+    body.light-mode .pl-agent-app-promo-desc { color: #0369a1; }
+    body.light-mode .pl-agent-app-promo-later { background: #ffffff; border-color: #cbd5e1; color: #475569; }
+    body.light-mode .pl-agent-app-promo-later:hover { background: #f1f5f9; color: #0f172a; }
+    body.light-mode .pl-agent-carousel-nav { background: #ffffff; border-color: #bae6fd; color: #0284c7; }
+    body.light-mode .pl-agent-chip { background: #ffffff; border-color: #bae6fd; color: #0369a1; }
+    body.light-mode .pl-agent-chip:hover { background: #e0f2fe; border-color: #0284c7; color: #0c4a6e; }
+    body.light-mode .pl-agent-chip.is-active { background: #fef9c3; border-color: #eab308; color: #854d0e; }
+    body.light-mode .pl-agent-input { background: #ffffff; border-color: #cbd5e1; color: #0f172a; }
+    body.light-mode .pl-agent-input-hint { color: #b45309; }
+    body.light-mode .ppl-voice-mic-btn { background: #ffffff; border-color: #cbd5e1; color: #0284c7; }
+    body.light-mode .pl-agent-inline-chip { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
+    body.light-mode .pl-agent-mini-links { border-top-color: #e2e8f0; }
+    body.light-mode .pl-agent-mini-btn { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }
+    body.light-mode .pl-agent-mini-btn:hover { border-color: #0284c7; color: #0369a1; background: #e0f2fe; }
+    body.light-mode #btn-portal-install-app { background: #e0f2fe; border-color: #38bdf8; color: #0369a1; }
+    body.light-mode .pl-mkt-title-head { color: #0284c7; }
+    body.light-mode .pl-mkt-card { background: #f8fafc; border-color: #cbd5e1; }
+    body.light-mode .pl-mkt-name { color: #0f172a; }
+    body.light-mode .pl-mkt-price { color: #0284c7; }
+    body.light-mode .pl-mkt-box { background: #ffffff; border-color: #e2e8f0; }
+    body.light-mode .pl-mkt-lbl { color: #64748b; }
+    body.light-mode .pl-mkt-val { color: #0f172a; }
+
+    @media (max-width: 768px) {
+      .chat-app {
+        max-width: 100vw;
+        border: none;
+      }
+      .chat-header {
+        padding: 10px 12px;
+      }
+      .chat-subtitle {
+        display: none;
+      }
+      .pl-agent-chat-wrap {
+        padding: 10px 10px max(12px, env(safe-area-inset-bottom)) 10px;
+        gap: 8px;
+      }
+      .pl-agent-msg {
+        max-width: 94%;
+        font-size: 14px;
+      }
+      .pl-agent-input {
+        font-size: 16px;
+        padding: 11px 12px;
+      }
+      .pl-agent-mini-btn {
+        font-size: 11.5px;
+        padding: 7px 6px;
+      }
+    }
+  </style>
+  <script src="/hybrid-bridge.js?v=119" defer></script>
+  <script src="/ppl-i18n.js" defer></script>
+  <script src="/ppl-local-ai.js" defer></script>
+  <script src="/auto-update.js?v=138" defer></script>
+</head>
+<body>
+  <div class="chat-app" role="main" aria-label="Chat Oficial Papaléguas IA">
+    <header class="chat-header">
+      <div class="chat-brand">
+        <img class="chat-avatar" src="/icon-192.png" alt="Papaléguas IA" onerror="this.onerror=null;this.src='/papaleguas_icon.png';" />
+        <div class="chat-brand-text">
+          <div class="chat-title-row">
+            <h1 class="chat-title">Papaléguas IA</h1>
+            <span class="chat-badge"><span class="pl-agent-status-dot"></span>Online • Motor PPL + IA</span>
+          </div>
+          <div class="chat-subtitle">Assistente oficial • Pesquisa em tempo real, Mercado, Músicas, BaixaTube e Filmes</div>
+        </div>
+      </div>
+      <div class="chat-header-actions">
+        <button type="button" class="hdr-btn" id="chat-history-btn" title="Conversas salvas">💬 Histórico</button>
+        <button type="button" class="hdr-btn" id="chat-study-btn" title="Escolha temas e links para sua IA pessoal estudar só neste dispositivo">🎓 Meus Estudos</button>
+        <button type="button" class="hdr-btn" id="chat-local-ai-btn" style="display:none;" title="Baixar e rodar Papaléguas IA 100% offline no processador do celular">📱 IA Offline</button>
+        <button type="button" class="hdr-btn is-primary" id="hdr-install-app-btn" title="Baixar App Oficial Papaléguas">⬇️ Baixar App</button>
+        <button type="button" class="hdr-btn" id="pl-agent-tts-btn" title="Ativar/Desativar voz da Papaléguas IA" aria-pressed="false">🔇 Voz</button>
+        <button type="button" class="hdr-btn" id="chat-theme-btn" title="Alternar tema Claro/Escuro">🌓 Tema</button>
+        <button type="button" class="hdr-btn" id="pl-agent-clear-btn" title="Iniciar nova conversa">✨ Nova</button>
+        <button type="button" class="hdr-btn is-close" id="chat-close-btn" title="Fechar janela do chat">✕ Fechar</button>
+      </div>
+    </header>
+
+    <div class="chat-history-backdrop" id="chat-history-backdrop"></div>
+    <aside class="chat-history-drawer" id="chat-history-drawer" aria-label="Histórico de conversas">
+      <div class="chat-history-head">
+        <strong>💬 Conversas Salvas</strong>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="hdr-btn is-primary" id="chat-new-session-btn" style="padding:4px 9px;font-size:11.5px;">➕ Nova</button>
+          <button type="button" class="hdr-btn" id="chat-history-close-btn" style="padding:4px 8px;font-size:11.5px;">✕</button>
+        </div>
+      </div>
+      <div class="chat-history-list" id="chat-history-list"></div>
+    </aside>
+
+    <div class="local-ai-modal" id="chat-study-modal" role="dialog" aria-modal="true" aria-label="Meus Estudos da IA Pessoal">
+      <div class="local-ai-card" style="max-height:88vh;overflow-y:auto;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <strong style="font-size:15px;">🎓 Minha IA Pessoal — Meus Estudos</strong>
+          <button type="button" class="hdr-btn" id="study-close-btn" style="padding:4px 9px;">✕</button>
+        </div>
+        <div style="font-size:12.5px;color:#cbd5e1;line-height:1.45;">
+          Cada dispositivo tem sua própria IA independente. Escolha os <strong>temas</strong> que você gosta e cole <strong>links/sites</strong> para ela estudar só para você e trazer resultados (100% salvo neste aparelho).
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;" id="study-presets-row">
+          <button type="button" class="hdr-btn study-preset-btn" data-topic="Programação e Tecnologia" style="font-size:11.5px;padding:5px 9px;">💻 Programação &amp; Tech</button>
+          <button type="button" class="hdr-btn study-preset-btn" data-topic="Futebol e Esportes" style="font-size:11.5px;padding:5px 9px;">⚽ Futebol &amp; Esportes</button>
+          <button type="button" class="hdr-btn study-preset-btn" data-topic="Inteligência Artificial" style="font-size:11.5px;padding:5px 9px;">🤖 Inteligência Artificial</button>
+          <button type="button" class="hdr-btn study-preset-btn" data-topic="Finanças e Negócios" style="font-size:11.5px;padding:5px 9px;">📈 Finanças</button>
+          <button type="button" class="hdr-btn study-preset-btn" data-topic="Games e Entretenimento" style="font-size:11.5px;padding:5px 9px;">🎮 Games</button>
+          <button type="button" class="hdr-btn study-preset-btn" data-topic="Música e Cultura" style="font-size:11.5px;padding:5px 9px;">🎵 Música</button>
+          <button type="button" class="hdr-btn study-preset-btn" data-topic="Saúde e Bem-estar" style="font-size:11.5px;padding:5px 9px;">🩺 Saúde</button>
+          <button type="button" class="hdr-btn study-preset-btn" data-topic="Concursos e Estudos" style="font-size:11.5px;padding:5px 9px;">📚 Concursos</button>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <input type="text" id="study-topic-input" placeholder="Ou digite um tema (ex: Python, Flamengo, Receitas...)" style="flex:1;padding:8px 10px;border-radius:10px;border:1px solid rgba(56,189,248,0.3);background:rgba(15,23,42,0.8);color:#f1f5f9;font-size:12.5px;" />
+          <button type="button" class="hdr-btn is-primary" id="study-add-topic-btn" style="padding:7px 11px;">➕ Tema</button>
+        </div>
+        <div id="study-my-topics" style="display:flex;flex-wrap:wrap;gap:6px;min-height:22px;"></div>
+        <div style="display:flex;gap:6px;">
+          <input type="url" id="study-link-input" placeholder="Cole um link/site para eu estudar (ex: https://...)" style="flex:1;padding:8px 10px;border-radius:10px;border:1px solid rgba(56,189,248,0.3);background:rgba(15,23,42,0.8);color:#f1f5f9;font-size:12.5px;" />
+          <button type="button" class="hdr-btn is-primary" id="study-add-link-btn" style="padding:7px 11px;">🔗 Estudar</button>
+        </div>
+        <div id="study-my-links" style="display:flex;flex-direction:column;gap:4px;font-size:12px;"></div>
+        <div id="study-status-meta" style="font-size:12px;color:#94a3b8;line-height:1.45;padding:8px 10px;border-radius:10px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.18);"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="hdr-btn is-primary" id="study-run-now-btn" style="flex:1;padding:9px 12px;font-weight:700;">🚀 Estudar novidades e trazer resultados</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="local-ai-modal" id="chat-local-ai-modal" role="dialog" aria-modal="true" aria-label="IA Offline no Celular">
+      <div class="local-ai-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <strong style="font-size:15px;">📱 IA Offline no Celular (ARM64)</strong>
+          <button type="button" class="hdr-btn" id="local-ai-close-btn" style="padding:4px 9px;">✕</button>
+        </div>
+        <div id="local-ai-desc" style="font-size:12.5px;color:#cbd5e1;line-height:1.5;">
+          Escolha o modelo <strong>Papaléguas IA</strong> para rodar 100% no processador e memória do seu celular — funciona mesmo sem internet!
+        </div>
+        <div id="local-ai-tier-row" style="display:flex;gap:6px;margin-top:2px;flex-wrap:wrap;">
+          <button type="button" class="hdr-btn" id="local-ai-tier-lite" data-tier="lite" style="flex:1 1 95px;flex-direction:column;align-items:flex-start;padding:8px 9px;text-align:left;gap:2px;">
+            <strong style="font-size:12px;">⚡ Leve 0.5B</strong>
+            <span id="local-ai-tier-lite-sub" style="font-size:10px;color:#94a3b8;">~297 MB • 3–4 GB RAM</span>
+          </button>
+          <button type="button" class="hdr-btn is-primary" id="local-ai-tier-pro" data-tier="pro" style="flex:1 1 95px;flex-direction:column;align-items:flex-start;padding:8px 9px;text-align:left;gap:2px;">
+            <strong style="font-size:12px;">🧠 Pro 1.5B</strong>
+            <span id="local-ai-tier-pro-sub" style="font-size:10px;color:#cbd5e1;">~1,15 GB • 6 GB RAM</span>
+          </button>
+          <button type="button" class="hdr-btn" id="local-ai-tier-max" data-tier="max" style="flex:1 1 95px;flex-direction:column;align-items:flex-start;padding:8px 9px;text-align:left;gap:2px;">
+            <strong style="font-size:12px;">🚀 Completa 3B</strong>
+            <span id="local-ai-tier-max-sub" style="font-size:10px;color:#94a3b8;">~2,22 GB • 8+ GB RAM</span>
+          </button>
+        </div>
+        <div id="local-ai-meta" style="font-size:11.5px;color:#7dd3fc;">Verificando suporte do aparelho...</div>
+        <div id="local-ai-progress-wrap" style="display:none;flex-direction:column;gap:5px;">
+          <div class="local-ai-progress-track"><div class="local-ai-progress-fill" id="local-ai-progress-fill"></div></div>
+          <div id="local-ai-progress-text" style="font-size:11.5px;color:#94a3b8;">0%</div>
+        </div>
+        <div class="local-ai-toggle-row" id="local-ai-toggle-row" style="display:none;">
+          <div>
+            <div style="font-size:13px;font-weight:700;">⚡ Responder usando o celular</div>
+            <div style="font-size:11px;color:#94a3b8;">Ativo automaticamente quando ficar sem internet</div>
+          </div>
+          <input type="checkbox" id="local-ai-mode-toggle" style="width:20px;height:20px;accent-color:#06b6d4;cursor:pointer;" />
+        </div>
+        <div id="local-ai-err" style="display:none;font-size:12px;color:#fca5a5;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.35);padding:8px 10px;border-radius:9px;"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <button type="button" class="hdr-btn is-primary" id="local-ai-download-btn" style="flex:1;justify-content:center;padding:9px 12px;">⬇️ Baixar IA (~2217 MB)</button>
+          <button type="button" class="hdr-btn" id="local-ai-cancel-btn" style="display:none;padding:9px 12px;">⏸ Pausar</button>
+          <button type="button" class="hdr-btn is-close" id="local-ai-delete-btn" style="display:none;padding:9px 12px;">🗑️ Remover</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pl-agent-chat-wrap" id="pl-agent-chat-wrap">
+      <div class="pl-agent-messages" id="pl-agent-messages" aria-live="polite">
+        <div class="pl-agent-msg agent">Olá! ⚡ Sou a <strong>Papaléguas IA</strong>, sua inteligência artificial e agente oficial.<span id="pl-agent-promo-intro">
+
+Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em tela cheia, sem anúncios e com som em 2º plano (até com a tela apagada):</span>
+          <div class="pl-agent-app-promo" id="pl-agent-app-promo-card">
+            <div class="pl-agent-app-promo-top">
+              <img class="pl-agent-app-promo-icon" src="/icon-192.png" alt="Papaléguas" onerror="this.onerror=null;this.src='/papaleguas_icon.png';" />
+              <div>
+                <div class="pl-agent-app-promo-title" id="pl-agent-promo-title">📱 Baixe o App Papaléguas Oficial</div>
+                <div class="pl-agent-app-promo-desc" id="pl-agent-promo-desc">Sem propagandas, toca com a tela apagada e com o ícone do Papaléguas no player!</div>
+              </div>
+            </div>
+            <div class="pl-agent-app-promo-actions">
+              <button type="button" class="pl-agent-app-promo-cta" id="pl-agent-promo-cta">⬇️ Baixar App Agora</button>
+              <button type="button" class="pl-agent-app-promo-later" id="pl-agent-promo-later">Agora não</button>
+            </div>
+          </div>Pergunte qualquer coisa ou me peça para tocar músicas no <strong>DJ</strong>, buscar vídeos no <strong>BaixaTube</strong>, abrir <strong>Filmes</strong>, analisar o <strong>Mercado Financeiro</strong> ou pesquisar na web em tempo real!</div>
+      </div>
+
+      <div class="pl-agent-carousel-wrap" id="pl-agent-carousel-wrap" style="display:none;">
+        <button type="button" class="pl-agent-carousel-nav" id="pl-agent-carousel-prev" title="Assuntos anteriores" aria-label="Anterior">‹</button>
+        <div class="pl-agent-chips" id="pl-agent-chips"></div>
+        <button type="button" class="pl-agent-carousel-nav" id="pl-agent-carousel-next" title="Próximos assuntos" aria-label="Próximo">›</button>
+      </div>
+
+      <div class="pl-agent-input-hint" id="pl-agent-input-hint" role="status" aria-live="polite"></div>
+
+      <div class="pl-agent-attach-bar" id="pl-agent-attach-bar">
+        <span id="pl-agent-attach-label">📄 Nenhum arquivo</span>
+        <button type="button" class="pl-agent-attach-remove" id="pl-agent-attach-remove" title="Remover anexo">✕ Remover</button>
+      </div>
+
+      <div class="pl-agent-tools-row" id="pl-agent-tools-row">
+        <button type="button" class="pl-agent-tool-pill" id="pl-agent-file-btn" title="Anexar arquivo (PDF, TXT, CSV, JSON ou código)" aria-label="Anexar arquivo">📎 Arquivo</button>
+        <button type="button" class="pl-agent-tool-pill" id="pl-agent-link-btn" title="Colar link para extrair, aprender e resumir com a IA" aria-label="Colar link para extrair e resumir">🔗 Link</button>
+        <button type="button" class="pl-agent-tool-pill" id="pl-agent-web-btn" title="Forçar busca na Web em tempo real com fontes" aria-label="Buscar na Web ao vivo">🌐 Web</button>
+        <button type="button" class="pl-agent-tool-pill" id="pl-agent-mem-btn" title="Memória Pessoal (o que a IA lembra sobre você)" aria-label="Memória Pessoal">🧠 Memória</button>
+      </div>
+
+      <form class="pl-agent-form" id="pl-agent-form" autocomplete="off">
+        <input type="file" id="pl-agent-file-input" hidden accept=".txt,.md,.csv,.json,.js,.ts,.py,.html,.css,.c,.h,.xml,.log,.pdf" />
+        <input type="text" class="pl-agent-input" id="pl-agent-input" aria-label="Mensagem para a Papaléguas IA" placeholder="Pergunte qualquer coisa para a Papaléguas IA..." maxlength="4000" autofocus />
+        <button type="button" class="ppl-voice-mic-btn" id="pl-agent-mic" title="Falar por voz com a Papaléguas IA" aria-label="Falar por voz">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+        </button>
+        <button type="submit" class="pl-agent-send" id="pl-agent-send">Enviar</button>
+      </form>
+
+      <div class="pl-agent-mini-links">
+        <button type="button" class="pl-agent-mini-btn" id="btn-portal-youtube" title="Abrir BaixaTube">📺 BaixaTube</button>
+        <button type="button" class="pl-agent-mini-btn" id="btn-portal-music" title="Abrir Papaléguas Music">🎵 Música</button>
+        <button type="button" class="pl-agent-mini-btn" id="btn-portal-movies" title="Abrir Filmes Online">🎬 Filmes</button>
+        <button type="button" class="pl-agent-mini-btn" id="btn-portal-install-app" title="Baixar App Papaléguas">⬇️ Baixar App</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      try {
+        if (localStorage.getItem('papaleguas_light_mode') === 'true') {
+          document.body.classList.add('light-mode');
+        }
+      } catch (e) {}
+
+      const themeBtn = document.getElementById('chat-theme-btn');
+      if (themeBtn) {
+        themeBtn.addEventListener('click', () => {
+          const isLight = document.body.classList.toggle('light-mode');
+          try { localStorage.setItem('papaleguas_light_mode', isLight ? 'true' : 'false'); } catch (e) {}
+        });
+      }
+
+      const closeBtn = document.getElementById('chat-close-btn');
+      if (closeBtn) {
+        const hasApkForClose = Boolean(window.PapaleguasAndroid || (window.parent && window.parent !== window && window.parent.PapaleguasAndroid));
+        if (hasApkForClose) {
+          closeBtn.textContent = '🏠 Navegador';
+          closeBtn.title = 'Voltar para o navegador Papaléguas';
+        }
+        closeBtn.addEventListener('click', () => {
+          if (hasApkForClose) {
+            if (window.history.length > 1 && document.referrer && document.referrer.includes('papaleguas.app') && !document.referrer.includes('/chat')) {
+              window.history.back();
+            } else {
+              window.location.href = '/?app=android&native_apk=1';
+            }
+            return;
+          }
+          try {
+            if (window.opener && !window.opener.closed) {
+              window.close();
+              return;
+            }
+          } catch (e) {}
+          try { window.close(); } catch (e) {}
+          setTimeout(() => {
+            if (window.history.length > 1) window.history.back();
+            else window.location.href = '/';
+          }, 120);
+        });
+      }
+
+      function detectOs() {
+        const ua = (navigator.userAgent || '').toLowerCase();
+        const plat = (navigator.platform || '').toLowerCase();
+        const isTouchMac = /macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+        if (/iphone|ipad|ipod/.test(ua) || isTouchMac) return 'ios';
+        if (/android/.test(ua)) return 'android';
+        if (/win/.test(plat) || /windows|win64|win32/.test(ua)) return 'windows';
+        if (/linux/.test(plat) || /linux|x11|ubuntu/.test(ua)) return 'linux';
+        return 'windows';
+      }
+      const osId = detectOs();
+
+      window.deferredInstallPrompt = null;
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        window.deferredInstallPrompt = e;
+      });
+
+      const nativeApkBridge = (() => {
+        try { if (window.PapaleguasAndroid) return window.PapaleguasAndroid; } catch (e) {}
+        try { if (window.parent && window.parent !== window && window.parent.PapaleguasAndroid) return window.parent.PapaleguasAndroid; } catch (e) {}
+        try { if (window.top && window.top !== window && window.top.PapaleguasAndroid) return window.top.PapaleguasAndroid; } catch (e) {}
+        return null;
+      })();
+      const isNativeApk = Boolean(nativeApkBridge) || /[?&]native_apk=1\b/i.test(String((window.location && window.location.search) || ''));
+      const isElectronDesktop = Boolean(window.torBrowserAPI && window.torBrowserAPI.isElectron);
+
+      function triggerInstallApp() {
+        if (window.deferredInstallPrompt && osId === 'android') {
+          window.deferredInstallPrompt.prompt();
+          window.deferredInstallPrompt.userChoice.then((choice) => {
+            if (choice && choice.outcome === 'accepted') window.deferredInstallPrompt = null;
+          });
+          return;
+        }
+        if (osId === 'android') {
+          window.location.href = '/api/download-app?os=android';
+          return;
+        }
+        window.location.href = '/download/app?os=' + encodeURIComponent(osId);
+      }
+
+      function syncAgentPromoCard() {
+        const promoCard = document.getElementById('pl-agent-app-promo-card');
+        const promoIntro = document.getElementById('pl-agent-promo-intro');
+        const hdrInstallBtn = document.getElementById('hdr-install-app-btn');
+        const bottomInstallBtnEl = document.getElementById('btn-portal-install-app');
+        if (isNativeApk || isElectronDesktop) {
+          if (promoCard) promoCard.style.display = 'none';
+          if (promoIntro) promoIntro.style.display = 'none';
+          const canPinChat = Boolean(nativeApkBridge && typeof nativeApkBridge.supportsPinChatShortcut === 'function' && nativeApkBridge.supportsPinChatShortcut());
+          if (hdrInstallBtn) {
+            if (canPinChat) {
+              hdrInstallBtn.textContent = '📌 Fixar Chat';
+              hdrInstallBtn.title = 'Colocar ícone Papaléguas IA na tela inicial do celular';
+              hdrInstallBtn.dataset.mode = 'pin-chat';
+              hdrInstallBtn.style.display = '';
+            } else {
+              hdrInstallBtn.style.display = 'none';
+            }
+          }
+          if (bottomInstallBtnEl) {
+            bottomInstallBtnEl.style.display = 'none';
+          }
+          return;
+        }
+        if (!promoCard) return;
+        const titleEl = document.getElementById('pl-agent-promo-title');
+        const descEl = document.getElementById('pl-agent-promo-desc');
+        const ctaEl = document.getElementById('pl-agent-promo-cta');
+        if (osId === 'android') {
+          if (titleEl) titleEl.textContent = '🤖 Baixe o App Android Oficial (.apk)';
+          if (descEl) descEl.textContent = 'Tela cheia, zero anúncios, som em 2º plano com tela apagada e ícone do Papaléguas no player!';
+          if (ctaEl) ctaEl.textContent = '⬇️ Baixar App Android (.apk)';
+        } else if (osId === 'ios') {
+          if (titleEl) titleEl.textContent = '🍎 Instale o App no iPhone / iPad';
+          if (descEl) descEl.textContent = 'WebClip oficial em tela cheia, grátis e sem anúncios!';
+          if (ctaEl) ctaEl.textContent = '⬇️ Baixar para iOS';
+        } else if (osId === 'linux') {
+          if (titleEl) titleEl.textContent = '🐧 Instale o App Oficial no Linux';
+          if (descEl) descEl.textContent = 'Janela nativa dedicada com BaixaTube, Música e Filmes sem propagandas!';
+          if (ctaEl) ctaEl.textContent = '⬇️ Baixar para Linux';
+        } else {
+          if (titleEl) titleEl.textContent = '🪟 Baixe o App Oficial Papaléguas';
+          if (descEl) descEl.textContent = 'Janela dedicada rápida, zero propagandas e vídeos/músicas em 1 clique!';
+          if (ctaEl) ctaEl.textContent = '⬇️ Baixar App Agora';
+        }
+      }
+      syncAgentPromoCard();
+
+      function openPortalUrl(url) {
+        if (nativeApkBridge) {
+          const target = url + (url.includes('?') ? '&' : '?') + 'app=android&native_apk=1';
+          window.location.href = target;
+          return;
+        }
+        try {
+          if (window.opener && !window.opener.closed) {
+            window.opener.location.href = url;
+            window.opener.focus();
+            return;
+          }
+        } catch (e) {}
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+
+      const hdrInstallBtn = document.getElementById('hdr-install-app-btn');
+      const bottomInstallBtn = document.getElementById('btn-portal-install-app');
+      const ytBtn = document.getElementById('btn-portal-youtube');
+      const musicBtn = document.getElementById('btn-portal-music');
+      const moviesBtn = document.getElementById('btn-portal-movies');
+
+      function handleInstallOrPinAction() {
+        if (nativeApkBridge && typeof nativeApkBridge.pinChatShortcut === 'function') {
+          nativeApkBridge.pinChatShortcut();
+          return;
+        }
+        triggerInstallApp();
+      }
+
+      if (hdrInstallBtn) hdrInstallBtn.addEventListener('click', handleInstallOrPinAction);
+      if (bottomInstallBtn) bottomInstallBtn.addEventListener('click', handleInstallOrPinAction);
+      if (ytBtn) ytBtn.addEventListener('click', () => openPortalUrl('/baixatube'));
+      if (musicBtn) musicBtn.addEventListener('click', () => openPortalUrl('/musica'));
+      if (moviesBtn) moviesBtn.addEventListener('click', () => openPortalUrl('/filmes'));
+
+      const form = document.getElementById('pl-agent-form');
+      const input = document.getElementById('pl-agent-input');
+      const sendBtn = document.getElementById('pl-agent-send');
+      const msgsEl = document.getElementById('pl-agent-messages');
+      const chipsEl = document.getElementById('pl-agent-chips');
+      const hintEl = document.getElementById('pl-agent-input-hint');
+      const clearBtn = document.getElementById('pl-agent-clear-btn');
+      const ttsBtn = document.getElementById('pl-agent-tts-btn');
+      const micBtn = document.getElementById('pl-agent-mic');
+      const linkBtn = document.getElementById('pl-agent-link-btn');
+      const fileBtn = document.getElementById('pl-agent-file-btn');
+      const fileInput = document.getElementById('pl-agent-file-input');
+      const attachBar = document.getElementById('pl-agent-attach-bar');
+      const attachLabel = document.getElementById('pl-agent-attach-label');
+      const attachRemoveBtn = document.getElementById('pl-agent-attach-remove');
+      const historyBtn = document.getElementById('chat-history-btn');
+      const historyDrawer = document.getElementById('chat-history-drawer');
+      const historyBackdrop = document.getElementById('chat-history-backdrop');
+      const historyCloseBtn = document.getElementById('chat-history-close-btn');
+      const historyNewBtn = document.getElementById('chat-new-session-btn');
+      const historyListEl = document.getElementById('chat-history-list');
+
+      const DEFAULT_PLACEHOLDER = input.getAttribute('placeholder') || 'Pergunte qualquer coisa para a Papaléguas IA...';
+      const initialWelcomeHtml = msgsEl.innerHTML;
+      const agentHistory = [];
+      let suggestionMode = false;
+      let linkMode = false;
+      let hintTimer = null;
+      let voiceEnabled = false;
+      let pendingAttachment = null;
+
+      // ---- Histórico persistente de conversas (localStorage) ----
+      const SESSIONS_KEY = 'papaleguas_chat_sessions_v1';
+      let currentSessionId = 'chat_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+
+      function loadSavedSessions() {
+        try {
+          const raw = localStorage.getItem(SESSIONS_KEY);
+          const arr = raw ? JSON.parse(raw) : [];
+          return Array.isArray(arr) ? arr : [];
+        } catch (e) { return []; }
+      }
+      function writeSavedSessions(list) {
+        try {
+          localStorage.setItem(SESSIONS_KEY, JSON.stringify(list.slice(0, 25)));
+        } catch (e) {}
+      }
+      function persistCurrentSession() {
+        if (agentHistory.length === 0) return;
+        const firstUser = agentHistory.find((m) => m && m.role === 'user');
+        const title = String((firstUser && firstUser.content) || 'Nova conversa').replace(/\s+/g, ' ').trim().slice(0, 52);
+        const list = loadSavedSessions().filter((s) => s && s.id !== currentSessionId);
+        list.unshift({
+          id: currentSessionId,
+          title,
+          updatedAt: Date.now(),
+          messages: agentHistory.slice(-40)
+        });
+        writeSavedSessions(list);
+      }
+      function setHistoryDrawerOpen(open) {
+        if (!historyDrawer || !historyBackdrop) return;
+        historyDrawer.classList.toggle('is-open', Boolean(open));
+        historyBackdrop.classList.toggle('is-open', Boolean(open));
+        if (open) renderHistoryList();
+      }
+      function startNewChatSession() {
+        currentSessionId = 'chat_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        agentHistory.length = 0;
+        setPendingAttachment(null);
+        setSuggestionMode(false);
+        setLinkMode(false);
+        msgsEl.innerHTML = initialWelcomeHtml;
+        syncAgentPromoCard();
+        msgsEl.scrollTop = 0;
+        setHistoryDrawerOpen(false);
+        input.focus();
+      }
+      function openSavedSession(session) {
+        if (!session || !Array.isArray(session.messages)) return;
+        currentSessionId = session.id;
+        agentHistory.length = 0;
+        setPendingAttachment(null);
+        msgsEl.innerHTML = '';
+        session.messages.forEach((m) => {
+          if (!m || !m.content) return;
+          const role = m.role === 'user' ? 'user' : 'agent';
+          appendMsg(role, m.content, false);
+          agentHistory.push({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content });
+        });
+        setHistoryDrawerOpen(false);
+        input.focus();
+      }
+      function renderHistoryList() {
+        if (!historyListEl) return;
+        const list = loadSavedSessions();
+        historyListEl.innerHTML = '';
+        if (list.length === 0) {
+          const empty = document.createElement('div');
+          empty.style.cssText = 'color:#94a3b8;font-size:12.5px;text-align:center;padding:24px 10px;';
+          empty.textContent = 'Suas conversas aparecerão aqui automaticamente.';
+          historyListEl.appendChild(empty);
+          return;
+        }
+        list.forEach((s) => {
+          const item = document.createElement('div');
+          item.className = 'chat-history-item' + (s.id === currentSessionId ? ' is-active' : '');
+          const main = document.createElement('div');
+          main.className = 'chat-history-item-main';
+          const title = document.createElement('div');
+          title.className = 'chat-history-item-title';
+          title.textContent = s.title || 'Conversa';
+          const meta = document.createElement('div');
+          meta.className = 'chat-history-item-meta';
+          const dt = s.updatedAt ? new Date(s.updatedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+          meta.textContent = `${dt} • ${(s.messages && s.messages.length) || 0} msgs`;
+          main.appendChild(title);
+          main.appendChild(meta);
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'chat-history-del';
+          del.title = 'Apagar conversa';
+          del.textContent = '🗑️';
+          del.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const updated = loadSavedSessions().filter((x) => x && x.id !== s.id);
+            writeSavedSessions(updated);
+            renderHistoryList();
+          });
+          item.appendChild(main);
+          item.appendChild(del);
+          item.addEventListener('click', () => openSavedSession(s));
+          historyListEl.appendChild(item);
+        });
+      }
+      if (historyBtn) historyBtn.addEventListener('click', () => setHistoryDrawerOpen(true));
+      if (historyCloseBtn) historyCloseBtn.addEventListener('click', () => setHistoryDrawerOpen(false));
+      if (historyBackdrop) historyBackdrop.addEventListener('click', () => setHistoryDrawerOpen(false));
+      if (historyNewBtn) historyNewBtn.addEventListener('click', startNewChatSession);
+      // Continua automaticamente a última conversa recente (últimas 12h) ao reabrir o chat
+      setTimeout(() => {
+        try {
+          if (agentHistory.length > 0 || /[?&]new=1\b/i.test(window.location.search)) return;
+          const saved = loadSavedSessions();
+          if (saved.length > 0 && saved[0] && Array.isArray(saved[0].messages) && saved[0].messages.length > 0) {
+            if ((Date.now() - (saved[0].updatedAt || 0)) < 12 * 60 * 60 * 1000) {
+              openSavedSession(saved[0]);
+            }
+          }
+        } catch (e) {}
+      }, 0);
+
+      // ---- IA Offline Nativa no Celular (ARM64 NEON via PapaleguasAndroid JNI) ----
+      const LOCAL_AI_MODE_KEY = 'papaleguas_local_ai_mode_v2';
+      const localAiBtn = document.getElementById('chat-local-ai-btn');
+      const localAiModal = document.getElementById('chat-local-ai-modal');
+      const localAiCloseBtn = document.getElementById('local-ai-close-btn');
+      const localAiMeta = document.getElementById('local-ai-meta');
+      const localAiProgWrap = document.getElementById('local-ai-progress-wrap');
+      const localAiProgFill = document.getElementById('local-ai-progress-fill');
+      const localAiProgText = document.getElementById('local-ai-progress-text');
+      const localAiToggleRow = document.getElementById('local-ai-toggle-row');
+      const localAiToggle = document.getElementById('local-ai-mode-toggle');
+      const localAiErr = document.getElementById('local-ai-err');
+      const localAiDownloadBtn = document.getElementById('local-ai-download-btn');
+      const localAiCancelBtn = document.getElementById('local-ai-cancel-btn');
+      const localAiDeleteBtn = document.getElementById('local-ai-delete-btn');
+
+      let localAiStatus = { supported: false, downloaded: false, loaded: false, downloading: false };
+      let preferLocalAi = Boolean(nativeApkBridge);
+      try {
+        const savedPref = localStorage.getItem(LOCAL_AI_MODE_KEY);
+        if (savedPref === '0') preferLocalAi = false;
+        else if (savedPref === '1' || nativeApkBridge) preferLocalAi = true;
+      } catch (e) {}
+      let activeLocalStream = null;
+
+      function readLocalAiStatus() {
+        if (!nativeApkBridge || typeof nativeApkBridge.getLocalAiStatus !== 'function') return null;
+        try {
+          const parsed = JSON.parse(String(nativeApkBridge.getLocalAiStatus() || '{}'));
+          localAiStatus = parsed || localAiStatus;
+          try {
+            if ((localAiStatus.bundledInApk || localAiStatus.downloaded || localAiStatus.extractingBundled) && localStorage.getItem(LOCAL_AI_MODE_KEY) !== '0') {
+              preferLocalAi = true;
+              localStorage.setItem(LOCAL_AI_MODE_KEY, '1');
+            }
+          } catch (e2) {}
+          return localAiStatus;
+        } catch (e) { return null; }
+      }
+
+      const localAiDesc = document.getElementById('local-ai-desc');
+      const localAiTierLiteBtn = document.getElementById('local-ai-tier-lite');
+      const localAiTierProBtn = document.getElementById('local-ai-tier-pro');
+      const localAiTierMaxBtn = document.getElementById('local-ai-tier-max');
+      const localAiTierLiteSub = document.getElementById('local-ai-tier-lite-sub');
+      const localAiTierProSub = document.getElementById('local-ai-tier-pro-sub');
+      const localAiTierMaxSub = document.getElementById('local-ai-tier-max-sub');
+      const LOCAL_AI_TIER_KEY = 'papaleguas_local_ai_tier_v1';
+      let selectedOfflineTier = '';
+      try { selectedOfflineTier = localStorage.getItem(LOCAL_AI_TIER_KEY) || ''; } catch (e) {}
+      let serverOfflineModelInfo = null;
+
+      function getActiveTierMeta(st) {
+        const tiers = (serverOfflineModelInfo && serverOfflineModelInfo.tiers) || {};
+        if (!selectedOfflineTier) {
+          if (st && st.recommendedTier && ['lite', 'pro', 'max'].includes(st.recommendedTier) && tiers[st.recommendedTier]) {
+            selectedOfflineTier = st.recommendedTier;
+          } else {
+            const ramMb = Number((st && st.totalRamMb) || 4096);
+            selectedOfflineTier = (ramMb >= 7400 && tiers.max) ? 'max' : ((ramMb < 5100 && tiers.lite) ? 'lite' : 'pro');
+          }
+        }
+        if (selectedOfflineTier === 'lite' && tiers.lite) return tiers.lite;
+        if (selectedOfflineTier === 'max' && tiers.max) return tiers.max;
+        return tiers.pro || serverOfflineModelInfo || { tier: 'pro', sizeMb: 1147, quant: 'Q8_4' };
+      }
+
+      function fetchServerOfflineModelInfo() {
+        fetch('/api/android-app/offline-model/info', { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((info) => {
+            if (info && info.ok && info.available) {
+              serverOfflineModelInfo = info;
+              renderLocalAiUi();
+            }
+          })
+          .catch(() => {});
+      }
+
+      function hasOfflineModelUpdate(st) {
+        if (!st || !st.downloaded || st.downloading || !serverOfflineModelInfo) return false;
+        const target = getActiveTierMeta(st);
+        if (!target || !target.sizeMb) return false;
+        return Math.abs((st.downloadedMb || 0) - Number(target.sizeMb)) > 5;
+      }
+
+      function renderLocalAiUi() {
+        if (!localAiBtn) return;
+        const st = localAiStatus || {};
+        if (!nativeApkBridge || typeof nativeApkBridge.getLocalAiStatus !== 'function') {
+          localAiBtn.style.display = 'none';
+          return;
+        }
+        localAiBtn.style.display = '';
+        const targetMeta = getActiveTierMeta(st);
+        const srvMb = Number((targetMeta && targetMeta.sizeMb) || st.totalMb || 1147);
+        const srvQuant = (targetMeta && targetMeta.quant) || 'Q8_4';
+        const tierName = selectedOfflineTier === 'lite' ? 'Leve 0.5B' : (selectedOfflineTier === 'max' ? 'Completa 3B' : 'Pro 1.5B');
+        const needsUpdate = hasOfflineModelUpdate(st);
+        const isActiveLocal = Boolean(st.downloaded && preferLocalAi);
+        localAiBtn.classList.toggle('is-local-on', isActiveLocal);
+        localAiBtn.textContent = st.extractingBundled
+          ? `📦 IA ${st.progressPct || 0}%`
+          : (st.downloading
+            ? `📱 ${st.progressPct || 0}%`
+            : (isActiveLocal ? (st.loaded ? '📱 IA Local ON' : '📱 IA Pronta') : (needsUpdate ? '📱 IA (Trocar)' : '📱 IA Offline')));
+
+        const tiers = (serverOfflineModelInfo && serverOfflineModelInfo.tiers) || {};
+        if (localAiTierLiteBtn) {
+          localAiTierLiteBtn.style.display = tiers.lite === null ? 'none' : 'flex';
+          localAiTierLiteBtn.classList.toggle('is-primary', selectedOfflineTier === 'lite');
+          if (localAiTierLiteSub && tiers.lite && tiers.lite.sizeMb) {
+            localAiTierLiteSub.textContent = `${Math.round(tiers.lite.sizeMb)} MB • 3–4 GB RAM`;
+          }
+        }
+        if (localAiTierProBtn) {
+          localAiTierProBtn.classList.toggle('is-primary', selectedOfflineTier === 'pro' || (!selectedOfflineTier));
+          if (localAiTierProSub && tiers.pro && tiers.pro.sizeMb) {
+            localAiTierProSub.textContent = `${(tiers.pro.sizeMb / 1024).toFixed(2)} GB • 6 GB RAM`;
+          }
+        }
+        if (localAiTierMaxBtn) {
+          localAiTierMaxBtn.style.display = tiers.max === null ? 'none' : 'flex';
+          localAiTierMaxBtn.classList.toggle('is-primary', selectedOfflineTier === 'max');
+          if (localAiTierMaxSub && tiers.max && tiers.max.sizeMb) {
+            localAiTierMaxSub.textContent = `${(tiers.max.sizeMb / 1024).toFixed(2)} GB • 8+ GB RAM`;
+          }
+        }
+
+        if (localAiDesc) {
+          const sizeLabel = srvMb >= 1000 ? `${(srvMb / 1024).toFixed(2)} GB` : `${Math.round(srvMb)} MB`;
+          const recTier = (st && st.recommendedTier) || ((st.totalRamMb && st.totalRamMb >= 7400) ? 'max' : ((st.totalRamMb && st.totalRamMb < 5100) ? 'lite' : 'pro'));
+          const recBadge = recTier === 'max' ? '⭐ Recomendado: 🚀 Completa 3B' : (recTier === 'pro' ? '⭐ Recomendado: 🧠 Pro 1.5B' : '⭐ Recomendado: ⚡ Leve 0.5B');
+          const devLine = st.deviceModel ? `<br><span style="opacity:.9">📱 Dispositivo: <strong>${st.deviceModel}</strong>${st.socModel ? ` (${st.socModel})` : ''} — ${recBadge}</span>` : ` (${recBadge})`;
+          localAiDesc.innerHTML = needsUpdate
+            ? `Modelo selecionado: <strong>${tierName} (${srvQuant} • ${sizeLabel})</strong>. Toque abaixo para trocar o modelo atual (${Math.round(st.downloadedMb || 0)} MB) no celular.${devLine}`
+            : `Escolha <strong>${tierName} (${srvQuant} • ${sizeLabel})</strong> para rodar 100% offline no celular.${devLine}`;
+        }
+
+        if (localAiMeta) {
+          if (!st.supported) {
+            localAiMeta.textContent = `Aparelho ${st.deviceModel || ''} (${st.abi || '?'}) não suporta binário ARM64 64-bit.`;
+          } else {
+            const ramGb = ((st.totalRamMb || 4096) / 1024).toFixed(1);
+            const availGb = st.availRamMb ? ` (${(st.availRamMb / 1024).toFixed(1)} GB livre)` : '';
+            const coresTxt = st.cpuCores ? ` • ${st.cpuCores} núcleos` : '';
+            const loadInfo = st.loadTimeMs ? ` • carga ${(st.loadTimeMs / 1000).toFixed(1)}s` : '';
+            const stateTxt = st.extractingBundled
+              ? `Instalando IA embutida no APK... ${st.progressPct || 0}%`
+              : (st.downloading
+                ? `Baixando ${tierName}... ${st.progressPct || 0}%`
+                : (needsUpdate
+                  ? `No celular: ${Math.round(st.downloadedMb || 0)} MB — pronto para trocar para ${tierName}`
+                  : (st.loaded ? `Carregada na RAM (${Math.round(st.downloadedMb || 0)} MB${loadInfo})!` : (st.downloaded ? `Baixada no celular (${Math.round(st.downloadedMb || 0)} MB)` : 'Ainda não baixada'))));
+            localAiMeta.textContent = `${st.deviceModel ? (st.deviceModel + ' • ') : ''}CPU: ${st.abi || 'arm64-v8a'}${coresTxt} • RAM: ${ramGb} GB${availGb} • ${stateTxt}`;
+          }
+        }
+        if (localAiProgWrap && localAiProgFill && localAiProgText) {
+          const showProg = Boolean(st.downloading || (!st.downloaded && (st.downloadedMb || 0) > 0.5));
+          localAiProgWrap.style.display = showProg ? 'flex' : 'none';
+          localAiProgFill.style.width = `${Math.max(0, Math.min(100, st.progressPct || 0))}%`;
+          localAiProgText.textContent = `${st.progressPct || 0}% (${st.downloadedMb || 0} MB / ${Math.round(st.totalMb || srvMb)} MB)`;
+        }
+        if (localAiToggleRow && localAiToggle) {
+          localAiToggleRow.style.display = st.downloaded ? 'flex' : 'none';
+          localAiToggle.checked = Boolean(preferLocalAi && st.downloaded);
+        }
+        if (localAiErr) {
+          const errTxt = String(st.lastError || '').trim();
+          localAiErr.textContent = errTxt;
+          localAiErr.style.display = errTxt ? 'block' : 'none';
+        }
+        if (localAiDownloadBtn) {
+          localAiDownloadBtn.style.display = ((!st.downloaded || needsUpdate) && st.supported) ? '' : 'none';
+          localAiDownloadBtn.disabled = Boolean(st.downloading);
+          localAiDownloadBtn.textContent = st.downloading
+            ? `⏳ Baixando (${st.progressPct || 0}%)...`
+            : (needsUpdate
+              ? `⬆️ Instalar ${tierName} (${Math.round(srvMb)} MB)`
+              : ((st.downloadedMb || 0) > 1 ? `▶️ Retomar (${st.downloadedMb} MB)` : `⬇️ Baixar ${tierName} (~${Math.round(srvMb)} MB)`));
+        }
+        if (localAiCancelBtn) localAiCancelBtn.style.display = st.downloading ? '' : 'none';
+        if (localAiDeleteBtn) localAiDeleteBtn.style.display = (st.downloaded || ((st.downloadedMb || 0) > 1 && !st.downloading)) ? '' : 'none';
+      }
+
+      const selectOfflineTier = (tier) => {
+        if (localAiStatus && localAiStatus.downloading) return;
+        selectedOfflineTier = (tier === 'lite' || tier === 'max') ? tier : 'pro';
+        try { localStorage.setItem(LOCAL_AI_TIER_KEY, selectedOfflineTier); } catch (e) {}
+        renderLocalAiUi();
+      };
+      if (localAiTierLiteBtn) localAiTierLiteBtn.addEventListener('click', () => selectOfflineTier('lite'));
+      if (localAiTierProBtn) localAiTierProBtn.addEventListener('click', () => selectOfflineTier('pro'));
+      if (localAiTierMaxBtn) localAiTierMaxBtn.addEventListener('click', () => selectOfflineTier('max'));
+
+      const webBtn = document.getElementById('pl-agent-web-btn');
+      const memBtn = document.getElementById('pl-agent-mem-btn');
+      const PPL_USER_MEM_KEY = 'papaleguas_user_memory_v1';
+      let forceWebMode = false;
+
+      function readUserMemory() {
+        try {
+          const arr = JSON.parse(localStorage.getItem(PPL_USER_MEM_KEY) || '[]');
+          return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()).slice(-6) : [];
+        } catch (e) { return []; }
+      }
+      function saveUserMemory(arr) {
+        try { localStorage.setItem(PPL_USER_MEM_KEY, JSON.stringify((arr || []).slice(-6))); } catch (e) {}
+        if (memBtn) memBtn.style.outline = (arr && arr.length) ? '1.5px solid #22d3ee' : '';
+      }
+      function autoLearnUserMemory(msgText) {
+        const t = String(msgText || '').trim();
+        const patterns = [
+          /(?:meu nome [eé]|me chame de|pode me chamar de)\s+([A-Za-zÀ-ÿ0-9\s]{2,32})/i,
+          /(?:lembre(?:-se)? que|guarde que|anote que)\s+(.{4,110})/i,
+          /(?:eu moro em|sou de)\s+([A-Za-zÀ-ÿ\s,-]{2,40})/i
+        ];
+        for (const rx of patterns) {
+          const m = t.match(rx);
+          if (m && m[0]) {
+            const fact = m[0].replace(/[.!?]+$/, '').trim().slice(0, 110);
+            const cur = readUserMemory();
+            if (!cur.some((f) => f.toLowerCase() === fact.toLowerCase())) {
+              cur.push(fact);
+              saveUserMemory(cur);
+            }
+            break;
+          }
+        }
+      }
+      saveUserMemory(readUserMemory());
+
+      if (webBtn) {
+        webBtn.addEventListener('click', () => {
+          forceWebMode = !forceWebMode;
+          webBtn.style.background = forceWebMode ? 'rgba(6,182,212,0.28)' : '';
+          webBtn.style.outline = forceWebMode ? '1.5px solid #22d3ee' : '';
+          const hintEl = document.getElementById('pl-agent-input-hint');
+          if (hintEl) {
+            hintEl.textContent = forceWebMode ? '🌐 Busca na Web ao vivo ativada para a próxima pergunta (com fontes).' : '';
+            hintEl.style.display = forceWebMode ? 'block' : 'none';
+          }
+        });
+      }
+      if (memBtn) {
+        memBtn.addEventListener('click', () => {
+          const cur = readUserMemory();
+          const currentTxt = cur.length ? cur.join(' | ') : '';
+          const edited = window.prompt(
+            '🧠 Memória Pessoal da Papaléguas IA (ex: "Meu nome é João | Gosto de respostas curtas"). Deixe vazio para limpar:',
+            currentTxt
+          );
+          if (edited === null) return;
+          const next = edited.split('|').map((s) => s.trim()).filter(Boolean).slice(-6);
+          saveUserMemory(next);
+        });
+      }
+
+      if (nativeApkBridge && typeof nativeApkBridge.getLocalAiStatus === 'function') {
+        readLocalAiStatus();
+        renderLocalAiUi();
+        fetchServerOfflineModelInfo();
+        // Pré-carrega o modelo na RAM do celular assim que abrir o chat (elimina espera a frio na 1ª pergunta!)
+        try {
+          if (preferLocalAi && localAiStatus && localAiStatus.supported && localAiStatus.downloaded && !localAiStatus.loaded && typeof nativeApkBridge.loadLocalAiModel === 'function') {
+            nativeApkBridge.loadLocalAiModel();
+          }
+        } catch (e) {}
+        if (localAiBtn) localAiBtn.addEventListener('click', () => {
+          readLocalAiStatus();
+          renderLocalAiUi();
+          fetchServerOfflineModelInfo();
+          if (localAiModal) localAiModal.classList.add('is-open');
+        });
+        if (localAiCloseBtn) localAiCloseBtn.addEventListener('click', () => {
+          if (localAiModal) localAiModal.classList.remove('is-open');
+        });
+        if (localAiModal) localAiModal.addEventListener('click', (ev) => {
+          if (ev.target === localAiModal) localAiModal.classList.remove('is-open');
+        });
+        if (localAiDownloadBtn) localAiDownloadBtn.addEventListener('click', () => {
+          if (hasOfflineModelUpdate(localAiStatus)) {
+            nativeApkBridge.deleteLocalAiModel();
+          }
+          if (typeof nativeApkBridge.startLocalAiDownloadTier === 'function') {
+            nativeApkBridge.startLocalAiDownloadTier(selectedOfflineTier || 'pro');
+          } else {
+            nativeApkBridge.startLocalAiDownload();
+          }
+          setTimeout(() => { readLocalAiStatus(); renderLocalAiUi(); }, 250);
+        });
+        if (localAiCancelBtn) localAiCancelBtn.addEventListener('click', () => {
+          nativeApkBridge.cancelLocalAiDownload();
+        });
+        if (localAiDeleteBtn) localAiDeleteBtn.addEventListener('click', () => {
+          preferLocalAi = false;
+          try { localStorage.setItem(LOCAL_AI_MODE_KEY, '0'); } catch (e) {}
+          nativeApkBridge.deleteLocalAiModel();
+          setTimeout(() => { readLocalAiStatus(); renderLocalAiUi(); }, 200);
+        });
+        if (localAiToggle) localAiToggle.addEventListener('change', () => {
+          preferLocalAi = Boolean(localAiToggle.checked);
+          try { localStorage.setItem(LOCAL_AI_MODE_KEY, preferLocalAi ? '1' : '0'); } catch (e) {}
+          if (preferLocalAi && !localAiStatus.loaded) {
+            nativeApkBridge.loadLocalAiModel();
+          } else if (!preferLocalAi && localAiStatus.loaded) {
+            nativeApkBridge.unloadLocalAiModel();
+          }
+          renderLocalAiUi();
+        });
+      } else {
+        // ---- IA Local Universal: Linux/Windows (Daemon C11 127.0.0.1:18080) e iOS/Web (.pplmem + WebGPU/WASM) ----
+        const tierGrid = document.querySelector('.local-ai-tiers');
+        const setupUniversalLocalAi = () => {
+          const uai = window.PplLocalAi;
+          if (!uai || !localAiBtn) return;
+
+          const renderUniversalUi = (st) => {
+            if (!st) st = uai.getStatus();
+            localAiBtn.style.display = '';
+            const icon = st.isIos ? '🍎' : '💻';
+            const isActive = Boolean(st.preferLocal && (st.daemonOnline || st.webLlmReady));
+            localAiBtn.classList.toggle('is-local-on', isActive);
+            if (st.webLlmLoading) {
+              localAiBtn.textContent = `${icon} IA ${st.webLlmProgress || 0}%`;
+            } else if (st.daemonOnline) {
+              localAiBtn.textContent = st.preferLocal ? `${icon} IA Local ON` : `${icon} IA Local`;
+            } else if (st.webLlmReady) {
+              localAiBtn.textContent = st.preferLocal ? `${icon} IA ${st.hasWebGpu ? 'WebGPU' : 'WASM'} ON` : `${icon} IA Pronta`;
+            } else {
+              localAiBtn.textContent = st.isIos ? '🍎 IA Local iOS' : '💻 IA Local';
+            }
+
+            if (tierGrid) tierGrid.style.display = 'none';
+            if (localAiDesc) {
+              if (st.daemonOnline) {
+                localAiDesc.textContent = `Motor C11 Nativo (${st.platform.toUpperCase()}) conectado em 127.0.0.1:18080! Todas as respostas rodam no seu dispositivo (0% servidor) com atualizações programadas (${st.updateSchedule}).`;
+              } else if (st.isIos) {
+                localAiDesc.textContent = 'No iOS, a base de conhecimento (.pplmem) e o raciocínio simbólico já rodam localmente sem servidor. Você também pode ativar o modelo neural 0.5B via WebGPU/WASM no Safari (recomendado para iPhones com 6 GB+ RAM).';
+              } else {
+                localAiDesc.textContent = 'Rode a Papaléguas IA 100% no seu PC (zero uso do servidor): instale o app nativo Linux/Windows com motor C11 ou carregue o modelo neural WebGPU/WASM direto no navegador.';
+              }
+            }
+            if (localAiMeta) {
+              const dp = st.deviceProfile || {};
+              const lines = [];
+              if (dp.deviceLabel) {
+                lines.push(`• 🔍 Dispositivo: <strong>${dp.deviceLabel}</strong>`);
+                lines.push(`• ⭐ Recomendado: <strong>${dp.recommendedLabel || 'Leve 0.5B'}</strong> — ${dp.reason || ''}`);
+              }
+              lines.push(`• Motor C11 Desktop: ${st.daemonOnline ? (st.daemonReady ? `✅ Ativo (${(st.daemonInfo && st.daemonInfo.activeTier) || 'local'}, 0% servidor)` : '⏳ Carregando modelo...') : 'Não detectado em 127.0.0.1:18080'}`);
+              if (st.daemonOnline && st.daemonInfo && st.daemonInfo.lastTps > 0) {
+                lines.push(`• Velocidade medida: ${Number(st.daemonInfo.lastTps).toFixed(1)} tokens/s`);
+              }
+              lines.push(`• Base .pplmem local: ${st.knowledgeCount} tópicos verificados${st.knowledgeVersion ? ` (v${st.knowledgeVersion})` : ''}`);
+              lines.push(`• Motor Navegador: ${st.webLlmReady ? `✅ Pronto (${st.hasWebGpu ? 'WebGPU' : 'WASM'})` : (st.hasWebGpu ? 'WebGPU disponível' : 'WASM disponível')}`);
+              lines.push(`• 🧠 Mini Neurônio Niara: ${st.neuronEnabled ? `Ativo (só com app aberto e ocioso • ${st.neuronContribs || 0} contribuições)` : 'Pausado'}`);
+              lines.push(`• Atualização programada: diária às 03:00 (agente autônomo com quórum + benchmark)`);
+              localAiMeta.innerHTML = lines.join('<br>');
+            }
+            if (localAiProgWrap && localAiProgFill && localAiProgText) {
+              if (st.webLlmLoading) {
+                localAiProgWrap.style.display = 'block';
+                localAiProgFill.style.width = `${st.webLlmProgress || 0}%`;
+                localAiProgText.textContent = st.webLlmStatusText || `Carregando ${st.webLlmProgress || 0}%...`;
+              } else {
+                localAiProgWrap.style.display = 'none';
+              }
+            }
+            if (localAiErr) {
+              if (st.webLlmError) {
+                localAiErr.style.display = 'block';
+                localAiErr.textContent = '⚠️ ' + st.webLlmError;
+              } else {
+                localAiErr.style.display = 'none';
+              }
+            }
+            if (localAiToggleRow && localAiToggle) {
+              localAiToggleRow.style.display = (st.daemonOnline || st.webLlmReady) ? 'flex' : 'none';
+              localAiToggle.checked = Boolean(st.preferLocal);
+            }
+            if (localAiDownloadBtn) {
+              if (st.daemonOnline) {
+                localAiDownloadBtn.style.display = '';
+                localAiDownloadBtn.disabled = Boolean(st.syncing);
+                localAiDownloadBtn.textContent = st.syncing ? '🔄 Sincronizando...' : '🔄 Atualizar Base Agora';
+              } else if (st.webLlmReady) {
+                localAiDownloadBtn.style.display = '';
+                localAiDownloadBtn.disabled = Boolean(st.syncing);
+                localAiDownloadBtn.textContent = st.syncing ? '🔄 Sincronizando...' : '🔄 Atualizar Base .pplmem';
+              } else {
+                localAiDownloadBtn.style.display = '';
+                localAiDownloadBtn.disabled = Boolean(st.webLlmLoading);
+                localAiDownloadBtn.textContent = st.webLlmLoading
+                  ? `Baixando (${st.webLlmProgress || 0}%)...`
+                  : (st.isIos ? '⚡ Ativar IA Neural no iPhone (WebGPU/WASM)' : '⚡ Carregar IA Neural no Navegador (0.5B)');
+              }
+            }
+            if (localAiCancelBtn) {
+              localAiCancelBtn.style.display = (!st.daemonOnline && !st.isIos) ? '' : 'none';
+              localAiCancelBtn.textContent = st.isWindows ? '🪟 Baixar App Windows (C11)' : '🐧 Baixar App Linux (C11)';
+            }
+            if (localAiDeleteBtn) {
+              localAiDeleteBtn.style.display = st.webLlmReady ? '' : 'none';
+              localAiDeleteBtn.textContent = 'Descarregar RAM';
+            }
+          };
+
+          uai.onChange(renderUniversalUi);
+          uai.init().then(() => renderUniversalUi(uai.getStatus()));
+
+          localAiBtn.addEventListener('click', () => {
+            uai.probeDaemon();
+            renderUniversalUi(uai.getStatus());
+            if (localAiModal) localAiModal.classList.add('is-open');
+          });
+          if (localAiCloseBtn) localAiCloseBtn.addEventListener('click', () => {
+            if (localAiModal) localAiModal.classList.remove('is-open');
+          });
+          if (localAiModal) localAiModal.addEventListener('click', (ev) => {
+            if (ev.target === localAiModal) localAiModal.classList.remove('is-open');
+          });
+          if (localAiToggle) localAiToggle.addEventListener('change', () => {
+            uai.setPreferLocal(Boolean(localAiToggle.checked));
+          });
+          if (localAiDownloadBtn) localAiDownloadBtn.addEventListener('click', async () => {
+            const st = uai.getStatus();
+            if (st.daemonOnline || st.webLlmReady) {
+              await uai.syncFromServer(true);
+            } else {
+              await uai.loadWebLlmModel();
+            }
+            renderUniversalUi(uai.getStatus());
+          });
+          if (localAiCancelBtn) localAiCancelBtn.addEventListener('click', () => {
+            const st = uai.getStatus();
+            const osTarget = st.isWindows ? 'windows' : 'linux';
+            window.open(`/api/download-app?os=${osTarget}`, '_blank');
+          });
+          if (localAiDeleteBtn) localAiDeleteBtn.addEventListener('click', () => {
+            uai.unloadWebLlmModel();
+            renderUniversalUi(uai.getStatus());
+          });
+        };
+
+        if (window.PplLocalAi) setupUniversalLocalAi();
+        else window.addEventListener('DOMContentLoaded', setupUniversalLocalAi, { once: true });
+      }
+
+      // ---- Minha IA Pessoal: Estudo Independente por Temas & Links (Android, Linux, Windows, iOS & Web) ----
+      const setupPersonalStudyUi = () => {
+        const uai = window.PplLocalAi;
+        if (!uai) return;
+        // Garante que a memória pessoal IndexedDB carregue também no Android APK
+        if (nativeApkBridge && typeof uai.init === 'function') {
+          uai.init().catch(() => {});
+        }
+        const studyBtn = document.getElementById('chat-study-btn');
+        const studyModal = document.getElementById('chat-study-modal');
+        const studyCloseBtn = document.getElementById('study-close-btn');
+        const studyTopicInput = document.getElementById('study-topic-input');
+        const studyAddTopicBtn = document.getElementById('study-add-topic-btn');
+        const studyLinkInput = document.getElementById('study-link-input');
+        const studyAddLinkBtn = document.getElementById('study-add-link-btn');
+        const studyMyTopics = document.getElementById('study-my-topics');
+        const studyMyLinks = document.getElementById('study-my-links');
+        const studyStatusMeta = document.getElementById('study-status-meta');
+        const studyRunNowBtn = document.getElementById('study-run-now-btn');
+        const presetBtns = document.querySelectorAll('.study-preset-btn');
+
+        const postStudyResultsToChat = (res, label) => {
+          if (!res || !res.ok || !Array.isArray(res.items) || !res.items.length) {
+            appendMsg('agent', `⚠️ Não encontrei novos conteúdos para **${label || 'seus temas'}** agora (verifique a conexão ou tente outro link/tema).`, false);
+            return;
+          }
+          const lines = [`🎓 **Estudei ${res.items.length} fonte(s) sobre ${label || 'seus interesses'} e salvei na sua IA pessoal:**\n`];
+          res.items.slice(0, 6).forEach((it, idx) => {
+            lines.push(`**${idx + 1}. ${it.t}**\n${String(it.x || '').slice(0, 220)}${(it.x || '').length > 220 ? '…' : ''}${it.u ? `\n🔗 ${it.u}` : ''}`);
+          });
+          lines.push('\n💡 Agora você pode me perguntar sobre qualquer um desses assuntos ou colar novos links para eu continuar estudando!');
+          const finalTxt = lines.join('\n\n');
+          appendMsg('agent', finalTxt, false);
+          agentHistory.push({ role: 'agent', content: finalTxt });
+          persistCurrentSession();
+        };
+
+        const renderStudyModal = (st) => {
+          if (!st) st = uai.getStatus();
+          const prof = st.personalProfile || { topics: [], links: [] };
+          if (studyBtn) {
+            const cnt = (prof.topics || []).length;
+            studyBtn.textContent = st.studyingNow ? '📚 Estudando...' : (cnt > 0 ? `🎓 Estudos (${cnt})` : '🎓 Meus Estudos');
+          }
+          if (studyMyTopics) {
+            studyMyTopics.innerHTML = '';
+            if (!prof.topics.length) {
+              studyMyTopics.innerHTML = '<span style="font-size:12px;color:#94a3b8;">Nenhum tema escolhido ainda — toque nos botões acima ou digite um!</span>';
+            } else {
+              prof.topics.forEach((tp) => {
+                const chip = document.createElement('span');
+                chip.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:rgba(56,189,248,0.18);border:1px solid rgba(56,189,248,0.45);font-size:12px;color:#e0f2fe;';
+                chip.textContent = tp + ' ';
+                const rm = document.createElement('button');
+                rm.type = 'button';
+                rm.textContent = '✕';
+                rm.style.cssText = 'background:none;border:0;color:#fca5a5;cursor:pointer;font-size:11px;padding:0 2px;';
+                rm.addEventListener('click', () => uai.removeStudyTopic(tp));
+                chip.appendChild(rm);
+                studyMyTopics.appendChild(chip);
+              });
+            }
+          }
+          if (studyMyLinks) {
+            studyMyLinks.innerHTML = '';
+            (prof.links || []).forEach((lk) => {
+              const row = document.createElement('div');
+              row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:8px;background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.2);';
+              const a = document.createElement('a');
+              a.href = lk.url;
+              a.target = '_blank';
+              a.rel = 'noopener noreferrer';
+              a.textContent = '🔗 ' + (lk.label || lk.url);
+              a.style.cssText = 'color:#7dd3fc;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+              const rm = document.createElement('button');
+              rm.type = 'button';
+              rm.textContent = '✕';
+              rm.style.cssText = 'background:none;border:0;color:#fca5a5;cursor:pointer;font-size:11px;';
+              rm.addEventListener('click', () => uai.removeStudyLink(lk.url));
+              row.appendChild(a);
+              row.appendChild(rm);
+              studyMyLinks.appendChild(row);
+            });
+          }
+          if (studyStatusMeta) {
+            studyStatusMeta.innerHTML =
+              `🧠 <strong>${st.personalKnowledgeCount || 0} aprendizados pessoais</strong> salvos apenas neste dispositivo (IndexedDB).` +
+              (st.lastStudySummary ? `<br>• ${st.lastStudySummary}` : '');
+          }
+          if (studyRunNowBtn) {
+            studyRunNowBtn.disabled = Boolean(st.studyingNow);
+            studyRunNowBtn.textContent = st.studyingNow ? '📚 Estudando fontes...' : '🚀 Estudar novidades e trazer resultados';
+          }
+        };
+
+        let onboardingShown = false;
+        const maybeShowOnboardingCard = (st) => {
+          if (onboardingShown || !st || !msgsEl) return;
+          const prof = st.personalProfile || {};
+          if (prof.onboarded || (prof.topics && prof.topics.length > 0) || (prof.links && prof.links.length > 0)) return;
+          if (agentHistory.length > 1) return;
+          onboardingShown = true;
+
+          const card = document.createElement('div');
+          card.className = 'pl-agent-msg agent';
+          card.style.cssText = 'border:1px solid rgba(56,189,248,0.4);background:linear-gradient(145deg, rgba(14,165,233,0.12), rgba(15,23,42,0.92));';
+          card.innerHTML = `
+            <div style="font-weight:700;font-size:14px;margin-bottom:6px;">🎓 Olá! Eu sou a sua IA pessoal neste dispositivo.</div>
+            <div style="font-size:13px;line-height:1.5;margin-bottom:10px;">
+              Quais temas você quer que eu <strong>estude só para você</strong>? Posso me dedicar a programação, esportes, finanças ou qualquer assunto — e você também pode colar <strong>links</strong> para eu estudar e trazer resultados!
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;" class="onb-chips">
+              <button type="button" class="hdr-btn onb-topic" data-t="Programação e Tecnologia" style="font-size:12px;padding:5px 10px;">💻 Programação &amp; Tech</button>
+              <button type="button" class="hdr-btn onb-topic" data-t="Futebol e Esportes" style="font-size:12px;padding:5px 10px;">⚽ Futebol &amp; Esportes</button>
+              <button type="button" class="hdr-btn onb-topic" data-t="Inteligência Artificial" style="font-size:12px;padding:5px 10px;">🤖 IA &amp; Inovação</button>
+              <button type="button" class="hdr-btn onb-topic" data-t="Finanças e Negócios" style="font-size:12px;padding:5px 10px;">📈 Finanças</button>
+              <button type="button" class="hdr-btn onb-topic" data-t="Games e Entretenimento" style="font-size:12px;padding:5px 10px;">🎮 Games</button>
+              <button type="button" class="hdr-btn onb-topic" data-t="Música e Cultura" style="font-size:12px;padding:5px 10px;">🎵 Música</button>
+            </div>
+            <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap;">
+              <input type="text" class="onb-custom-input" placeholder="Outro tema ou cole um link (https://...) para eu estudar" style="flex:1;min-width:190px;padding:8px 10px;border-radius:10px;border:1px solid rgba(56,189,248,0.35);background:rgba(15,23,42,0.85);color:#f1f5f9;font-size:12.5px;" />
+              <button type="button" class="hdr-btn is-primary onb-go-btn" style="padding:7px 12px;font-weight:700;">🚀 Estudar agora</button>
+              <button type="button" class="hdr-btn onb-skip-btn" style="padding:7px 10px;opacity:0.8;">Depois</button>
+            </div>
+          `;
+          const selected = new Set();
+          card.querySelectorAll('.onb-topic').forEach((b) => {
+            b.addEventListener('click', () => {
+              const t = b.getAttribute('data-t');
+              if (selected.has(t)) { selected.delete(t); b.classList.remove('is-primary'); }
+              else { selected.add(t); b.classList.add('is-primary'); }
+            });
+          });
+          const customInp = card.querySelector('.onb-custom-input');
+          const goBtn = card.querySelector('.onb-go-btn');
+          const skipBtn = card.querySelector('.onb-skip-btn');
+          if (skipBtn) skipBtn.addEventListener('click', () => { uai.setPersonalOnboarded(true); card.remove(); });
+          if (goBtn) goBtn.addEventListener('click', async () => {
+            const raw = String((customInp && customInp.value) || '').trim();
+            let customUrl = '';
+            if (/^(?:https?:\/\/|www\.)/i.test(raw) || /\.[a-z]{2,}\//i.test(raw)) {
+              customUrl = raw;
+            } else if (raw.length >= 2) {
+              selected.add(raw);
+            }
+            if (!selected.size && !customUrl) {
+              if (studyModal) studyModal.classList.add('is-open');
+              return;
+            }
+            goBtn.disabled = true;
+            goBtn.textContent = '📚 Estudando...';
+            for (const tp of selected) await uai.addStudyTopic(tp);
+            let res;
+            if (customUrl) {
+              res = await uai.studyTopicOrLink({ url: customUrl, topic: Array.from(selected)[0] || '' });
+            } else {
+              res = await uai.studyTopicOrLink({ limit: 3 });
+            }
+            card.remove();
+            postStudyResultsToChat(res, customUrl || Array.from(selected).join(', '));
+          });
+          msgsEl.appendChild(card);
+          msgsEl.scrollTop = msgsEl.scrollHeight;
+        };
+
+        uai.onChange((st) => {
+          renderStudyModal(st);
+          maybeShowOnboardingCard(st);
+        });
+        setTimeout(() => {
+          const st = uai.getStatus();
+          renderStudyModal(st);
+          maybeShowOnboardingCard(st);
+        }, 700);
+
+        if (studyBtn) studyBtn.addEventListener('click', () => {
+          renderStudyModal(uai.getStatus());
+          if (studyModal) studyModal.classList.add('is-open');
+        });
+        if (studyCloseBtn) studyCloseBtn.addEventListener('click', () => {
+          if (studyModal) studyModal.classList.remove('is-open');
+        });
+        if (studyModal) studyModal.addEventListener('click', (ev) => {
+          if (ev.target === studyModal) studyModal.classList.remove('is-open');
+        });
+        presetBtns.forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const tp = btn.getAttribute('data-topic');
+            if (tp) await uai.addStudyTopic(tp);
+          });
+        });
+        if (studyAddTopicBtn && studyTopicInput) {
+          studyAddTopicBtn.addEventListener('click', async () => {
+            const v = studyTopicInput.value.trim();
+            if (!v) return;
+            await uai.addStudyTopic(v);
+            studyTopicInput.value = '';
+          });
+        }
+        if (studyAddLinkBtn && studyLinkInput) {
+          studyAddLinkBtn.addEventListener('click', async () => {
+            const u = studyLinkInput.value.trim();
+            if (!u) return;
+            studyAddLinkBtn.disabled = true;
+            studyAddLinkBtn.textContent = '📚...';
+            const res = await uai.studyTopicOrLink({ url: u });
+            studyAddLinkBtn.disabled = false;
+            studyAddLinkBtn.textContent = '🔗 Estudar';
+            studyLinkInput.value = '';
+            if (studyModal) studyModal.classList.remove('is-open');
+            postStudyResultsToChat(res, u);
+          });
+        }
+        if (studyRunNowBtn) {
+          studyRunNowBtn.addEventListener('click', async () => {
+            const st = uai.getStatus();
+            if (!(st.personalProfile.topics || []).length && !(st.personalProfile.links || []).length) {
+              alert('Escolha pelo menos 1 tema ou cole 1 link para sua IA pessoal estudar!');
+              return;
+            }
+            const res = await uai.studyTopicOrLink({ limit: 3 });
+            if (studyModal) studyModal.classList.remove('is-open');
+            postStudyResultsToChat(res, (st.personalProfile.topics || []).join(', ') || 'seus links');
+          });
+        }
+      };
+      if (window.PplLocalAi) setupPersonalStudyUi();
+      else window.addEventListener('DOMContentLoaded', setupPersonalStudyUi, { once: true });
+
+      let lastLocalAiEvSeq = 0;
+      const handleNativeLocalAiEvent = function (ev) {
+        if (!ev || typeof ev !== 'object') return;
+        if (typeof ev.seq === 'number' && ev.seq > 0) {
+          if (ev.seq <= lastLocalAiEvSeq) return;
+          lastLocalAiEvSeq = ev.seq;
+        }
+        if (ev.status) {
+          localAiStatus = ev.status;
+          if (ev.type === 'download_done' && localAiStatus.downloaded) {
+            preferLocalAi = true;
+            try { localStorage.setItem(LOCAL_AI_MODE_KEY, '1'); } catch (e) {}
+          }
+          renderLocalAiUi();
+        }
+        if (!activeLocalStream || (ev.reqId && ev.reqId !== activeLocalStream.reqId)) return;
+        if (activeLocalStream.watchdog) {
+          clearTimeout(activeLocalStream.watchdog);
+          activeLocalStream.watchdog = setTimeout(() => {
+            if (activeLocalStream && activeLocalStream.reqId === ev.reqId) {
+              handleNativeLocalAiEvent({ type: 'chat_error', reqId: ev.reqId, error: 'Tempo esgotado na resposta offline. Se seu celular tiver pouca RAM, troque para ⚡ Leve (0.5B) no botão 📱 IA Offline.' });
+            }
+          }, 180000);
+        }
+        if (ev.type === 'chat_status' && activeLocalStream.typingEl) {
+          activeLocalStream.typingEl.textContent = ev.text || '📱 Processando no celular...';
+        } else if (ev.type === 'chat_token' && typeof ev.token === 'string') {
+          if (!activeLocalStream.bubble) {
+            if (activeLocalStream.typingEl && activeLocalStream.typingEl.parentNode) activeLocalStream.typingEl.remove();
+            const b = document.createElement('div');
+            b.className = 'pl-agent-msg agent';
+            msgsEl.appendChild(b);
+            activeLocalStream.bubble = b;
+          }
+          activeLocalStream.text += ev.token;
+          activeLocalStream.bubble.textContent = activeLocalStream.text;
+          msgsEl.scrollTop = msgsEl.scrollHeight;
+        } else if (ev.type === 'chat_done') {
+          const doneRef = activeLocalStream;
+          activeLocalStream = null;
+          if (doneRef.pollTimer) clearInterval(doneRef.pollTimer);
+          if (doneRef.watchdog) clearTimeout(doneRef.watchdog);
+          if (doneRef.typingEl && doneRef.typingEl.parentNode) doneRef.typingEl.remove();
+          if (doneRef.bubble && doneRef.bubble.parentNode) doneRef.bubble.remove();
+          const loadLabel = ev.loadMs ? ` • carga ${(ev.loadMs / 1000).toFixed(1)}s` : '';
+          const webSourcesMd = (Array.isArray(doneRef.webSources) && doneRef.webSources.length > 0)
+            ? '\n\n🔗 **Fontes da internet:**\n' + doneRef.webSources.slice(0, 3).map((s) => `• [${s.title}](${s.url})`).join('\n')
+            : '';
+          const modeLabel = (Array.isArray(doneRef.webSources) && doneRef.webSources.length > 0) ? 'no celular + internet' : '100% offline no celular';
+          const tpsTag = ev.tps ? `\n\n_📱 Gerado ${modeLabel} (${ev.tps} tok/s${loadLabel})_` : `\n\n_📱 Gerado ${modeLabel}${loadLabel}_`;
+          const finalReply = (ev.reply || doneRef.text || 'Não consegui gerar uma resposta agora.').trim() + webSourcesMd + tpsTag;
+          appendMsg('agent', finalReply, false);
+          agentHistory.push({ role: 'assistant', content: finalReply });
+          persistCurrentSession();
+          speakText(ev.reply || doneRef.text || '');
+          input.disabled = false;
+          if (sendBtn) {
+            sendBtn.disabled = false;
+            sendBtn.textContent = 'Enviar';
+            sendBtn.dataset.stopping = '';
+          }
+          input.focus();
+        } else if (ev.type === 'chat_error') {
+          const errRef = activeLocalStream;
+          activeLocalStream = null;
+          if (errRef.pollTimer) clearInterval(errRef.pollTimer);
+          if (errRef.watchdog) clearTimeout(errRef.watchdog);
+          if (errRef.typingEl && errRef.typingEl.parentNode) errRef.typingEl.remove();
+          if (errRef.bubble && errRef.bubble.parentNode) errRef.bubble.remove();
+          appendMsg('agent', '⚠️ IA Offline: ' + (ev.error || 'Erro ao gerar resposta local.'), false);
+          input.disabled = false;
+          if (sendBtn) {
+            sendBtn.disabled = false;
+            sendBtn.textContent = 'Enviar';
+            sendBtn.dataset.stopping = '';
+          }
+          input.focus();
+        }
+      };
+
+      window.__onNativeLocalAiEvent = handleNativeLocalAiEvent;
+      // Quando /chat abre dentro de iframe no APK (index.html), o WebView chama window.__onNativeLocalAiEvent no frame pai!
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.__onNativeLocalAiEvent = handleNativeLocalAiEvent;
+        }
+      } catch (e) {}
+      window.addEventListener('message', (mEv) => {
+        if (mEv && mEv.data && mEv.data.type === 'native-local-ai-event' && mEv.data.payload) {
+          handleNativeLocalAiEvent(mEv.data.payload);
+        }
+      });
+      window.addEventListener('pagehide', () => {
+        try {
+          if (window.parent && window.parent !== window && window.parent.__onNativeLocalAiEvent === handleNativeLocalAiEvent) {
+            delete window.parent.__onNativeLocalAiEvent;
+          }
+        } catch (e) {}
+      });
+
+      // ---- Anexo de arquivo (📎 PDF, TXT, CSV, JSON, código) ----
+      function setPendingAttachment(att) {
+        pendingAttachment = att && att.text ? att : null;
+        if (!attachBar || !attachLabel) return;
+        if (pendingAttachment) {
+          const kb = (pendingAttachment.text.length / 1024).toFixed(1);
+          attachLabel.textContent = `📄 ${pendingAttachment.name} (${kb} KB de texto pronto)`;
+          attachBar.classList.add('is-visible');
+        } else {
+          attachBar.classList.remove('is-visible');
+          if (fileInput) fileInput.value = '';
+        }
+      }
+      if (attachRemoveBtn) attachRemoveBtn.addEventListener('click', () => setPendingAttachment(null));
+      if (fileBtn && fileInput) {
+        fileBtn.addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', async () => {
+          const file = fileInput.files && fileInput.files[0];
+          if (!file) return;
+          const isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+          if (isPdf) {
+            if (file.size > 3 * 1024 * 1024) {
+              showInputHint('⚠️ PDF muito grande (máximo 3 MB).');
+              fileInput.value = '';
+              return;
+            }
+            showInputHint(`📄 Lendo PDF "${file.name}"...`);
+            try {
+              const b64 = await new Promise((resolve, reject) => {
+                const fr = new FileReader();
+                fr.onload = () => resolve(String(fr.result || ''));
+                fr.onerror = reject;
+                fr.readAsDataURL(file);
+              });
+              const r = await fetch('/api/site-agent/extract-pdf', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: file.name, base64: b64 })
+              });
+              const d = await r.json();
+              if (!r.ok || !d || !d.ok || !d.text) {
+                showInputHint('⚠️ ' + ((d && d.error) || 'Não foi possível ler o PDF.'));
+                fileInput.value = '';
+                return;
+              }
+              setPendingAttachment({ name: d.name || file.name, text: d.text });
+              showInputHint(`✅ PDF pronto! Pergunte algo ou clique em Enviar para resumir.`);
+              input.focus();
+            } catch (err) {
+              showInputHint('⚠️ Erro ao enviar o PDF.');
+              fileInput.value = '';
+            }
+            return;
+          }
+          if (file.size > 300 * 1024) {
+            showInputHint('⚠️ Arquivo de texto/código muito grande (máximo 300 KB).');
+            fileInput.value = '';
+            return;
+          }
+          try {
+            const text = await file.text();
+            const clean = String(text || '').trim();
+            if (!clean) {
+              showInputHint('⚠️ O arquivo selecionado está vazio.');
+              fileInput.value = '';
+              return;
+            }
+            setPendingAttachment({ name: file.name, text: clean.slice(0, 12000) });
+            showInputHint(`✅ Arquivo "${file.name}" pronto! Escreva sua pergunta ou clique em Enviar.`);
+            input.focus();
+          } catch (err) {
+            showInputHint('⚠️ Não foi possível ler este arquivo.');
+            fileInput.value = '';
+          }
+        });
+      }
+
+      if (ttsBtn) {
+        ttsBtn.addEventListener('click', () => {
+          voiceEnabled = !voiceEnabled;
+          ttsBtn.textContent = voiceEnabled ? '🔊 Voz' : '🔇 Voz';
+          ttsBtn.setAttribute('aria-pressed', voiceEnabled ? 'true' : 'false');
+          if (!voiceEnabled && window.speechSynthesis) {
+            try { window.speechSynthesis.cancel(); } catch (e) {}
+          }
+        });
+      }
+
+      function speakText(text) {
+        if (!voiceEnabled || !window.speechSynthesis || !text) return;
+        try {
+          window.speechSynthesis.cancel();
+          const clean = String(text)
+            .replace(/[*_`#>\[\]]/g, '')
+            .replace(/https?:\/\/\S+/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 600);
+          if (!clean) return;
+          const utt = new SpeechSynthesisUtterance(clean);
+          utt.lang = 'pt-BR';
+          utt.rate = 1.05;
+          window.speechSynthesis.speak(utt);
+        } catch (e) {}
+      }
+
+      // Voice input universal: Android APK nativo (RecognizerIntent) + Electron/Web (Whisper) + Web Speech fallback
+      if (micBtn) {
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        let recognition = null;
+        let listening = false;
+        micBtn.addEventListener('click', () => {
+          if (window.PapaleguasVoice && typeof window.PapaleguasVoice.start === 'function') {
+            let gotVoiceResult = false;
+            let gotVoiceError = false;
+            window.PapaleguasVoice.start({
+              buttonEl: micBtn,
+              inputEl: input,
+              lang: 'pt-BR',
+              placeholderMsg: '🎤 Ouvindo... fale agora!',
+              prompt: 'Fale sua pergunta para a Papaléguas IA...',
+              onStateChange: (st) => {
+                if (st === 'listening') {
+                  showInputHint('🎤 Ouvindo... fale agora!');
+                } else if (st === 'working') {
+                  showInputHint('⏳ Transcrevendo voz...');
+                }
+              },
+              onResult: (transcript) => {
+                gotVoiceResult = true;
+                const clean = String(transcript || '').trim();
+                if (clean) {
+                  input.value = clean;
+                  sendAgentMessage(clean, { isFeedback: suggestionMode });
+                }
+              },
+              onError: () => {
+                gotVoiceError = true;
+                showInputHint('🎤 Não foi possível captar sua voz. Tente novamente.');
+              },
+              onEnd: (ok) => {
+                if (ok || (!gotVoiceResult && !gotVoiceError)) {
+                  showInputHint('');
+                }
+              }
+            });
+            return;
+          }
+          if (!SpeechRec) {
+            showInputHint('🎤 Reconhecimento de voz não disponível neste navegador.');
+            return;
+          }
+          if (listening && recognition) {
+            try { recognition.stop(); } catch (e) {}
+            return;
+          }
+          try {
+            recognition = new SpeechRec();
+            recognition.lang = 'pt-BR';
+            recognition.interimResults = false;
+            recognition.maxAlternatives = 1;
+            listening = true;
+            micBtn.classList.add('is-listening');
+            showInputHint('🎤 Ouvindo... fale agora!');
+            recognition.onresult = (ev) => {
+              const transcript = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : '';
+              if (transcript) {
+                input.value = transcript;
+                sendAgentMessage(transcript, { isFeedback: suggestionMode });
+              }
+            };
+            recognition.onerror = () => {
+              showInputHint('🎤 Não foi possível captar sua voz. Tente novamente.');
+            };
+            recognition.onend = () => {
+              listening = false;
+              micBtn.classList.remove('is-listening');
+              showInputHint('');
+            };
+            recognition.start();
+          } catch (e) {
+            listening = false;
+            micBtn.classList.remove('is-listening');
+          }
+        });
+      }
+
+      msgsEl.addEventListener('click', (e) => {
+        const ctaHit = e.target && e.target.closest ? e.target.closest('#pl-agent-promo-cta') : null;
+        if (ctaHit) {
+          e.stopPropagation();
+          triggerInstallApp();
+          return;
+        }
+        const laterHit = e.target && e.target.closest ? e.target.closest('#pl-agent-promo-later') : null;
+        if (laterHit) {
+          e.stopPropagation();
+          const card = document.getElementById('pl-agent-app-promo-card');
+          if (card) card.style.display = 'none';
+        }
+      });
+
+      function getAgentClientId() {
+        try {
+          let id = localStorage.getItem('papaleguas_client_id') || '';
+          if (!id) {
+            id = 'ag_' + Math.random().toString(36).slice(2, 10);
+            localStorage.setItem('papaleguas_client_id', id);
+          }
+          return id;
+        } catch (e) {
+          return 'ag_session';
+        }
+      }
+
+      function showInputHint(text) {
+        if (!hintEl) return;
+        hintEl.textContent = text || '';
+        hintEl.classList.toggle('is-visible', Boolean(text));
+        input.classList.toggle('is-warn', Boolean(text));
+        if (hintTimer) clearTimeout(hintTimer);
+        if (text) {
+          hintTimer = setTimeout(() => { input.classList.remove('is-warn'); }, 2600);
+        }
+      }
+
+      const LINK_MODE_TEXTS = {
+        pt: { ph: 'Cole o link (https://...) para extrair, aprender e resumir...', hint: '🔗 Cole um link (https://...) abaixo — a IA extrai, aprende na memória e gera o resumo!', bad: '⚠️ Cole um link válido (ex.: https://site.com/noticia).' },
+        en: { ph: 'Paste a link (https://...) to extract, learn & summarize...', hint: '🔗 Paste any link below — AI will extract, learn to memory, and summarize it!', bad: '⚠️ Please paste a valid link (e.g. https://example.com/article).' },
+        es: { ph: 'Pega un enlace (https://...) para extraer, aprender y resumir...', hint: '🔗 Pega cualquier enlace abajo — la IA extrae, aprende y genera el resumen.', bad: '⚠️ Pega un enlace válido (ej.: https://sitio.com/articulo).' },
+        de: { ph: 'Link (https://...) einfügen zum Extrahieren, Lernen & Zusammenfassen...', hint: '🔗 Füge einen Link ein — die KI extrahiert, lernt und fasst ihn zusammen!', bad: '⚠️ Bitte füge einen gültigen Link ein (z. B. https://seite.de/artikel).' },
+        fr: { ph: 'Collez un lien (https://...) pour extraire, apprendre et résumer...', hint: '🔗 Collez un lien ci-dessous — l’IA extrait, apprend et génère le résumé !', bad: '⚠️ Veuillez coller un lien valide (ex. : https://site.fr/article).' },
+        it: { ph: 'Incolla un link (https://...) per estrarre, imparare e riassumere...', hint: '🔗 Incolla un link qui sotto — l’IA estrae, impara e genera il riassunto!', bad: '⚠️ Incolla un link valido (es.: https://sito.it/articolo).' }
+      };
+      function getLinkModeTexts() {
+        const l = String(window.__pplUiLang || 'pt').toLowerCase().slice(0, 2);
+        return LINK_MODE_TEXTS[l] || LINK_MODE_TEXTS.en;
+      }
+
+      function setLinkMode(active) {
+        linkMode = Boolean(active);
+        if (linkMode && suggestionMode) setSuggestionMode(false);
+        const curLinkChip = document.getElementById('pl-agent-chip-link');
+        if (curLinkChip) curLinkChip.classList.toggle('is-active', linkMode);
+        if (linkBtn) {
+          linkBtn.style.borderColor = linkMode ? '#22c55e' : '';
+          linkBtn.style.background = linkMode ? 'rgba(34, 197, 94, 0.25)' : '';
+        }
+        const lt = getLinkModeTexts();
+        input.placeholder = linkMode ? lt.ph : (suggestionMode ? 'Escreva sua sugestão de melhoria aqui e clique em Enviar...' : DEFAULT_PLACEHOLDER);
+        if (linkMode) showInputHint(lt.hint);
+        else if (!suggestionMode) showInputHint('');
+      }
+
+      if (linkBtn) {
+        linkBtn.addEventListener('click', () => {
+          const typed = String(input.value || '').trim();
+          if (/(?:https?:\/\/|www\.|\.[a-z]{2,}\/)/i.test(typed)) {
+            sendAgentMessage(typed, { extractUrlMode: true });
+          } else {
+            setLinkMode(!linkMode);
+            if (linkMode) input.focus();
+          }
+        });
+      }
+
+      function setSuggestionMode(active) {
+        suggestionMode = Boolean(active);
+        if (suggestionMode && linkMode) setLinkMode(false);
+        const curSug = document.getElementById('pl-agent-chip-suggestion');
+        if (curSug) curSug.classList.toggle('is-active', suggestionMode);
+        input.placeholder = suggestionMode
+          ? 'Escreva sua sugestão de melhoria aqui e clique em Enviar...'
+          : DEFAULT_PLACEHOLDER;
+        if (!suggestionMode) showInputHint('');
+      }
+
+      function fmtAgentPrice(val, cur) {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return '--';
+        let dec = 2;
+        if (cur === 'PTS' || cur === 'JPY') dec = 0;
+        else if (n > 0 && n < 0.0001) dec = 8;
+        else if (n > 0 && n < 0.01) dec = 6;
+        else if (n > 0 && n < 1) dec = 4;
+        const s = n.toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+        if (cur === 'BRL') return 'R$ ' + s;
+        if (cur === 'USD') return 'US$ ' + s;
+        if (cur === 'EUR') return '€ ' + s;
+        if (cur === 'GBP') return '£ ' + s;
+        if (cur === 'JPY') return '¥ ' + s;
+        if (cur === 'PTS') return s + ' pts';
+        return (cur ? cur + ' ' : '') + s;
+      }
+
+      function buildMarketCardsNode(report) {
+        const list = document.createElement('div');
+        list.className = 'pl-mkt-list';
+        const head = document.createElement('div');
+        head.className = 'pl-mkt-title-head';
+        head.textContent = '📊 Análise de Mercado em Tempo Real (Motor PPL)';
+        list.appendChild(head);
+
+        (report.items || []).forEach((it) => {
+          const card = document.createElement('div');
+          card.className = 'pl-mkt-card';
+
+          const top = document.createElement('div');
+          top.className = 'pl-mkt-top';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'pl-mkt-name';
+          nameEl.textContent = it.name || it.id || 'Ativo';
+          const priceWrap = document.createElement('span');
+          priceWrap.className = 'pl-mkt-price-wrap';
+          const priceEl = document.createElement('span');
+          priceEl.className = 'pl-mkt-price';
+          const mainPrice = fmtAgentPrice(it.current, it.currency);
+          priceEl.textContent = (it.currency === 'USD' && it.usdBrlRate > 0)
+            ? `${mainPrice} (≈ ${fmtAgentPrice(it.current * it.usdBrlRate, 'BRL')})`
+            : mainPrice;
+          const pctVal = Number(it.pct24h) || 0;
+          const pctEl = document.createElement('span');
+          pctEl.className = 'pl-mkt-pct ' + (pctVal >= 0 ? 'up' : 'down');
+          pctEl.textContent = (pctVal >= 0 ? '+' : '') + pctVal.toFixed(2).replace('.', ',') + '%';
+          priceWrap.appendChild(priceEl);
+          priceWrap.appendChild(pctEl);
+          top.appendChild(nameEl);
+          top.appendChild(priceWrap);
+          card.appendChild(top);
+
+          const sigEl = document.createElement('span');
+          const sigCls = it.signalCode >= 4 ? 'buy' : (it.signalCode <= 2 ? 'sell' : 'neutral');
+          sigEl.className = 'pl-mkt-signal ' + sigCls;
+          sigEl.textContent = it.signalLabel || it.signalShort || 'Neutro';
+          card.appendChild(sigEl);
+
+          const grid = document.createElement('div');
+          grid.className = 'pl-mkt-grid';
+          [
+            { lbl: '🟢 Compra (Suporte)', val: `${fmtAgentPrice(it.buyLow, it.currency)} – ${fmtAgentPrice(it.buyHigh, it.currency)}` },
+            { lbl: '🎯 Venda / Alvo', val: `${fmtAgentPrice(it.sellLow, it.currency)} – ${fmtAgentPrice(it.sellHigh, it.currency)}` },
+            { lbl: '🛡️ Stop-Loss', val: `${fmtAgentPrice(it.stopLoss, it.currency)} (${(Number(it.riskReward) || 0).toFixed(2)}:1)` }
+          ].forEach((b) => {
+            const box = document.createElement('div');
+            box.className = 'pl-mkt-box';
+            const lbl = document.createElement('div');
+            lbl.className = 'pl-mkt-lbl';
+            lbl.textContent = b.lbl;
+            const val = document.createElement('div');
+            val.className = 'pl-mkt-val';
+            val.textContent = b.val;
+            box.appendChild(lbl);
+            box.appendChild(val);
+            grid.appendChild(box);
+          });
+          card.appendChild(grid);
+
+          const meta = document.createElement('div');
+          meta.className = 'pl-mkt-meta';
+          const rsiVal = Math.max(0, Math.min(100, Number(it.rsi14) || 50));
+          const metaTxt = document.createElement('span');
+          metaTxt.textContent = `Tendência: ${it.trend || 'Lateral'} • RSI(14): ${rsiVal.toFixed(1)}${it.stale ? ' • Cache' : ''}`;
+          const bar = document.createElement('div');
+          bar.className = 'pl-mkt-rsi-bar';
+          const fill = document.createElement('div');
+          fill.className = 'pl-mkt-rsi-fill';
+          fill.style.width = `${rsiVal}%`;
+          bar.appendChild(fill);
+          meta.appendChild(metaTxt);
+          meta.appendChild(bar);
+          card.appendChild(meta);
+
+          list.appendChild(card);
+        });
+
+        const note = document.createElement('div');
+        note.className = 'pl-mkt-note';
+        note.textContent = '⚠️ Análise técnica educativa com dados reais; não garante resultado futuro.';
+        list.appendChild(note);
+        return list;
+      }
+
+      function formatChatRichHtml(raw) {
+        const esc = String(raw || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+        let html = esc
+          .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+        html = html.replace(/(?:🔗\s*)?(https?:\/\/[^\s<>"']+)/gi, (match, rawUrl) => {
+          const cleanUrl = rawUrl.replace(/[.,;!?)]+$/, '');
+          const tail = rawUrl.slice(cleanUrl.length);
+          let host = 'Abrir link';
+          try { host = new URL(cleanUrl).hostname.replace(/^www\./, ''); } catch (e) {}
+          const label = host === 'news.google.com' ? '🔗 Ler notícia na fonte' : `🔗 Abrir (${host})`;
+          return `<a class="pl-chat-link" href="${cleanUrl}" target="_blank" rel="noopener noreferrer">${label}</a>${tail}`;
+        });
+        return html;
+      }
+
+      function triggerPortalAction(action) {
+        if (!action || !action.type) return;
+        if (action.type === 'install_app') {
+          triggerInstallApp();
+        } else if (action.type === 'music') {
+          openPortalUrl(action.url && action.url.includes('?') ? action.url : '/musica');
+        } else if (action.type === 'youtube') {
+          openPortalUrl('/baixatube');
+        } else if (action.type === 'movies') {
+          openPortalUrl('/filmes');
+        }
+      }
+
+      function renderNiaraActionCard(action, containerEl) {
+        if (!action || !action.type || !containerEl) return;
+        if (isNativeApk && action.type === 'install_app') return;
+        const card = document.createElement('div');
+        card.className = 'pl-niara-action-card';
+
+        const head = document.createElement('div');
+        head.className = 'pl-niara-action-head';
+        const lbl = document.createElement('span');
+        lbl.textContent = action.label || '⚡ Ação Papaléguas';
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'pl-niara-open-btn';
+        openBtn.textContent = action.type === 'music' ? '🎧 Abrir DJ Música'
+          : (action.type === 'youtube' ? '📺 Abrir BaixaTube'
+          : (action.type === 'movies' ? '🎬 Abrir Filmes' : '⬇️ Baixar App'));
+        openBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          triggerPortalAction(action);
+        });
+        head.appendChild(lbl);
+        head.appendChild(openBtn);
+        card.appendChild(head);
+
+        if (Array.isArray(action.items) && action.items.length > 0) {
+          const list = document.createElement('div');
+          list.className = 'pl-niara-media-list';
+          let activeAudio = null;
+          action.items.forEach((it) => {
+            const row = document.createElement('div');
+            row.className = 'pl-niara-media-item';
+            if (it.cover) {
+              const img = document.createElement('img');
+              img.className = 'pl-niara-media-thumb';
+              img.src = it.cover;
+              img.alt = '';
+              img.loading = 'lazy';
+              row.appendChild(img);
+            }
+            const info = document.createElement('div');
+            info.className = 'pl-niara-media-info';
+            const t = document.createElement('div');
+            t.className = 'pl-niara-media-title';
+            t.textContent = it.title || '';
+            const s = document.createElement('div');
+            s.className = 'pl-niara-media-sub';
+            s.textContent = (it.subtitle || '') + (it.duration && typeof it.duration === 'string' ? ` • ${it.duration}` : '');
+            info.appendChild(t);
+            info.appendChild(s);
+            row.appendChild(info);
+
+            const actBtn = document.createElement('button');
+            actBtn.type = 'button';
+            actBtn.className = 'pl-niara-play-btn';
+            if (action.type === 'music' && it.streamUrl) {
+              actBtn.textContent = '▶ Tocar';
+              actBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                if (activeAudio && activeAudio.parentNode) activeAudio.remove();
+                const audio = document.createElement('audio');
+                audio.className = 'pl-niara-audio-player';
+                audio.controls = true;
+                audio.autoplay = true;
+                audio.src = it.streamUrl;
+                card.appendChild(audio);
+                activeAudio = audio;
+                msgsEl.scrollTop = msgsEl.scrollHeight;
+              });
+            } else if (action.type === 'youtube' || action.type === 'movies') {
+              actBtn.textContent = action.type === 'movies' ? '🎬 Assistir' : '📺 Ver';
+              actBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                if (it.id) {
+                  const rawPortal = (action.type === 'movies' ? '/filmes?v=' : '/baixatube?v=') + encodeURIComponent(it.id);
+                  openPortalUrl((action.type !== 'movies' && typeof window.encryptPplSearchUrl === 'function') ? window.encryptPplSearchUrl(rawPortal) : rawPortal);
+                } else {
+                  triggerPortalAction(action);
+                }
+              });
+            } else {
+              actBtn.textContent = 'Abrir';
+              actBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                triggerPortalAction(action);
+              });
+            }
+            row.appendChild(actBtn);
+            list.appendChild(row);
+          });
+          card.appendChild(list);
+        }
+
+        containerEl.appendChild(card);
+        msgsEl.scrollTop = msgsEl.scrollHeight;
+      }
+
+      function appendMsg(role, text, feedbackSaved, extraOpts) {
+        const opts = extraOpts || {};
+        const div = document.createElement('div');
+        div.className = 'pl-agent-msg ' + role + (feedbackSaved ? ' is-saved' : '');
+        if (role === 'agent' && opts.marketReport && Array.isArray(opts.marketReport.items) && opts.marketReport.items.length > 0) {
+          div.appendChild(buildMarketCardsNode(opts.marketReport));
+        } else if (role === 'agent') {
+          const bodySpan = document.createElement('span');
+          bodySpan.innerHTML = formatChatRichHtml(text);
+          div.appendChild(bodySpan);
+        } else {
+          div.textContent = text;
+          if (role === 'user' && text) window.__pplLastUserPrompt = String(text);
+        }
+        if (feedbackSaved && role === 'agent') {
+          const br = document.createElement('br');
+          const tag = document.createElement('span');
+          tag.className = 'pl-agent-fb-tag';
+          tag.textContent = '✓ Feedback registrado para melhorias';
+          div.appendChild(br);
+          div.appendChild(tag);
+        }
+        if (role === 'agent' && !opts.isTyping && text) {
+          const _t = (s) => (window.pplI18n && typeof window.pplI18n.t === 'function') ? window.pplI18n.t(s) : s;
+          const copyLabel = _t('📋 Copiar');
+          const copiedLabel = _t('✓ Copiado!');
+          const toolsRow = document.createElement('div');
+          toolsRow.className = 'pl-agent-msg-tools';
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'pl-agent-copy-btn';
+          copyBtn.textContent = copyLabel;
+          copyBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const doneCopy = () => {
+              copyBtn.textContent = copiedLabel;
+              setTimeout(() => { copyBtn.textContent = copyLabel; }, 1800);
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(text).then(doneCopy).catch(() => {
+                try {
+                  const ta = document.createElement('textarea');
+                  ta.value = text;
+                  ta.style.position = 'fixed';
+                  ta.style.opacity = '0';
+                  document.body.appendChild(ta);
+                  ta.select();
+                  document.execCommand('copy');
+                  document.body.removeChild(ta);
+                  doneCopy();
+                } catch (e) {}
+              });
+            } else {
+              try {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+                doneCopy();
+              } catch (e) {}
+            }
+          });
+          toolsRow.appendChild(copyBtn);
+          const rateQuestion = String(opts.question || window.__pplLastUserPrompt || '').trim();
+          if (rateQuestion && text.length >= 15) {
+            const sendRate = async (rating, btnUp, btnDown) => {
+              btnUp.disabled = true;
+              btnDown.disabled = true;
+              try {
+                const res = await fetch('/api/site-agent/rate', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    rating,
+                    question: rateQuestion,
+                    answer: text,
+                    lang: (navigator.language || 'pt-BR').slice(0, 5)
+                  })
+                });
+                const d = await res.json().catch(() => ({}));
+                if (rating === 'up') {
+                  btnUp.textContent = '👍 Reforçada!';
+                  btnDown.style.display = 'none';
+                } else {
+                  btnDown.textContent = (d && d.ok) ? '🧠 Enviada p/ 3B melhorar!' : '👎 Registrado';
+                  btnUp.style.display = 'none';
+                }
+              } catch (e) {
+                btnUp.disabled = false;
+                btnDown.disabled = false;
+              }
+            };
+            const upBtn = document.createElement('button');
+            upBtn.type = 'button';
+            upBtn.className = 'pl-agent-copy-btn';
+            upBtn.textContent = '👍';
+            upBtn.title = 'Resposta boa — reforçar na memória da IA';
+            const downBtn = document.createElement('button');
+            downBtn.type = 'button';
+            downBtn.className = 'pl-agent-copy-btn';
+            downBtn.textContent = '👎 Melhorar';
+            downBtn.title = 'Pedir ao cérebro 3B para melhorar esta resposta';
+            upBtn.addEventListener('click', (ev) => { ev.stopPropagation(); sendRate('up', upBtn, downBtn); });
+            downBtn.addEventListener('click', (ev) => { ev.stopPropagation(); sendRate('down', upBtn, downBtn); });
+            toolsRow.appendChild(upBtn);
+            toolsRow.appendChild(downBtn);
+          }
+          div.appendChild(toolsRow);
+        }
+        if (role === 'agent' && opts.retryText) {
+          const retryWrap = document.createElement('div');
+          retryWrap.className = 'pl-agent-inline-chips';
+          const retryBtn = document.createElement('button');
+          retryBtn.type = 'button';
+          retryBtn.className = 'pl-agent-inline-chip';
+          retryBtn.textContent = '🔄 Tentar novamente';
+          retryBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            sendAgentMessage(opts.retryText, { isFeedback: opts.retryFeedback });
+          });
+          retryWrap.appendChild(retryBtn);
+          div.appendChild(retryWrap);
+        }
+        msgsEl.appendChild(div);
+        msgsEl.scrollTop = msgsEl.scrollHeight;
+        requestAnimationFrame(() => { msgsEl.scrollTop = msgsEl.scrollHeight; });
+        return div;
+      }
+
+      async function sendAgentMessage(rawText, options) {
+        const opts = options || {};
+        const attachedDoc = pendingAttachment ? Object.assign({}, pendingAttachment) : null;
+        let msg = String(rawText || '').trim();
+        if (!msg && attachedDoc) {
+          msg = `Resuma e explique os pontos principais do arquivo ${attachedDoc.name}`;
+        }
+        if (!msg) {
+          showInputHint('✏️ Escreva algo ou anexe um arquivo antes de enviar.');
+          input.focus();
+          return;
+        }
+        const isFeedback = Boolean(opts.isFeedback || suggestionMode);
+        const extractUrlMode = Boolean(opts.extractUrlMode || linkMode);
+        if (isFeedback && msg.length < 3) {
+          showInputHint('💡 Escreva sua sugestão com pelo menos 3 caracteres para enviar.');
+          input.focus();
+          return;
+        }
+        if (extractUrlMode && !/(?:https?:\/\/|www\.|[a-z0-9-]+\.[a-z]{2,})/i.test(msg)) {
+          showInputHint(getLinkModeTexts().bad);
+          input.focus();
+          return;
+        }
+        showInputHint('');
+        setSuggestionMode(false);
+        setLinkMode(false);
+        if (attachedDoc) setPendingAttachment(null);
+        const displayUserMsg = attachedDoc ? `📎 ${attachedDoc.name}\n${msg}` : msg;
+        appendMsg('user', displayUserMsg, false);
+        agentHistory.push({ role: 'user', content: displayUserMsg });
+        persistCurrentSession();
+        input.value = '';
+        input.disabled = true;
+        if (sendBtn) sendBtn.disabled = true;
+
+        const typingEl = appendMsg('agent', attachedDoc ? `📄 Analisando ${attachedDoc.name}...` : 'Papaléguas IA está pensando...', false, { isTyping: true });
+
+        // Comandos naturais de Estudo Pessoal ("estude sobre programação", "aprenda com esse link https://...")
+        if (window.PplLocalAi && !attachedDoc && !isFeedback) {
+          const studyLinkMatch = msg.match(/(?:estud[ae]|aprend[ae]|leia|pesquis[ae]|traga\s+resultados)[\s\S]{0,40}?(https?:\/\/[^\s]+|www\.[^\s]+)/i);
+          const studyTopicMatch = !studyLinkMatch && msg.match(/^(?:quero\s+que\s+(?:voc[eê]|voce)\s+)?(?:estud[ae]|aprend[ae]|se\s+dedique\s+[aà]|foque\s+em|acompanhe)\s+(?:sobre\s+|o\s+tema\s+|em\s+)?(.{3,80})$/i);
+          if (studyLinkMatch || studyTopicMatch) {
+            const uai = window.PplLocalAi;
+            const targetUrl = studyLinkMatch ? studyLinkMatch[1] : '';
+            const targetTopic = studyTopicMatch ? studyTopicMatch[1].replace(/[?.!]+$/, '').trim() : '';
+            const res = await uai.studyTopicOrLink(targetUrl ? { url: targetUrl } : { topic: targetTopic, limit: 4 });
+            if (typingEl && typingEl.parentNode) typingEl.remove();
+            if (res && res.ok && res.items && res.items.length) {
+              const outLines = [`🎓 **Adicionei ${targetUrl || `"${targetTopic}"`} à sua IA pessoal e estudei ${res.items.length} fonte(s):**\n`];
+              res.items.slice(0, 5).forEach((it, idx) => {
+                outLines.push(`**${idx + 1}. ${it.t}**\n${String(it.x || '').slice(0, 220)}${(it.x || '').length > 220 ? '…' : ''}${it.u ? `\n🔗 ${it.u}` : ''}`);
+              });
+              outLines.push('\n💡 Salvo na memória deste dispositivo! Se quiser, mande mais links ou pergunte qualquer detalhe.');
+              const ans = outLines.join('\n\n');
+              appendMsg('agent', ans, false);
+              agentHistory.push({ role: 'agent', content: ans });
+              persistCurrentSession();
+            } else {
+              appendMsg('agent', `⚠️ Não consegui carregar conteúdo de **${targetUrl || targetTopic}** agora. Tente outro link público ou abra **🎓 Meus Estudos** no topo.`, false);
+            }
+            input.disabled = false;
+            if (sendBtn) sendBtn.disabled = false;
+            input.focus();
+            return;
+          }
+        }
+
+        // No APK Android, usa SEMPRE a IA local do celular (0% CPU de IA no servidor!) com acesso à internet ao vivo quando online
+        const liveLocalSt = readLocalAiStatus() || localAiStatus || {};
+        const localModelReadyOrBundled = Boolean(liveLocalSt.supported && (liveLocalSt.downloaded || liveLocalSt.extractingBundled || liveLocalSt.bundledInApk));
+        const usedWebToggle = Boolean(forceWebMode);
+        const shouldUseLocalApkAi = Boolean(
+          nativeApkBridge
+          && typeof nativeApkBridge.startLocalAiChatStream === 'function'
+          && !attachedDoc && !extractUrlMode && !isFeedback
+          && localModelReadyOrBundled
+          && (preferLocalAi || navigator.onLine === false)
+        );
+        if (shouldUseLocalApkAi) {
+          // 0. Resposta Simbólica Instantânea (<1ms, 0% CPU/bateria) antes de acordar o modelo ARM64!
+          if (!usedWebToggle && window.PplLocalAi && typeof window.PplLocalAi.trySymbolicReasoning === 'function') {
+            const symAns = window.PplLocalAi.trySymbolicReasoning(msg);
+            if (symAns) {
+              if (typingEl && typingEl.parentNode) typingEl.remove();
+              const finalSym = symAns + '\n\n_⚡ Resposta instantânea local (<1ms • 0% bateria)_';
+              appendMsg('agent', finalSym, false);
+              agentHistory.push({ role: 'assistant', content: finalSym });
+              persistCurrentSession();
+              input.disabled = false;
+              if (sendBtn) sendBtn.disabled = false;
+              input.focus();
+              return;
+            }
+          }
+          if (usedWebToggle && webBtn) {
+            forceWebMode = false;
+            webBtn.style.background = '';
+            webBtn.style.outline = '';
+          }
+          const reqId = 'loc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+          try {
+            if (window.parent && window.parent !== window) window.parent.__onNativeLocalAiEvent = handleNativeLocalAiEvent;
+            if (window.top && window.top !== window) window.top.__onNativeLocalAiEvent = handleNativeLocalAiEvent;
+          } catch (e) {}
+
+          const uiLang = (window.__pplUiLang && window.__pplUiLang !== 'pt') ? window.__pplUiLang : 'pt';
+          let enrichedApkMsg = msg;
+          let liveWebSources = [];
+          try {
+            const ctxBlocks = [];
+            // 1. Acesso à internet em tempo real (funciona em 0.5B, 1.5B e 3B — inclusive no chat-offline.html sem depender de PplLocalAi!)
+            const isSmallSocial = /^(?:oi|ol[aá]|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|obrigad[oa]|valeu|tchau|ok|sim|n[aã]o|quem\s+[eé]\s+voc[eê])[!?.]*$/i.test(msg.trim());
+            const wantsInternet = navigator.onLine !== false && (
+              usedWebToggle
+              || (window.PplLocalAi && typeof window.PplLocalAi.needsLiveInternet === 'function'
+                ? window.PplLocalAi.needsLiveInternet(msg, usedWebToggle)
+                : (!isSmallSocial && msg.trim().length >= 3))
+            );
+            if (wantsInternet) {
+              if (typingEl) typingEl.textContent = '🌐 Buscando na internet para sua IA local...';
+              let webRes = null;
+              if (window.PplLocalAi && typeof window.PplLocalAi.fetchLiveWebContext === 'function') {
+                webRes = await window.PplLocalAi.fetchLiveWebContext(msg, { limit: usedWebToggle ? 4 : 3, timeoutMs: 6500 });
+              } else {
+                const apiBase = (/^https?:\/\//i.test(window.location.origin || '')) ? window.location.origin : 'https://papaleguas.app';
+                const wc = typeof AbortController === 'function' ? new AbortController() : null;
+                const wt = wc ? setTimeout(() => wc.abort(), 6500) : null;
+                try {
+                  const wr = await fetch(apiBase + '/api/local-ai/study-fetch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    signal: wc ? wc.signal : undefined,
+                    body: JSON.stringify({ topic: msg.slice(0, 140), limit: usedWebToggle ? 4 : 3 })
+                  });
+                  if (wr.ok) {
+                    const wd = await wr.json();
+                    if (wd && wd.ok && Array.isArray(wd.items) && wd.items.length) {
+                      webRes = {
+                        compactContext: wd.items.slice(0, 3).map((it) => `- ${String(it.title || it.host || '').slice(0, 90)}: ${String(it.text || '').slice(0, 170)}`).join('\n').slice(0, 620),
+                        sources: wd.items.slice(0, 3).map((it) => ({ title: it.title || it.host, url: it.url, host: it.host })).filter((s) => s.url)
+                      };
+                    }
+                  }
+                } finally {
+                  if (wt) clearTimeout(wt);
+                }
+              }
+              if (webRes && webRes.compactContext) {
+                ctxBlocks.push(`[Internet ao vivo — responda com base nestes dados reais]\n${webRes.compactContext}`);
+                liveWebSources = webRes.sources || [];
+              }
+              if (typingEl) typingEl.textContent = '📱 Gerando resposta no seu celular...';
+            }
+            // 2. Memória pessoal estudada neste dispositivo
+            if (window.PplLocalAi && typeof window.PplLocalAi.searchLocalKnowledge === 'function') {
+              const hits = window.PplLocalAi.searchLocalKnowledge(msg, 2).filter((h) => h && h.isPersonal);
+              if (hits.length > 0) {
+                const pCtx = hits.map((h) => `- ${h.entry.t}: ${String(h.entry.x || '').slice(0, 180)}`).join('\n');
+                ctxBlocks.push(`[Estudo pessoal deste aparelho]\n${pCtx}`);
+              }
+            }
+            if (ctxBlocks.length > 0) {
+              enrichedApkMsg = `${ctxBlocks.join('\n\n')}\n\nPergunta do usuário: ${msg}`;
+            }
+          } catch (e) {}
+
+          const wd = setTimeout(() => {
+            if (activeLocalStream && activeLocalStream.reqId === reqId) {
+              handleNativeLocalAiEvent({ type: 'chat_error', reqId, error: 'O motor local do celular demorou para responder. Verifique RAM livre no botão 📱 IA Offline.' });
+            }
+          }, 120000);
+          const pollTimer = (typeof nativeApkBridge.pollLocalAiEvents === 'function')
+            ? setInterval(() => {
+                if (!activeLocalStream || activeLocalStream.reqId !== reqId) return;
+                try {
+                  const arr = JSON.parse(String(nativeApkBridge.pollLocalAiEvents() || '[]'));
+                  if (Array.isArray(arr)) {
+                    for (let i = 0; i < arr.length; i++) handleNativeLocalAiEvent(arr[i]);
+                  }
+                } catch (e) {}
+              }, 140)
+            : null;
+          activeLocalStream = { reqId, typingEl, bubble: null, text: '', watchdog: wd, pollTimer, webSources: liveWebSources };
+          if (sendBtn && typeof nativeApkBridge.stopLocalAiGeneration === 'function') {
+            sendBtn.disabled = false;
+            sendBtn.textContent = '⏹️ Parar';
+            sendBtn.dataset.stopping = '1';
+          }
+          const okStart = nativeApkBridge.startLocalAiChatStream(reqId, enrichedApkMsg, JSON.stringify(agentHistory.slice(0, -1).slice(-4)), uiLang);
+          if (okStart) return;
+          if (sendBtn) {
+            sendBtn.textContent = 'Enviar';
+            sendBtn.dataset.stopping = '';
+          }
+          if (pollTimer) clearInterval(pollTimer);
+          clearTimeout(wd);
+          activeLocalStream = null;
+          // NUNCA cai silenciosamente para o servidor quando o modo IA Local do APK está ligado (evita consumir CPU do servidor!)
+          if (typingEl && typingEl.parentNode) typingEl.remove();
+          appendMsg('agent', '⚠️ A IA local do seu celular ainda está preparando ou ocupada (' + (liveLocalSt.lastError || ('ABI=' + (liveLocalSt.abi || '?') + ', JNI=' + Boolean(liveLocalSt.jniLoaded))) + '). Aguarde alguns segundos e tente de novo (0% servidor).', false, { retryText: msg });
+          input.disabled = false;
+          if (sendBtn) sendBtn.disabled = false;
+          input.focus();
+          return;
+        } else if (nativeApkBridge && preferLocalAi && !attachedDoc && !extractUrlMode && !isFeedback) {
+          if (typingEl && typingEl.parentNode) typingEl.remove();
+          appendMsg('agent', '⚠️ A IA local ainda não está instalada neste APK (' + (liveLocalSt.lastError || ('supported=' + Boolean(liveLocalSt.supported) + ', downloaded=' + Boolean(liveLocalSt.downloaded))) + '). Atualize para o APK v1.0.25+ ou toque em 📱 IA Offline no topo para baixar o modelo no celular.', false);
+          input.disabled = false;
+          if (sendBtn) sendBtn.disabled = false;
+          input.focus();
+          return;
+        } else if (!nativeApkBridge && window.PplLocalAi && !attachedDoc && !extractUrlMode && !isFeedback) {
+          const uai = window.PplLocalAi;
+          const canSymbolic = Boolean(uai.trySymbolicReasoning(msg));
+          if (canSymbolic || uai.shouldHandleLocally()) {
+            const uiLang = (window.__pplUiLang && window.__pplUiLang !== 'pt') ? window.__pplUiLang : 'pt';
+            let localBubble = null;
+            let localText = '';
+            const handled = await uai.streamChat({
+              message: msg,
+              history: agentHistory.slice(0, -1).slice(-8),
+              lang: uiLang,
+              forceWeb: Boolean(forceWebMode),
+              onStatus: (stTxt) => {
+                if (typingEl && stTxt) typingEl.textContent = stTxt;
+              },
+              onToken: (tok) => {
+                if (!localBubble) {
+                  if (typingEl && typingEl.parentNode) typingEl.remove();
+                  localBubble = appendMsg('agent', '', false);
+                }
+                localText += tok;
+                if (localBubble) {
+                  const contentEl = localBubble.querySelector('span') || localBubble;
+                  contentEl.innerHTML = formatChatRichHtml(localText);
+                  msgsEl.scrollTop = msgsEl.scrollHeight;
+                }
+              },
+              onDone: (meta) => {
+                if (!localBubble && typingEl && typingEl.parentNode) typingEl.remove();
+                const finalOut = localText.trim() || (meta && meta.text) || '';
+                if (finalOut) {
+                  if (!localBubble) appendMsg('agent', finalOut, false);
+                  agentHistory.push({ role: 'agent', content: finalOut });
+                  persistCurrentSession();
+                }
+              },
+              onError: (errMsg) => {
+                if (typingEl && typingEl.parentNode) typingEl.remove();
+                appendMsg('agent', '⚠️ IA Local indisponível: ' + errMsg, false);
+              }
+            });
+            if (handled) {
+              input.disabled = false;
+              if (sendBtn) sendBtn.disabled = false;
+              input.focus();
+              return;
+            }
+          }
+        }
+
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        let fetchTimer = ctrl ? setTimeout(() => ctrl.abort(), 125000) : null;
+        const refreshFetchTimer = (ms) => {
+          if (!ctrl) return;
+          if (fetchTimer) clearTimeout(fetchTimer);
+          fetchTimer = setTimeout(() => ctrl.abort(), ms || 60000);
+        };
+        let streamBubble = null;
+        let streamedText = '';
+
+        function buildUserMemoryContext() {
+          const parts = [];
+          const mems = readUserMemory();
+          if (mems.length) parts.push(mems.join('; '));
+          const prevSessions = loadSavedSessions()
+            .filter((s) => s && s.id !== currentSessionId && Array.isArray(s.messages) && s.messages.length > 0)
+            .slice(0, 3);
+          if (prevSessions.length) {
+            const summary = prevSessions.map((s) => {
+              const lastU = [...s.messages].reverse().find((m) => m && m.role === 'user');
+              const lastA = [...s.messages].reverse().find((m) => m && m.role !== 'user');
+              const qTxt = String((lastU && lastU.content) || s.title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+              const aTxt = String((lastA && lastA.content) || '').replace(/\s+/g, ' ').trim().slice(0, 95);
+              return aTxt ? `"${qTxt}" -> "${aTxt}"` : `"${qTxt}"`;
+            }).join(' | ');
+            if (summary) parts.push('Conversas anteriores recentes: ' + summary);
+          }
+          return parts.join(' | ').slice(0, 850);
+        }
+
+        let userMemoryStr = '';
+        let useForceWeb = false;
+        try {
+          autoLearnUserMemory(msg);
+          userMemoryStr = buildUserMemoryContext();
+          useForceWeb = Boolean(forceWebMode);
+          if (forceWebMode && webBtn) {
+            forceWebMode = false;
+            webBtn.style.background = '';
+            webBtn.style.outline = '';
+            const hintEl = document.getElementById('pl-agent-input-hint');
+            if (hintEl && hintEl.textContent.includes('Busca na Web')) {
+              hintEl.textContent = '';
+              hintEl.style.display = 'none';
+            }
+          }
+          const savedManualCountry = (() => { try { const c = localStorage.getItem('papaleguas_country') || ''; return (c && c !== 'auto') ? c.toUpperCase() : ''; } catch (e) { return ''; } })();
+          const chatDeviceCountry = String(savedManualCountry || (window.__pplClientLocale && window.__pplClientLocale.country) || '').toUpperCase();
+          const chatDeviceLang = (window.__pplUiLang && window.__pplUiLang !== 'pt') ? window.__pplUiLang : ((window.__pplClientLocale && window.__pplClientLocale.lang) || (navigator && (navigator.language || (navigator.languages && navigator.languages[0]))) || 'pt-BR');
+          const res = await fetch('/api/site-agent/stream', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: ctrl ? ctrl.signal : undefined,
+            body: JSON.stringify({
+              message: msg,
+              attachment: attachedDoc || undefined,
+              clientId: getAgentClientId(),
+              country: chatDeviceCountry || undefined,
+              lang: chatDeviceLang,
+              forceLang: (window.__pplUiLangForced && window.__pplUiLang) ? window.__pplUiLang : '',
+              timezone: (typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : '',
+              history: agentHistory.slice(0, -1).slice(-12),
+              senderType: 'human',
+              isFeedback,
+              extractUrlMode,
+              forceWeb: useForceWeb,
+              userMemory: userMemoryStr || undefined,
+              fromApk: /[?&](?:native_apk=1|app=android)\b/i.test(window.location.search) || /PapaleguasAndroid/i.test(navigator.userAgent || '')
+            })
+          });
+          if (!res.ok) {
+            throw new Error(res.status === 429 ? 'rate_limit' : ('HTTP_' + res.status));
+          }
+
+          let finalData = null;
+          if (res.body && typeof res.body.getReader === 'function') {
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder('utf-8');
+            let sseBuf = '';
+            const processSsePart = (part) => {
+              const lines = String(part || '').split(/\r?\n/);
+              let currentEvent = 'message';
+              let dataStr = '';
+              for (const ln of lines) {
+                if (ln.startsWith('event:')) currentEvent = ln.slice(6).trim();
+                else if (ln.startsWith('data:')) dataStr += ln.slice(5).trim();
+              }
+              if (!dataStr) return;
+              let payload = null;
+              try { payload = JSON.parse(dataStr); } catch (e) { return; }
+              if (currentEvent === 'status' && payload && payload.text && typingEl) {
+                refreshFetchTimer(125000);
+                typingEl.textContent = payload.text;
+              } else if (currentEvent === 'token' && payload && typeof payload.token === 'string') {
+                refreshFetchTimer(45000);
+                if (!streamBubble) {
+                  if (typingEl && typingEl.parentNode) typingEl.remove();
+                  streamBubble = document.createElement('div');
+                  streamBubble.className = 'pl-agent-msg agent';
+                  msgsEl.appendChild(streamBubble);
+                }
+                streamedText += payload.token;
+                streamBubble.textContent = streamedText;
+                msgsEl.scrollTop = msgsEl.scrollHeight;
+                requestAnimationFrame(() => { msgsEl.scrollTop = msgsEl.scrollHeight; });
+              } else if (currentEvent === 'done') {
+                finalData = payload;
+              }
+            };
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) {
+                sseBuf += decoder.decode();
+                if (sseBuf.trim()) processSsePart(sseBuf);
+                break;
+              }
+              sseBuf += decoder.decode(value, { stream: true });
+              const parts = sseBuf.split(/\r?\n\r?\n/);
+              sseBuf = parts.pop() || '';
+              for (const part of parts) {
+                if (part.trim()) processSsePart(part);
+              }
+            }
+          }
+
+          if (typingEl && typingEl.parentNode) typingEl.remove();
+          const data = finalData || { reply: streamedText };
+          const reply = (data && data.reply) ? data.reply : (streamedText || 'Obrigado pela mensagem! Me conte o que mais podemos conversar.');
+          if (streamBubble && streamBubble.parentNode) streamBubble.remove();
+          const msgBubbleEl = appendMsg('agent', reply, Boolean(data && data.feedbackSaved), { marketReport: data && data.marketReport });
+          requestAnimationFrame(() => { msgsEl.scrollTop = msgsEl.scrollHeight; });
+          setTimeout(() => { msgsEl.scrollTop = msgsEl.scrollHeight; }, 80);
+          agentHistory.push({ role: 'assistant', content: reply });
+          persistCurrentSession();
+          speakText(reply);
+          if (data && data.action) renderNiaraActionCard(data.action, msgBubbleEl || msgsEl.lastElementChild);
+        } catch (err) {
+          let recovered = false;
+          if (!streamedText && (!err || (err.message !== 'rate_limit' && err.name !== 'AbortError'))) {
+            try {
+              const fbRes = await fetch('/api/site-agent', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  message: msg,
+                  attachment: attachedDoc || undefined,
+                  clientId: getAgentClientId(),
+                  country: chatDeviceCountry || undefined,
+                  lang: chatDeviceLang,
+                  forceLang: (window.__pplUiLangForced && window.__pplUiLang) ? window.__pplUiLang : '',
+                  history: agentHistory.slice(0, -1).slice(-10),
+                  senderType: 'human',
+                  isFeedback,
+                  forceWeb: useForceWeb,
+                  userMemory: userMemoryStr || undefined
+                })
+              });
+              if (fbRes.ok) {
+                const fbData = await fbRes.json();
+                if (fbData && fbData.reply) {
+                  if (typingEl && typingEl.parentNode) typingEl.remove();
+                  if (streamBubble && streamBubble.parentNode) streamBubble.remove();
+                  const msgBubbleEl = appendMsg('agent', fbData.reply, Boolean(fbData.feedbackSaved), { marketReport: fbData.marketReport });
+                  agentHistory.push({ role: 'assistant', content: fbData.reply });
+                  persistCurrentSession();
+                  speakText(fbData.reply);
+                  if (fbData.action) renderNiaraActionCard(fbData.action, msgBubbleEl || msgsEl.lastElementChild);
+                  recovered = true;
+                }
+              }
+            } catch (fbErr) {}
+          }
+          if (!recovered) {
+            if (typingEl && typingEl.parentNode) typingEl.remove();
+            if (streamBubble && streamBubble.parentNode) streamBubble.remove();
+            agentHistory.pop();
+            const errMsg = (err && err.message === 'rate_limit')
+              ? 'Muitas mensagens seguidas. Aguarde alguns segundos e tente novamente!'
+              : (err && err.name === 'AbortError'
+                  ? 'A consulta demorou um pouco mais que o normal. Clique abaixo para tentar novamente.'
+                  : 'Opa, houve uma instabilidade momentânea. Tente enviar sua mensagem novamente!');
+            appendMsg('agent', errMsg, false, { retryText: msg, retryFeedback: isFeedback });
+          }
+        } finally {
+          if (fetchTimer) clearTimeout(fetchTimer);
+          input.disabled = false;
+          if (sendBtn) sendBtn.disabled = false;
+          input.focus();
+        }
+      }
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', startNewChatSession);
+      }
+
+      input.addEventListener('input', () => {
+        if (input.value.trim().length > 0) showInputHint('');
+      });
+
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (sendBtn && sendBtn.dataset.stopping === '1' && nativeApkBridge && typeof nativeApkBridge.stopLocalAiGeneration === 'function') {
+          nativeApkBridge.stopLocalAiGeneration();
+          sendBtn.disabled = true;
+          sendBtn.textContent = 'Parando...';
+          return;
+        }
+        sendAgentMessage(input.value, { isFeedback: suggestionMode });
+      });
+
+      if (chipsEl) {
+        chipsEl.addEventListener('click', (e) => {
+          const btn = e.target && e.target.closest ? e.target.closest('.pl-agent-chip') : null;
+          if (!btn) return;
+          if (btn.getAttribute('data-mode') === 'link') {
+            const typed = String(input.value || '').trim();
+            if (/(?:https?:\/\/|www\.|\.[a-z]{2,}\/)/i.test(typed)) {
+              sendAgentMessage(typed, { extractUrlMode: true });
+            } else {
+              setLinkMode(!linkMode);
+              if (linkMode) input.focus();
+            }
+            return;
+          }
+          if (btn.getAttribute('data-mode') === 'suggestion') {
+            const typed = String(input.value || '').trim();
+            if (typed.length >= 3) {
+              sendAgentMessage(typed, { isFeedback: true });
+            } else if (suggestionMode) {
+              setSuggestionMode(false);
+            } else {
+              setSuggestionMode(true);
+              showInputHint('💡 Escreva sua sugestão abaixo e clique em Enviar.');
+              input.focus();
+            }
+            return;
+          }
+          if (btn.getAttribute('data-mode') === 'open-study') {
+            const sm = document.getElementById('chat-study-modal');
+            if (sm) sm.classList.add('is-open');
+            return;
+          }
+          const q = btn.getAttribute('data-msg') || btn.textContent;
+          sendAgentMessage(q);
+        });
+
+        function renderPersonalizedChips(st) {
+          const wrap = document.getElementById('pl-agent-carousel-wrap');
+          if (!chipsEl || !wrap) return;
+          const uai = window.PplLocalAi;
+          const status = st || (uai && typeof uai.getStatus === 'function' ? uai.getStatus() : null);
+          const prof = (status && status.personalProfile) || { topics: [], links: [] };
+          const topics = Array.isArray(prof.topics) ? prof.topics : [];
+          const personalKb = (uai && typeof uai.getPersonalKnowledge === 'function') ? uai.getPersonalKnowledge() : [];
+
+          // Enquanto o usuário não escolher o que gosta, não exibe tópicos aleatórios do servidor
+          if (topics.length === 0 && personalKb.length === 0) {
+            chipsEl.innerHTML = '';
+            wrap.style.display = 'none';
+            return;
+          }
+
+          wrap.style.display = '';
+          chipsEl.innerHTML = '';
+
+          const addChip = (label, msg, highlight, mode) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'pl-agent-chip';
+            if (highlight) {
+              b.style.borderColor = 'rgba(56, 189, 248, 0.72)';
+              b.style.background = 'rgba(14, 165, 233, 0.22)';
+            }
+            b.textContent = label;
+            b.title = label;
+            if (mode) b.setAttribute('data-mode', mode);
+            else b.setAttribute('data-msg', msg);
+            chipsEl.appendChild(b);
+          };
+
+          // Sugestões de notícias e assuntos baseados EXCLUSIVAMENTE nos temas que este usuário gosta
+          topics.slice(0, 5).forEach((tp, idx) => {
+            const shortTp = tp.length > 28 ? (tp.slice(0, 27) + '…') : tp;
+            addChip(`📰 Notícias: ${shortTp}`, `Quais são as últimas notícias e novidades sobre ${tp}?`, idx === 0);
+            addChip(`💡 Assunto: ${shortTp}`, `Me sugira um assunto interessante e atualizado sobre ${tp}`, false);
+          });
+
+          // Artigos/notícias estudados na memória pessoal deste dispositivo
+          const seenT = new Set();
+          personalKb.slice(0, 6).forEach((item) => {
+            const rawT = String((item && item.t) || '').replace(/\s+/g, ' ').trim();
+            if (!rawT || rawT.length < 5) return;
+            const k = rawT.toLowerCase().slice(0, 30);
+            if (seenT.has(k)) return;
+            seenT.add(k);
+            const shortT = rawT.length > 34 ? (rawT.slice(0, 33) + '…') : rawT;
+            addChip(`✨ ${shortT}`, `Me fale mais e resuma as novidades sobre: ${rawT}`, false);
+          });
+
+          addChip('🎓 Meus temas', '', false, 'open-study');
+        }
+
+        const hookPersonalizedChips = () => {
+          if (window.PplLocalAi && typeof window.PplLocalAi.onChange === 'function') {
+            window.PplLocalAi.onChange((st) => renderPersonalizedChips(st));
+            renderPersonalizedChips(window.PplLocalAi.getStatus());
+          } else {
+            renderPersonalizedChips(null);
+          }
+        };
+        if (window.PplLocalAi) hookPersonalizedChips();
+        else window.addEventListener('DOMContentLoaded', hookPersonalizedChips, { once: true });
+
+        const prevBtn = document.getElementById('pl-agent-carousel-prev');
+        const nextBtn = document.getElementById('pl-agent-carousel-next');
+        const carouselWrap = document.getElementById('pl-agent-carousel-wrap');
+        let carouselPaused = false;
+        if (carouselWrap) {
+          carouselWrap.addEventListener('mouseenter', () => { carouselPaused = true; });
+          carouselWrap.addEventListener('mouseleave', () => { carouselPaused = false; });
+        }
+        if (prevBtn) prevBtn.addEventListener('click', () => chipsEl.scrollBy({ left: -210, behavior: 'smooth' }));
+        if (nextBtn) {
+          nextBtn.addEventListener('click', () => {
+            const maxScroll = chipsEl.scrollWidth - chipsEl.clientWidth;
+            if (chipsEl.scrollLeft >= maxScroll - 8) chipsEl.scrollTo({ left: 0, behavior: 'smooth' });
+            else chipsEl.scrollBy({ left: 210, behavior: 'smooth' });
+          });
+        }
+        chipsEl.addEventListener('wheel', (ev) => {
+          if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+            ev.preventDefault();
+            chipsEl.scrollLeft += ev.deltaY;
+          }
+        }, { passive: false });
+        setInterval(() => {
+          if (carouselPaused || !chipsEl || chipsEl.scrollWidth <= chipsEl.clientWidth + 8) return;
+          const maxScroll = chipsEl.scrollWidth - chipsEl.clientWidth;
+          if (chipsEl.scrollLeft >= maxScroll - 8) chipsEl.scrollTo({ left: 0, behavior: 'smooth' });
+          else chipsEl.scrollBy({ left: 170, behavior: 'smooth' });
+        }, 4500);
+      }
+
+      // Se houver ?q=... na URL, já envia a pergunta automaticamente
+      try {
+        const params = new URLSearchParams(window.location.search || '');
+        const initialQ = (params.get('q') || '').trim();
+        if (initialQ) {
+          setTimeout(() => sendAgentMessage(initialQ), 250);
+        }
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>

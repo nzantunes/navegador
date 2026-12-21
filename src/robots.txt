@@ -1,0 +1,81 @@
+User-agent: *
+Allow: /proxy
+Allow: /proxy-base/
+Disallow: /search
+Disallow: /api/download-app
+Disallow: /api/papaleguas/
+Allow: /
+
+# Bloqueia scrapers agressivos de IA/indexação da Meta (mantendo prévias de links no Facebook e WhatsApp)
+User-agent: meta-externalagent
+Disallow: /
+
+User-agent: meta-externalfetcher
+Disallow: /
+
+User-agent: meta-webindexer
+Disallow: /
+
+User-agent: FacebookBot
+Disallow: /
+
+User-agent: facebookexternalhit
+Allow: /
+
+User-agent: WhatsApp
+Allow: /
+
+# Motores de IA e Busca Conversacional (Permissão explícita para indexação e navegação via proxy)
+User-agent: GPTBot
+Allow: /proxy
+Allow: /proxy-base/
+Disallow: /search
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /proxy
+Allow: /proxy-base/
+Disallow: /search
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /proxy
+Allow: /proxy-base/
+Disallow: /search
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /proxy
+Allow: /proxy-base/
+Disallow: /search
+Allow: /
+
+User-agent: Applebot
+Allow: /proxy
+Allow: /proxy-base/
+Disallow: /search
+Allow: /
+
+User-agent: Google-Extended
+Allow: /proxy
+Allow: /proxy-base/
+Disallow: /search
+Allow: /
+
+User-agent: Googlebot
+Allow: /proxy
+Allow: /proxy-base/
+Allow: /
+
+User-agent: Google-InspectionTool
+Allow: /
+
+User-agent: Bingbot
+Allow: /proxy
+Allow: /proxy-base/
+Allow: /
+
+# Feeds de Sindicatura e Sitemaps (XML Sitemap + RSS 2.0)
+Sitemap: https://papaleguas.app/sitemap.xml
+Sitemap: https://papaleguas.app/feed.xml
+# Índice para Assistentes de IA: https://papaleguas.app/llms.txt

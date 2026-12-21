@@ -1,0 +1,119 @@
+@policy(max_loops=200, no_network=true, zero_traces=true)
+
+fn is_noisy_snippet(txt: str) -> bool {
+  let low = str.to_lower(str.trim(txt));
+  if str.len(low) < 20 { return true; }
+  if str.contains(low, "datalayer") or str.contains(low, "aceitar cookies") or str.contains(low, "window.") {
+    return true;
+  }
+  return false;
+}
+
+export fn sweep_clean_text(raw: str) -> str {
+  let no_html = str.strip_html(raw);
+  let trimmed = str.trim(no_html);
+  let clean1 = str.replace(trimmed, "\n", " ");
+  let clean2 = str.replace(clean1, "  ", " ");
+  return str.trim(clean2);
+}
+
+export fn sweep_score_item(query: str, text: str, url: str) -> u64 {
+  let clean = sweep_clean_text(text);
+  let clen = str.len(clean);
+  if clen < 24 {
+    return 0;
+  }
+  // Usa o módulo nativo is_noisy_snippet criado e promovido pela própria IA!
+  if is_noisy_snippet(clean) {
+    return 0;
+  }
+  let q_low = str.to_lower(str.trim(query));
+  let t_low = str.to_lower(clean);
+  let u_low = str.to_lower(str.trim(url));
+  let score = 20;
+
+  if str.len(q_low) >= 3 and str.contains(t_low, q_low) {
+    score = score + 45;
+  }
+  if clen >= 90 and clen <= 420 {
+    score = score + 20;
+  } else if clen > 420 {
+    score = score + 10;
+  }
+  if str.contains(u_low, "wikipedia.org") or str.contains(u_low, "gov.br") or str.contains(u_low, "scielo") or str.contains(u_low, "fapesp") or str.contains(u_low, "mozilla.org") {
+    score = score + 35;
+  } else if str.contains(u_low, "bbc.com") or str.contains(u_low, "g1.globo") or str.contains(u_low, "agenciabrasil") or str.contains(u_low, "tecnoblog") or str.contains(u_low, "canaltech") {
+    score = score + 22;
+  }
+  return score;
+}
+
+export fn sweep_quantum_select(candidates: u64, best_idx: u64) -> str {
+  let q = 3;
+  if candidates > 8 {
+    q = 4;
+  }
+  if candidates > 16 {
+    q = 5;
+  }
+  if candidates > 32 {
+    q = 6;
+  }
+  let max_states = 64;
+  let target = best_idx;
+  if target >= max_states {
+    target = 0;
+  }
+  return quantum.grover(q, target);
+}
+
+export fn sweep_dedup_count(k1: str, k2: str, k3: str) -> u64 {
+  let a = str.to_lower(str.trim(k1));
+  let b = str.to_lower(str.trim(k2));
+  let c = str.to_lower(str.trim(k3));
+  let count = 0;
+  if str.len(a) > 0 { count = count + 1; }
+  if str.len(b) > 0 and b != a { count = count + 1; }
+  if str.len(c) > 0 and c != a and c != b { count = count + 1; }
+  return count;
+}
+
+export fn extract_og_image(html: str) -> str {
+  let low = str.to_lower(html);
+  let pos = str.index_of(low, "og:image");
+  if pos < 0 {
+    pos = str.index_of(low, "twitter:image");
+  }
+  if pos < 0 {
+    return "";
+  }
+  let p_u64 = pos;
+  let win = str.slice(html, p_u64, p_u64 + 600);
+  let win_low = str.to_lower(win);
+  let hpos = str.index_of(win_low, "https://");
+  if hpos < 0 {
+    hpos = str.index_of(win_low, "http://");
+  }
+  if hpos < 0 {
+    return "";
+  }
+  let h_u64 = hpos;
+  let tail = str.slice(win, h_u64, h_u64 + 420);
+  let q1 = str.index_of(tail, "\"");
+  let q2 = str.index_of(tail, "'");
+  let q3 = str.index_of(tail, " ");
+  let cut = str.len(tail);
+  if q1 > 0 {
+    let q1_u = q1;
+    if q1_u < cut { cut = q1_u; }
+  }
+  if q2 > 0 {
+    let q2_u = q2;
+    if q2_u < cut { cut = q2_u; }
+  }
+  if q3 > 0 {
+    let q3_u = q3;
+    if q3_u < cut { cut = q3_u; }
+  }
+  return str.trim(str.slice(tail, 0, cut));
+}

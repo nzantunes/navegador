@@ -1,0 +1,191 @@
+@policy(max_loops=200, no_network=true, zero_traces=true)
+
+// Módulo nativo PPL: Detecção ultra-rápida de Robôs/Crawlers, Proteção Cloudflare,
+// Zero-Trace de Buscas, Classificação de Dispositivos e Status de Instalações.
+
+export fn classify_bot_ua(ua: str) -> u64 {
+  // 0=human, 1=googlebot, 2=bingbot, 3=gptbot, 4=claudebot, 5=perplexity,
+  // 6=applebot, 7=google_extended, 8=facebook, 9=whatsapp, 10=telegram,
+  // 11=twitter, 12=discord, 13=yandex, 14=duckduckbot, 15=baidu,
+  // 16=scraper_cli, 17=generic_bot
+  let clean: str = str.trim(ua);
+  if str.is_empty(clean) {
+    return 0;
+  }
+  if str.contains_ci(clean, "googlebot") { return 1; }
+  if str.contains_ci(clean, "bingbot") { return 2; }
+  if str.contains_ci(clean, "gptbot") or str.contains_ci(clean, "chatgpt") { return 3; }
+  if str.contains_ci(clean, "claude") or str.contains_ci(clean, "anthropic") { return 4; }
+  if str.contains_ci(clean, "perplexity") { return 5; }
+  if str.contains_ci(clean, "applebot") { return 6; }
+  if str.contains_ci(clean, "google-extended") { return 7; }
+  if str.contains_ci(clean, "facebookexternalhit") { return 8; }
+  if str.contains_ci(clean, "whatsapp") { return 9; }
+  if str.contains_ci(clean, "telegrambot") { return 10; }
+  if str.contains_ci(clean, "twitterbot") { return 11; }
+  if str.contains_ci(clean, "discordbot") { return 12; }
+  if str.contains_ci(clean, "yandex") { return 13; }
+  if str.contains_ci(clean, "duckduckbot") { return 14; }
+  if str.contains_ci(clean, "baiduspider") { return 15; }
+  if str.contains_ci(clean, "curl") or str.contains_ci(clean, "python-requests") or str.contains_ci(clean, "postman") or str.contains_ci(clean, "aiohttp") or str.contains_ci(clean, "urllib") {
+    return 16;
+  }
+  if str.contains_ci(clean, "bot") or str.contains_ci(clean, "crawler") or str.contains_ci(clean, "spider") or str.contains_ci(clean, "slurp") or str.contains_ci(clean, "archiver") {
+    return 17;
+  }
+  return 0;
+}
+
+export fn is_cloudflare_infra_ip(ip: str) -> bool {
+  let s: str = str.trim(ip);
+  if str.is_empty(s) {
+    return false;
+  }
+  if str.starts_with_ci(s, "2a06:98c0:") or str.starts_with_ci(s, "2606:4700:") or str.starts_with_ci(s, "2803:f800:") {
+    return true;
+  }
+  if str.starts_with(s, "172.64.") or str.starts_with(s, "172.65.") or str.starts_with(s, "172.66.") or str.starts_with(s, "172.67.") {
+    return true;
+  }
+  if str.starts_with(s, "172.68.") or str.starts_with(s, "172.69.") or str.starts_with(s, "172.70.") or str.starts_with(s, "172.71.") {
+    return true;
+  }
+  if str.starts_with(s, "104.16.") or str.starts_with(s, "104.17.") or str.starts_with(s, "104.18.") or str.starts_with(s, "104.19.") {
+    return true;
+  }
+  if str.starts_with(s, "104.20.") or str.starts_with(s, "104.21.") or str.starts_with(s, "104.22.") or str.starts_with(s, "104.23.") {
+    return true;
+  }
+  if str.starts_with(s, "104.24.") or str.starts_with(s, "104.25.") or str.starts_with(s, "104.26.") or str.starts_with(s, "104.27.") {
+    return true;
+  }
+  if str.starts_with(s, "104.28.") or str.starts_with(s, "104.29.") or str.starts_with(s, "104.30.") or str.starts_with(s, "104.31.") {
+    return true;
+  }
+  return false;
+}
+
+export fn is_excluded_tracking_path(pathname: str) -> bool {
+  if str.is_empty(pathname) {
+    return true;
+  }
+  if str.starts_with_ci(pathname, "/search") or str.starts_with_ci(pathname, "/proxy") or str.starts_with_ci(pathname, "/ip-check") {
+    return true;
+  }
+  if str.starts_with_ci(pathname, "/api/url-suggest") or str.starts_with_ci(pathname, "/api/extract") or str.starts_with_ci(pathname, "/api/query-ai") or str.starts_with_ci(pathname, "/api/clear-traces") {
+    return true;
+  }
+  if str.contains_ci(pathname, "metric") or str.starts_with_ci(pathname, "/api/papaleguas") or str.starts_with_ci(pathname, "/papaleguas") {
+    return true;
+  }
+  if str.starts_with_ci(pathname, "/admin.") or str.starts_with_ci(pathname, "/favicon") or str.starts_with_ci(pathname, "/api/media/download-status") or str.starts_with_ci(pathname, "/api/session-info") {
+    return true;
+  }
+  if str.starts_with_ci(pathname, "/sw.js") or str.ends_with_ci(pathname, ".map") or str.ends_with_ci(pathname, ".ico") {
+    return true;
+  }
+  return false;
+}
+
+export fn is_search_trace_path(pathname: str) -> bool {
+  if str.is_empty(pathname) {
+    return false;
+  }
+  if str.starts_with_ci(pathname, "/search") or str.starts_with_ci(pathname, "/proxy") {
+    return true;
+  }
+  if str.starts_with_ci(pathname, "/api/youtube-search") or str.starts_with_ci(pathname, "/api/url-suggest") or str.starts_with_ci(pathname, "/api/suggest") {
+    return true;
+  }
+  if str.starts_with_ci(pathname, "/api/music-search") or str.starts_with_ci(pathname, "/api/dj-chat") or str.starts_with_ci(pathname, "/api/query-ai") or str.starts_with_ci(pathname, "/api/extract") {
+    return true;
+  }
+  if str.starts_with_ci(pathname, "/api/stream-video") or str.starts_with_ci(pathname, "/api/stream-audio") {
+    return true;
+  }
+  return false;
+}
+
+export fn detect_device_class(ua: str) -> u64 {
+  // 0=web, 1=tv_samsung, 2=tv_lg, 3=tv_roku, 4=tv_other, 5=iphone, 6=ipad,
+  // 7=android_samsung, 8=android_xiaomi, 9=android_motorola, 10=android_pixel,
+  // 11=android_other, 12=windows, 13=macos, 14=linux, 15=bot, 16=curl, 17=postman
+  if str.is_empty(str.trim(ua)) {
+    return 0;
+  }
+  if str.contains_ci(ua, "postmanruntime") { return 17; }
+  if str.contains_ci(ua, "curl/") { return 16; }
+  if str.contains_ci(ua, "googlebot") or str.contains_ci(ua, "bingbot") or str.contains_ci(ua, "duckduckbot") or str.contains_ci(ua, "slurp") or str.contains_ci(ua, "yandexbot") or str.contains_ci(ua, "baiduspider") {
+    return 15;
+  }
+  if str.contains_ci(ua, "smart-tv") or str.contains_ci(ua, "smarttv") or str.contains_ci(ua, "tizen") or str.contains_ci(ua, "web0s") or str.contains_ci(ua, "webos") or str.contains_ci(ua, "roku") or str.contains_ci(ua, "googletv") or str.contains_ci(ua, "androidtv") {
+    if str.contains_ci(ua, "tizen") { return 1; }
+    if str.contains_ci(ua, "webos") or str.contains_ci(ua, "web0s") { return 2; }
+    if str.contains_ci(ua, "roku") { return 3; }
+    return 4;
+  }
+  if str.contains_ci(ua, "iphone") { return 5; }
+  if str.contains_ci(ua, "ipad") { return 6; }
+  if str.contains_ci(ua, "android") {
+    if str.contains_ci(ua, "samsung") or str.contains_ci(ua, "sm-") or str.contains_ci(ua, "samsungbrowser") { return 7; }
+    if str.contains_ci(ua, "xiaomi") or str.contains_ci(ua, "redmi") or str.contains_ci(ua, "poco") { return 8; }
+    if str.contains_ci(ua, "motorola") or str.contains_ci(ua, "moto") { return 9; }
+    if str.contains_ci(ua, "pixel") { return 10; }
+    return 11;
+  }
+  if str.contains_ci(ua, "windows") { return 12; }
+  if str.contains_ci(ua, "macintosh") or str.contains_ci(ua, "mac os") { return 13; }
+  if str.contains_ci(ua, "linux") { return 14; }
+  return 0;
+}
+
+export fn is_valid_install_id(raw_id: str) -> bool {
+  let clean: str = str.trim(raw_id);
+  let n: u64 = str.len(clean);
+  if n < 6 or n > 40 {
+    return false;
+  }
+  let stripped: str = str.replace(str.replace(clean, "_", ""), "-", "");
+  if str.is_empty(stripped) {
+    return false;
+  }
+  return str.is_ascii_alnum(stripped);
+}
+
+// --- Funções numéricas puras (compiladas também para WebAssembly .ppl.wasm) ---
+
+export fn compute_install_status(
+  has_installed_at: bool,
+  has_last_seen: bool,
+  age_ms: u64,
+  active_window_ms: u64
+) -> u64 {
+  // 2 = active, 1 = installed, 0 = downloaded
+  if has_last_seen and age_ms <= active_window_ms {
+    return 2;
+  }
+  if has_installed_at or has_last_seen {
+    return 1;
+  }
+  return 0;
+}
+
+export fn compute_acceptance_score(
+  human_visits: u64,
+  total_visits: u64,
+  conversions: u64,
+  repeat_visitors: u64
+) -> u64 {
+  if total_visits == 0 {
+    return 0;
+  }
+  let human_pct: u64 = math.pct_u64(human_visits, total_visits);
+  let conv_pct: u64 = 0;
+  let repeat_pct: u64 = 0;
+  if human_visits > 0 {
+    conv_pct = math.pct_u64(conversions, human_visits);
+    repeat_pct = math.pct_u64(repeat_visitors, human_visits);
+  }
+  let raw: u64 = (human_pct * 4 + min_u64(conv_pct * 2, 100) * 3 + repeat_pct * 3) / 10;
+  return clamp_u64(raw, 0, 100);
+}

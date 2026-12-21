@@ -1,0 +1,167 @@
+@policy(max_loops=200, no_network=true, zero_traces=true)
+
+// Módulo nativo PPL: Descoberta Smart TV (SSDP/Roku/Chromecast/DLNA),
+// validação LAN IPv4, resolução de canais ao vivo e ranking de dispositivos.
+
+export fn classify_ssdp_device(blob: str, location: str) -> u64 {
+  // 1=roku, 2=dlna, 3=chromecast, 4=samsung, 5=lg, 6=airplay, 0=unknown
+  if str.contains_ci(blob, "roku") or str.contains_ci(location, ":8060") {
+    return 1;
+  }
+  if str.contains_ci(blob, "samsung") or str.contains_ci(blob, "tizen") or str.contains_ci(location, ":8001") {
+    return 4;
+  }
+  if str.contains_ci(blob, "webos") or str.contains_ci(blob, "lge") or str.contains_ci(location, ":3000") {
+    return 5;
+  }
+  if str.contains_ci(blob, "airplay") or str.contains_ci(location, ":7000") {
+    return 6;
+  }
+  if str.contains_ci(blob, "dial") {
+    return 1;
+  }
+  if str.contains_ci(blob, "mediarenderer") or str.contains_ci(blob, "av-transport") or str.contains_ci(blob, "dlna") {
+    return 2;
+  }
+  if str.contains_ci(blob, "chromecast") or str.contains_ci(blob, "googlecast") or str.contains_ci(location, ":8008") or str.contains_ci(location, ":8009") {
+    return 3;
+  }
+  return 0;
+}
+
+export fn is_valid_lan_tv_ip(ip: str) -> bool {
+  let clean: str = str.trim(ip);
+  if str.len(clean) < 7 or str.len(clean) > 15 {
+    return false;
+  }
+  if str.count(clean, ".") != 3 {
+    return false;
+  }
+  if str.contains(clean, " ") or str.contains(clean, "/") or str.contains(clean, ":") {
+    return false;
+  }
+  if str.starts_with(clean, "127.") or str.starts_with(clean, "0.") or str.starts_with(clean, "169.254.") {
+    return false;
+  }
+  if str.starts_with(clean, "192.168.") or str.starts_with(clean, "10.") {
+    return true;
+  }
+  if str.starts_with(clean, "172.16.") or str.starts_with(clean, "172.17.") or str.starts_with(clean, "172.18.") or str.starts_with(clean, "172.19.") {
+    return true;
+  }
+  if str.starts_with(clean, "172.20.") or str.starts_with(clean, "172.21.") or str.starts_with(clean, "172.22.") or str.starts_with(clean, "172.23.") {
+    return true;
+  }
+  if str.starts_with(clean, "172.24.") or str.starts_with(clean, "172.25.") or str.starts_with(clean, "172.26.") or str.starts_with(clean, "172.27.") {
+    return true;
+  }
+  if str.starts_with(clean, "172.28.") or str.starts_with(clean, "172.29.") or str.starts_with(clean, "172.30.") or str.starts_with(clean, "172.31.") {
+    return true;
+  }
+  return false;
+}
+
+export fn is_placeholder_cast_title(title: str) -> bool {
+  let t: str = str.trim(title);
+  if str.is_empty(t) {
+    return true;
+  }
+  if str.starts_with_ci(t, "http://") or str.starts_with_ci(t, "https://") {
+    return true;
+  }
+  if str.contains_ci(t, "Carregue um vídeo") or str.contains_ci(t, "Carregue um video") {
+    return true;
+  }
+  if str.contains_ci(t, "Aba Ativa") or str.contains_ci(t, "Nova aba") or str.contains_ci(t, "Vídeo em reprodução") or str.contains_ci(t, "Video em reproducao") {
+    return true;
+  }
+  if str.ends_with_ci(t, "Filmes Online") {
+    return true;
+  }
+  return false;
+}
+
+export fn classify_live_tv_channel(hint: str) -> str {
+  if str.is_empty(str.trim(hint)) {
+    return "";
+  }
+  if str.contains_ci(hint, "ufc") or str.contains_ci(hint, "combate") or str.contains_ci(hint, "fight") {
+    return "UFC Ao Vivo Combate";
+  }
+  if str.contains_ci(hint, "sbt") {
+    return "SBT Ao Vivo";
+  }
+  if str.contains_ci(hint, "record") {
+    return "Record News Ao Vivo";
+  }
+  if str.contains_ci(hint, "band") {
+    return "Band Ao Vivo";
+  }
+  if str.contains_ci(hint, "jovem") {
+    return "Jovem Pan News Ao Vivo";
+  }
+  if str.contains_ci(hint, "cultura") {
+    return "TV Cultura Ao Vivo";
+  }
+  if str.contains_ci(hint, "globo") {
+    return "Globo Ao Vivo";
+  }
+  if str.contains_ci(hint, "tnt") {
+    return "TNT Brasil Filmes";
+  }
+  if str.contains_ci(hint, "space") {
+    return "Space Filmes Acao";
+  }
+  if str.contains_ci(hint, "sony") {
+    return "Sony Movies Filmes";
+  }
+  if str.contains_ci(hint, "woohoo") {
+    return "Woohoo Esportes";
+  }
+  if str.contains_ci(hint, "tim_bum") or str.contains_ci(hint, "ratimbum") {
+    return "TV Ra Tim Bum";
+  }
+  return "";
+}
+
+// --- Funções numéricas puras (compiladas também para WebAssembly .ppl.wasm) ---
+
+export fn score_cast_device(
+  device_type_code: u64,
+  has_friendly_name: bool,
+  age_sec: u64,
+  is_manual_ip: bool
+) -> u64 {
+  // device_type_code: 1=roku, 2=dlna, 3=chromecast, 4=samsung, 5=lg, 6=airplay
+  let score: u64 = 50;
+  match device_type_code {
+    1 => { score += 45; }
+    3 => { score += 40; }
+    2 => { score += 30; }
+    4 | 5 => { score += 28; }
+    6 => { score += 25; }
+    _ => { score += 10; }
+  }
+  if has_friendly_name {
+    score += 20;
+  }
+  if is_manual_ip {
+    score += 35;
+  }
+  if age_sec <= 30 {
+    score += 25;
+  } else if age_sec <= 120 {
+    score += 12;
+  } else if age_sec > 300 {
+    if score > 25 { score -= 25; } else { score = 0; }
+  }
+  return score;
+}
+
+export fn optimal_cast_probe_timeout_ms(is_arp_hit: bool, retry_attempt: u64) -> u64 {
+  let step: u64 = clamp_u64(retry_attempt, 0, 3);
+  if is_arp_hit {
+    return 320 + (step * 180);
+  }
+  return 240 + (step * 140);
+}
