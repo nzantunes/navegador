@@ -1053,7 +1053,7 @@
           <td class="td-ip" data-label="IP">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span class="ip-badge clickable ${isOnline && !item.isBlocked ? 'ip-badge-online' : ''}" onclick="window.openIpWindow('${ipKey}')" title="Clique para ver requests deste IP">${escapeHtml(item.ip)}</span>
-              <span class="ip-type-badge ${isHuman ? 'human' : 'bot'}" title="${escapeHtml(clientCat)}">${isHuman ? '👤 Humano' : '🤖 Bot'}</span>
+              <span class="ip-type-badge ${isHuman ? 'human' : 'bot'}" title="${escapeHtml(clientCat)}">${escapeHtml(clientCat)}</span>
               ${item.isBlocked
                 ? `<span class="ip-ver-badge" style="background:rgba(239,68,68,0.25);color:#fca5a5;border:1px solid #ef4444;font-weight:800;">🚫 BLOQUEADO</span>`
                 : (isOnline

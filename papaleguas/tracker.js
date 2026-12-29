@@ -1348,41 +1348,124 @@ function hasRealBrowserHeaders(req) {
   return hasLang && hasSec;
 }
 
+const JS_RUNTIME_API_PREFIXES = [
+  '/api/ppl-wasm',
+  '/api/pqc/pubkey',
+  '/api/pqc/handshake',
+  '/api/client-locale',
+  '/api/country-detect',
+  '/api/os-detect',
+  '/api/session-info',
+  '/api/tor-status',
+  '/api/tor-ip-info',
+  '/api/latest-news',
+  '/api/site-agent',
+  '/api/query-ai',
+  '/api/niara/',
+  '/api/favorite-playlists',
+  '/api/prewarm-playlist',
+  '/api/playlists',
+  '/api/recommendations',
+  '/api/music/',
+  '/api/deezer/',
+  '/api/stream-video',
+  '/api/stream-audio',
+  '/api/audio-',
+  '/api/youtube',
+  '/api/curator',
+  '/api/papaleguas/device-telemetry',
+  '/api/papaleguas/app-download',
+  '/api/papaleguas/app-install-confirm',
+  '/api/papaleguas/app-heartbeat',
+  '/api/search'
+];
+
+function isJsRuntimeApiPath(pathname) {
+  const p = String(pathname || '').toLowerCase();
+  if (!p) return false;
+  return JS_RUNTIME_API_PREFIXES.some((prefix) => p === prefix || p.startsWith(prefix));
+}
+
 function isInteractiveProductPath(pathname) {
+  return isJsRuntimeApiPath(pathname);
+}
+
+function isBrowserSubresourcePath(pathname) {
+  const p = String(pathname || '').toLowerCase();
+  if (!p || p === '/favicon.ico' || p.startsWith('/apple-touch-icon')) return false;
+  if (p === '/manifest.json' || p === '/sw.js' || p === '/api/cover' || p.startsWith('/api/cover/') || p === '/api/thumb' || p.startsWith('/api/thumb/')) {
+    return true;
+  }
+  return /\.(?:css|js|mjs|wasm|png|jpe?g|webp|svg|woff2?)$/i.test(p);
+}
+
+function isCrawlerMetaPath(pathname) {
   const p = String(pathname || '').toLowerCase();
   return (
-    p.includes('musica') ||
-    p.includes('filmes') ||
-    p.includes('baixatube') ||
-    p.includes('/youtube') ||
-    p.includes('/chat') ||
-    p.includes('newtab') ||
-    p.includes('site-agent') ||
-    p.includes('query-ai') ||
-    p.includes('favorite-playlists') ||
-    p.includes('prewarm-playlist') ||
-    p.includes('stream-video') ||
-    p.includes('stream-audio') ||
-    p.includes('audio-') ||
-    p.includes('recommendations') ||
-    p.includes('download-app') ||
-    p.includes('papaleguas.apk') ||
-    p.includes('curator') ||
-    p.includes('device-telemetry') ||
-    p.includes('tor-ip-info') ||
-    p.includes('/search') ||
-    p === '/sw.js' ||
-    p === '/manifest.json' ||
-    p.includes('/renderer.js')
+    p === '/robots.txt' ||
+    p === '/sitemap.xml' ||
+    p === '/ads.txt' ||
+    p === '/app-ads.txt' ||
+    p === '/security.txt' ||
+    p.startsWith('/.well-known/')
   );
 }
 
-const KNOWN_DATACENTER_ORG_RE = /(amazon|aws|google\s*cloud|google\s*llc|digitalocean|hetzner|ovh|linode|akamai|vultr|alibaba|aliyun|tencent|oracle|microsoft|azure|cloudflare|fastly|meta\s*platforms|facebook|bytedance|contabo|choopa|leaseweb|scaleway|datapacket|m247|datacamp|hostinger\s*international|serverius|zenlayer)/i;
+function isSelfContainedContentPath(pathname) {
+  const p = String(pathname || '').toLowerCase();
+  return (
+    p === '/filmes' ||
+    p === '/filmes/' ||
+    p === '/assistir-filmes-online' ||
+    p === '/assistir-filmes-online/' ||
+    p.startsWith('/guia/')
+  );
+}
+
+function isHtmlDocumentPath(pathname) {
+  const p = String(pathname || '').toLowerCase();
+  if (!p) return false;
+  if (p.startsWith('/api/')) return false;
+  if (
+    p === '/' ||
+    p === '/index.html' ||
+    p === '/musica' ||
+    p === '/musica/' ||
+    p === '/musica.html' ||
+    p === '/filmes' ||
+    p === '/filmes/' ||
+    p === '/filmes.html' ||
+    p === '/assistir-filmes-online' ||
+    p === '/assistir-filmes-online/' ||
+    p === '/chat' ||
+    p === '/chat/' ||
+    p === '/ia' ||
+    p === '/ia/' ||
+    p === '/baixatube' ||
+    p === '/baixatube/' ||
+    p === '/newtab.html' ||
+    p.startsWith('/guia/')
+  ) {
+    return true;
+  }
+  if (isCrawlerMetaPath(p) || p === '/favicon.ico') return false;
+  return !/\.[a-z0-9]{1,8}$/i.test(p);
+}
+
+function isSpoofedFrozenBotUa(uaRaw) {
+  const ua = String(uaRaw || '').toLowerCase();
+  return /iphone os 13_2_3\b/i.test(ua) && /version\/13\.0\.3\s+mobile\/15e148\s+safari\/604\.1/i.test(ua);
+}
+
+const KNOWN_DATACENTER_ORG_RE = /(amazon|aws|google\s*cloud|google\s*llc|digital\s*ocean|hetzner|ovh|linode|akamai|vultr|alibaba|aliyun|tencent|aceville|oracle|microsoft|azure|cloudflare|fastly|meta\s*platforms|facebook|bytedance|contabo|choopa|leaseweb|scaleway|datapacket|m247|datacamp|hostinger\s*international|serverius|zenlayer|ipxo|suke\s*network|dongguan\s*safenet|huawei\s*cloud|baidu\s*cloud|packethub|clouvider|g-?core|cdn77|cogent|hurricane\s*electric|stark\s*industries|tc\s*datacenter|data\s*center|datacenter|colocation|cloud\s*computing|internet\s*measurement|security\s*research|palo\s*alto|censys|shodan|zscaler|netcraft)/i;
 
 function isRealBrowserUserAgent(uaRaw) {
   const ua = String(uaRaw || '').toLowerCase();
   if (!ua || ua === 'desconhecido') return false;
-  if (/(headless|puppeteer|playwright|selenium|phantomjs|bot|crawler|spider|scraper|curl\/|wget|python|axios|node-fetch|undici|go-http-client|okhttp|java\/|libwww|scrapy|postman|insomnia)/i.test(ua)) {
+  if (/(headless|puppeteer|playwright|selenium|phantomjs|bot|crawler|spider|scraper|curl\/|wget|python|axios|node-fetch|undici|go-http-client|okhttp|java\/|libwww|scrapy|postman|insomnia|libcurl|powershell)/i.test(ua)) {
+    return false;
+  }
+  if (isSpoofedFrozenBotUa(ua)) {
     return false;
   }
   return ua.includes('mozilla/5.0') && /(chrome\/|firefox\/|safari\/|edg\/|opr\/|android|iphone|ipad|mobile)/i.test(ua);
@@ -1395,9 +1478,18 @@ function classifyVisitorClient(ip, stat) {
   const preDev = (stat.device || '').toLowerCase();
   const preIp = String(ip || '').toLowerCase();
   const pages = Object.keys(stat.pages || {});
-  const geoOrg = String((stat.geo && (stat.geo.org || stat.geo.isp)) || '').toLowerCase();
+  const lowerPages = pages.map((p) => String(p || '').toLowerCase());
+  const recentRequests = Array.isArray(stat.recentRequests) ? stat.recentRequests : [];
+  const resolvedGeo = stat.geo || geoCache[ip] || null;
+  const geoMeta = [
+    resolvedGeo && resolvedGeo.org,
+    resolvedGeo && resolvedGeo.isp,
+    resolvedGeo && resolvedGeo.as,
+    resolvedGeo && resolvedGeo.reverse,
+    stat.clientHostname
+  ].filter(Boolean).join(' ').toLowerCase();
 
-  // 1. Bots / Crawlers explícitos (sempre classificados como Bot)
+  // 1. Bots / Crawlers explícitos, assinatura congelada e clientes CLI
   if (
     preUa.includes('meta-externalagent') ||
     preUa.includes('meta-externalfetcher') ||
@@ -1414,6 +1506,9 @@ function classifyVisitorClient(ip, stat) {
     preIp.startsWith('2a03:2880:')
   ) {
     return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Meta / Facebook Crawler' };
+  }
+  if (isSpoofedFrozenBotUa(stat.userAgent)) {
+    return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Bot (iOS 13.2.3)' };
   }
   if (
     preDev.includes('crawler') ||
@@ -1454,6 +1549,25 @@ function classifyVisitorClient(ip, stat) {
     preUa.includes('spider') ||
     preUa.includes('bot') ||
     preUa.includes('scan') ||
+    preUa.includes('palo alto') ||
+    preUa.includes('cortex-xpanse') ||
+    preUa.includes('censys') ||
+    preUa.includes('shodan') ||
+    preUa.includes('zgrab') ||
+    preUa.includes('fasthttp') ||
+    preUa.includes('seranking') ||
+    preUa.includes('perplexity') ||
+    preUa.includes('anthropic') ||
+    preUa.includes('okhttp') ||
+    preUa.includes('node-fetch') ||
+    preUa.includes('undici') ||
+    preUa.includes('libcurl') ||
+    preUa.includes('powershell') ||
+    preUa.includes('java/') ||
+    preUa.includes('libwww') ||
+    preUa.includes('telegrambot') ||
+    preUa.includes('slackbot') ||
+    preUa.includes('discordbot') ||
     preUa.startsWith('http://') ||
     preUa.startsWith('https://')
   ) {
@@ -1468,8 +1582,18 @@ function classifyVisitorClient(ip, stat) {
     return { isBot: true, isHuman: false, type: 'bot', label: lbl };
   }
 
-  // 2. Scanners de vulnerabilidade
-  const hasExploitPages = pages.some((p) =>
+  try {
+    const botMod = getBotTrackerPpl();
+    if (botMod && typeof botMod.classify_bot_ua === 'function' && stat.userAgent) {
+      const code = Number(botMod.classify_bot_ua(String(stat.userAgent))) || 0;
+      if (code > 0) {
+        return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Robô / Crawler' };
+      }
+    }
+  } catch (e) {}
+
+  // 2. Scanners de vulnerabilidade, probes de framework, HEAD-only e rajadas 404
+  const hasExploitPages = lowerPages.some((p) =>
     p.includes('wp-') ||
     p.includes('xmlrpc') ||
     p.includes('.env') ||
@@ -1478,10 +1602,48 @@ function classifyVisitorClient(ip, stat) {
     p.includes('actuator') ||
     p.includes('.aws') ||
     p.includes('config.json') ||
-    p.endsWith('.php')
+    p.endsWith('.php') ||
+    p.includes('/@vite/') ||
+    p.includes('/@id/') ||
+    p.includes('/media/system/js/') ||
+    p.includes('/cgi-bin') ||
+    p.includes('/boaform') ||
+    p.includes('/vendor/') ||
+    p.includes('/solr/') ||
+    p.includes('/geoserver') ||
+    p.includes('/server-status') ||
+    p.endsWith('.asp') ||
+    p.endsWith('.aspx') ||
+    p.endsWith('.jsp') ||
+    p.endsWith('.sql') ||
+    p.endsWith('.bak') ||
+    p.includes('/.ds_store') ||
+    p.includes('../') ||
+    p.includes('%2e%2e')
   );
   if (hasExploitPages) {
     return { isBot: true, isHuman: false, type: 'bot', label: '🛡️ Scanner de Falhas' };
+  }
+
+  if (recentRequests.length >= 2 && recentRequests.every((r) => {
+    const m = String((r && r.method) || '').toUpperCase();
+    return m === 'HEAD' || m === 'OPTIONS';
+  })) {
+    return { isBot: true, isHuman: false, type: 'bot', label: '📡 Monitor (HEAD)' };
+  }
+
+  const hasJsRuntimeApi = lowerPages.length > 0
+    ? lowerPages.some(isJsRuntimeApiPath)
+    : Boolean(stat.usedInteractiveRoute);
+
+  if (recentRequests.length >= 3 && !hasJsRuntimeApi) {
+    const errCount = recentRequests.filter((r) => {
+      const s = Number((r && r.status) || 0);
+      return s === 404 || s === 403 || s === 405;
+    }).length;
+    if ((errCount / recentRequests.length) >= 0.7) {
+      return { isBot: true, isHuman: false, type: 'bot', label: '🛡️ Varredura (404)' };
+    }
   }
 
   // 3. Usuário no Wi-Fi / Rede Local Privada
@@ -1492,46 +1654,74 @@ function classifyVisitorClient(ip, stat) {
 
   // 4. Telemetria de aparelho real
   if (stat.deviceLanIpv4 || stat.screen || (Array.isArray(stat.discoveredDevices) && stat.discoveredDevices.length > 0)) {
-    return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano (Dispositivo Confirmado)' };
+    return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano (Dispositivo)' };
   }
 
   const realBrowserUa = isRealBrowserUserAgent(stat.userAgent);
-  const isDatacenter = Boolean(geoOrg && KNOWN_DATACENTER_ORG_RE.test(geoOrg));
-  const hasInteractiveActivity = Boolean(stat.usedInteractiveRoute) || pages.some((p) => isInteractiveProductPath(p));
+  const isDatacenter = Boolean(geoMeta && KNOWN_DATACENTER_ORG_RE.test(geoMeta));
   const isResidentialIpv6 = preIp.startsWith('2804:') || preIp.startsWith('2800:');
+  const browserAssetsCount = lowerPages.filter(isBrowserSubresourcePath).length;
+  const hasHtmlPage = lowerPages.some(isHtmlDocumentPath);
+  const hasCrawlerMeta = lowerPages.some(isCrawlerMetaPath);
+  const onlyBareHtmlOrMeta = lowerPages.length > 0 && !hasJsRuntimeApi && browserAssetsCount === 0;
+  const onlyHomeOrMeta = lowerPages.length > 0 && lowerPages.every((p) => p === '/' || p === '/index.html' || p === '/favicon.ico' || isCrawlerMetaPath(p));
+  const onlySelfContainedContent = lowerPages.length > 0 && lowerPages.every((p) => isSelfContainedContentPath(p) || p === '/favicon.ico');
 
-  // 5. Navegação ativa no produto com navegador real (inclui BaixaTube, Niara, Música, Filmes, Busca)
-  if (hasInteractiveActivity && realBrowserUa && (!isDatacenter || stat.hasBrowserHeaders)) {
-    return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano (Navegação Ativa)' };
+  // 5. Crawler meta (robots.txt, sitemap.xml, ads.txt, etc.) sem JS runtime
+  if (hasCrawlerMeta && !hasJsRuntimeApi) {
+    return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Crawler (robots/meta)' };
   }
 
-  // 6. Navegador real com cabeçalhos Sec-Fetch / Accept-Language fora de datacenter
-  if (realBrowserUa && stat.hasBrowserHeaders && !isDatacenter) {
+  // 6. HTML puro / ping raso sem JS nem subrecursos
+  if (onlyBareHtmlOrMeta) {
+    if (isDatacenter) {
+      return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Scraper (Datacenter)' };
+    }
+    if (onlyHomeOrMeta) {
+      return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Ping Raso (Sem Assets)' };
+    }
+    if (onlySelfContainedContent && realBrowserUa && stat.hasBrowserHeaders && (stat.visitsCount || 1) <= 4) {
+      return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano (Página Direta)' };
+    }
+    return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Scraper HTML (Sem Assets)' };
+  }
+
+  // 7. Execução real de JS / Runtime do App
+  if (hasJsRuntimeApi && realBrowserUa) {
+    if (!isDatacenter) {
+      return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano (App / JS)' };
+    }
+    if (stat.hasBrowserHeaders && (browserAssetsCount >= 2 || lowerPages.length >= 4 || (stat.conversions || 0) > 0)) {
+      return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano (VPN / Proxy)' };
+    }
+    return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Automação (Datacenter)' };
+  }
+
+  // 8. Carregamento real de página + múltiplos subrecursos fora de datacenter
+  if (!isDatacenter && realBrowserUa && stat.hasBrowserHeaders && hasHtmlPage && browserAssetsCount >= 2) {
     return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano (Navegador)' };
   }
 
-  // 7. IPv6 residencial BR com múltiplas páginas e navegador real
-  if (isResidentialIpv6 && realBrowserUa && pages.length >= 2) {
+  // 9. IPv6 residencial BR com JS runtime ou página + subrecurso
+  if (isResidentialIpv6 && realBrowserUa && (hasJsRuntimeApi || (hasHtmlPage && browserAssetsCount >= 1))) {
     return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano (Residencial)' };
   }
 
-  if (nativeCore && typeof nativeCore.classifyClient === 'function') {
+  // 10. Fallback nativo Rust apenas quando não há páginas nem evidência de datacenter
+  if (lowerPages.length === 0 && !isDatacenter && nativeCore && typeof nativeCore.classifyClient === 'function') {
     const nativeClassification = nativeCore.classifyClient(ip, stat);
     if (nativeClassification) {
       return nativeClassification;
     }
   }
 
-  // 8. Varredura simples / ping raso
-  if (pages.length <= 2 && (pages.includes('/') || pages.includes('/robots.txt') || pages.includes('/favicon.ico') || pages.includes('/ads.txt'))) {
-    return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Varredura Web (Scanner)' };
+  // 11. Fallback final
+  if (isDatacenter) {
+    return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Scraper (Datacenter)' };
   }
-
-  // 9. Datacenter ou downloads repetidos sem sinais de navegador real
-  if (isDatacenter || (pages.length >= 3 && !isResidentialIpv6)) {
-    return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Scraper / Bot Automático' };
+  if (lowerPages.length > 0 && !hasHtmlPage && !hasJsRuntimeApi) {
+    return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Scraper de Assets' };
   }
-
   return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Robô Automático' };
 }
 
@@ -1704,6 +1894,10 @@ function captureHttpRequest({ req, res, statusCode, durationMs, pathname, fullUr
           city: resolvedGeo.city || '',
           isp: resolvedGeo.isp || ''
         };
+        if (analyticsData.ipStats[clientIp] && !analyticsData.ipStats[clientIp].geo) {
+          analyticsData.ipStats[clientIp].geo = resolvedGeo;
+          queueSaveAnalytics();
+        }
       }
     }).catch(() => {});
   }
@@ -1946,8 +2140,11 @@ function calculateAcceptanceAndEvolutionMetrics() {
 
     const lastSeenMs = stat.lastSeen ? new Date(stat.lastSeen).getTime() : 0;
     const isOnline = (Date.now() - lastSeenMs) <= (5 * 60 * 1000); // Visto nos últimos 5 minutos
-    const clientClass = classifyClient(ip, stat);
     const resolvedGeo = stat.geo || geoCache[ip] || null;
+    if (!stat.geo && resolvedGeo) {
+      stat.geo = resolvedGeo;
+    }
+    const clientClass = classifyClient(ip, stat);
 
     if (!isLocal && stat.clientHostname === undefined && !(resolvedGeo && resolvedGeo.reverse)) {
       resolveClientHostname(ip).catch(() => {});
@@ -2070,5 +2267,7 @@ module.exports = {
   classifyVisitorClient,
   hasRealBrowserHeaders,
   isInteractiveProductPath,
+  isJsRuntimeApiPath,
+  isBrowserSubresourcePath,
   nativeCore
 };
