@@ -11,7 +11,11 @@
     return;
   }
 
-  var hasServiceWorker = (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker);
+  var isHttpOrigin = (typeof window !== 'undefined' && window.location
+    && (window.location.protocol === 'http:' || window.location.protocol === 'https:'));
+  var hasServiceWorker = Boolean(
+    isHttpOrigin && typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker
+  );
 
   function getApiBaseUrl() {
     try {
@@ -39,7 +43,7 @@
           document.body.appendChild(el);
         } else {
           document.addEventListener('DOMContentLoaded', function () {
-            if (!document.getElementById(id)) document.body.appendChild(el);
+            if (document.body && !document.getElementById(id)) document.body.appendChild(el);
           });
         }
       }
@@ -72,8 +76,14 @@
   function showClickableUpdateBanner(serverVer) {
     try {
       var id = 'pl-update-ready-pill';
-      if (document.getElementById(id)) return;
       var shortVer = String(serverVer || '').replace(/^2026\.\d{2}\.\d{2}-/, '');
+      var bannerText = '⚡ Nova versão ' + shortVer + ' disponível • Toque para atualizar';
+      var existing = document.getElementById(id);
+      if (existing) {
+        if (existing.firstChild) existing.firstChild.textContent = bannerText;
+        else existing.textContent = bannerText;
+        return;
+      }
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.id = id;
@@ -84,7 +94,7 @@
         + 'z-index:9999999;display:inline-flex;align-items:center;gap:8px;white-space:nowrap;'
         + 'font-family:Outfit,system-ui,sans-serif;';
       var label = document.createElement('span');
-      label.textContent = '⚡ Nova versão ' + shortVer + ' disponível • Toque para atualizar';
+      label.textContent = bannerText;
       btn.appendChild(label);
       btn.addEventListener('click', function () {
         try { if (btn.parentNode) btn.parentNode.removeChild(btn); } catch (e) {}
@@ -99,18 +109,38 @@
   }
 
   var lastVerCheckMs = 0;
+  var inFlightVersionCheck = null;
 
   // Consulta a versão do servidor (sem nunca recarregar automaticamente enquanto o usuário usa o app)
   function checkServerVersion(force) {
+    if (inFlightVersionCheck) return inFlightVersionCheck;
     var now = Date.now();
-    if (!force && now - lastVerCheckMs < 15000) return Promise.resolve(null);
+    if (!force && lastVerCheckMs > 0 && now - lastVerCheckMs < 15000) return Promise.resolve(null);
     lastVerCheckMs = now;
-    return fetch(getApiBaseUrl() + '/api/session-info?_pl_upd=' + now, { cache: 'no-store' })
+    var timeoutMs = (typeof window !== 'undefined' && Number(window.__pplUpdateCheckTimeoutMs) > 0)
+      ? Number(window.__pplUpdateCheckTimeoutMs)
+      : 8000;
+    var abortCtrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var abortTimer = abortCtrl ? setTimeout(function () {
+      try { abortCtrl.abort(); } catch (e) {}
+    }, timeoutMs) : null;
+    var clearTimer = function () {
+      if (abortTimer) {
+        clearTimeout(abortTimer);
+        abortTimer = null;
+      }
+      inFlightVersionCheck = null;
+    };
+    var fetchOpts = { cache: 'no-store' };
+    if (abortCtrl) fetchOpts.signal = abortCtrl.signal;
+
+    inFlightVersionCheck = fetch(getApiBaseUrl() + '/api/session-info?_pl_upd=' + now, fetchOpts)
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
       .then(function (data) {
+        clearTimer();
         if (!data || !data.serverVersion) return null;
         var serverVer = String(data.serverVersion).trim();
         var prevVer = '';
@@ -129,11 +159,20 @@
             } catch (e) {}
           }
         } else {
+          try {
+            var stalePill = document.getElementById('pl-update-ready-pill');
+            if (stalePill && stalePill.parentNode) stalePill.parentNode.removeChild(stalePill);
+          } catch (e) {}
           try { localStorage.setItem('pl_app_version', serverVer); } catch (e) {}
         }
         return serverVer;
       })
-      .catch(function () { return null; });
+      .catch(function () {
+        clearTimer();
+        lastVerCheckMs = 0;
+        return null;
+      });
+    return inFlightVersionCheck;
   }
 
   // Registra o Service Worker normalmente (quando suportado) e dispara verificação de nova versão
@@ -175,18 +214,36 @@
     return new Promise(function (resolve) {
       var reloaded = false;
       var fallbackTimer = null;
+      var postSkipTimer = null;
+      var activeReg = null;
+      var onUpdateFound = null;
 
       function onControllerChange() {
         finishReload();
       }
 
+      function schedulePostSkipReload() {
+        if (reloaded || postSkipTimer) return;
+        postSkipTimer = setTimeout(finishReload, 900);
+      }
+
       function finishReload() {
         if (reloaded) return;
         reloaded = true;
+        isUpdating = false;
         if (fallbackTimer) {
           clearTimeout(fallbackTimer);
           fallbackTimer = null;
         }
+        if (postSkipTimer) {
+          clearTimeout(postSkipTimer);
+          postSkipTimer = null;
+        }
+        if (activeReg && onUpdateFound && typeof activeReg.removeEventListener === 'function') {
+          try { activeReg.removeEventListener('updatefound', onUpdateFound); } catch (e) {}
+        }
+        activeReg = null;
+        onUpdateFound = null;
         if (hasServiceWorker && typeof navigator.serviceWorker.removeEventListener === 'function') {
           try { navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange); } catch (e) {}
         }
@@ -205,18 +262,33 @@
         navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
       }
 
+      var sentSkipWaiting = false;
+
       function activateWorker(worker) {
         if (!worker) return false;
         try {
+          if (worker._pplSkipSent) return true;
           if (worker.state === 'installed' && typeof worker.postMessage === 'function') {
+            worker._pplSkipSent = true;
+            sentSkipWaiting = true;
             worker.postMessage({ type: 'SKIP_WAITING' });
             return true;
           }
           if (typeof worker.addEventListener === 'function') {
+            if (worker._pplActivationBound) return true;
+            worker._pplActivationBound = true;
             var onState = function () {
               if (worker.state === 'installed' && typeof worker.postMessage === 'function') {
                 try { worker.removeEventListener('statechange', onState); } catch (e) {}
-                worker.postMessage({ type: 'SKIP_WAITING' });
+                if (!worker._pplSkipSent) {
+                  worker._pplSkipSent = true;
+                  sentSkipWaiting = true;
+                  worker.postMessage({ type: 'SKIP_WAITING' });
+                  schedulePostSkipReload();
+                }
+              } else if (worker.state === 'activated' || worker.state === 'redundant') {
+                try { worker.removeEventListener('statechange', onState); } catch (e) {}
+                finishReload();
               }
             };
             worker.addEventListener('statechange', onState);
@@ -230,9 +302,11 @@
         if (!reg) return false;
         var waitingActivated = false;
         if (typeof reg.addEventListener === 'function') {
-          reg.addEventListener('updatefound', function () {
+          activeReg = reg;
+          onUpdateFound = function () {
             if (reg.installing) waitingActivated = activateWorker(reg.installing) || waitingActivated;
-          });
+          };
+          reg.addEventListener('updatefound', onUpdateFound);
         }
         if (typeof reg.update !== 'function') {
           if (reg.waiting) waitingActivated = activateWorker(reg.waiting) || waitingActivated;
@@ -254,8 +328,8 @@
         var hasPendingActivation = Boolean(results && results[1]);
         if (!hasPendingActivation) {
           finishReload();
-        } else {
-          setTimeout(finishReload, 900);
+        } else if (sentSkipWaiting) {
+          schedulePostSkipReload();
         }
       }).catch(finishReload);
     });

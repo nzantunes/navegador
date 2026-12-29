@@ -197,3 +197,85 @@ test('chatDjPapaleguas nao desperdiça CPU com callOpenAi em pedido direto valid
   assert.equal(chatOnly.playMusic, false);
   assert.equal(calls.openAi, 1, 'Deve acionar LLM sob demanda apenas quando não é busca musical direta');
 });
+
+test('searchRequestedMusic e tracksFromStylePlaylists descartam playlists de outros generos', async () => {
+  const playlistTracks = {
+    1: [{ id: 1, title: 'Watch Out', artist: 'Alex Gaudino', duration: 177, rank: 800000 }],
+    2: [{ id: 2, title: 'Brigas', artist: 'Banda Líbanos', duration: 210, rank: 700000 }],
+    3: [{ id: 3, title: 'Irmão da Lua', artist: 'Zezé Di Camargo & Luciano', duration: 220, rank: 690000 }],
+    4: [{ id: 4, title: 'Cheia de Manias', artist: 'Raça Negra', duration: 205, rank: 900000 }],
+    5: [{ id: 5, title: 'Rhythm of the Night', artist: 'Corona', duration: 264, rank: 880000 }],
+    6: [{ id: 6, title: 'Action', artist: 'Sean Paul', duration: 215, rank: 650000 }]
+  };
+
+  const { ctx, calls } = buildDjHarness({
+    searchDeezerPlaylists: async (q) => {
+      const low = String(q || '').toLowerCase();
+      if (low.includes('melhores')) {
+        return {
+          success: true,
+          results: [
+            { id: 1, title: 'DANCE ANTIGOS AS MELHORES', nb_tracks: 40 },
+            { id: 2, title: 'Forró das Antigas', nb_tracks: 50 },
+            { id: 3, title: 'Top Sertanejo Antigo - Melhores', nb_tracks: 99 },
+            { id: 4, title: 'Pagode Anos 90', nb_tracks: 80 },
+            { id: 6, title: 'Dancehall Hits', nb_tracks: 60 }
+          ]
+        };
+      }
+      if (low.includes('dance')) {
+        return {
+          success: true,
+          results: [
+            { id: 5, title: 'Dance antigos', nb_tracks: 156 },
+            { id: 2, title: 'Forró das Antigas', nb_tracks: 50 }
+          ]
+        };
+      }
+      return { success: true, results: [] };
+    },
+    getDeezerPlaylistTracks: async (id) => ({ success: true, tracks: playlistTracks[id] || [] })
+  });
+
+  // 1. Word-boundary em styleKeysMatchTitle: "dance" não casa "dancehall", "pop" não casa "kpop", "rap" não casa "trap"
+  assert.equal(ctx.styleKeysMatchTitle('DANCE ANTIGOS AS MELHORES', ['dance']), true);
+  assert.equal(ctx.styleKeysMatchTitle('Dancehall Hits', ['dance']), false);
+  assert.equal(ctx.styleKeysMatchTitle('Top KPop 2026', ['pop']), false);
+  assert.equal(ctx.styleKeysMatchTitle('Trap Brasil', ['rap']), false);
+
+  // 2. Pedido "as melhores dance antigos" deve ignorar Forró, Sertanejo, Pagode e Dancehall
+  const tracks = await ctx.searchRequestedMusic(['as melhores dance antigos'], 10);
+  assert.deepEqual(
+    Array.from(tracks, (t) => t.title).sort(),
+    ['Rhythm of the Night', 'Watch Out']
+  );
+  assert.equal(calls.getDeezerPlaylistTracks.includes(2), false, 'Não deve buscar faixas de Forró das Antigas');
+  assert.equal(calls.getDeezerPlaylistTracks.includes(3), false, 'Não deve buscar faixas de Sertanejo Antigo');
+  assert.equal(calls.getDeezerPlaylistTracks.includes(4), false, 'Não deve buscar faixas de Pagode Anos 90');
+  assert.equal(calls.getDeezerPlaylistTracks.includes(6), false, 'Não deve buscar faixas de Dancehall');
+
+  // 3. tracksFromStylePlaylists não pode cair em fallback cego com playlists de outro gênero
+  const badGenreBox = buildDjHarness({
+    searchDeezerPlaylists: async () => ({
+      success: true,
+      results: [{ id: 2, title: 'Forró das Antigas', nb_tracks: 50 }]
+    }),
+    getDeezerPlaylistTracks: async (id) => ({ success: true, tracks: playlistTracks[id] || [] })
+  });
+  const wrongOnly = await badGenreBox.ctx.tracksFromStylePlaylists(
+    { label: 'dance', playlistQuery: 'dance hits', playlistKeys: ['dance'] },
+    10
+  );
+  assert.equal(wrongOnly.length, 0);
+  assert.equal(badGenreBox.calls.getDeezerPlaylistTracks.length, 0);
+
+  // 4. Quando combina gênero musical + década ("rock anos 80"), exige o gênero musical no título (não aceita só "anos 80")
+  assert.equal(
+    ctx.playlistMatchesGenres('anos 80', [{ label: 'anos 80', keys: ['anos 80'] }, { label: 'rock', keys: ['rock'] }]),
+    false
+  );
+  assert.equal(
+    ctx.playlistMatchesGenres('Rock Anos 80', [{ label: 'anos 80', keys: ['anos 80'] }, { label: 'rock', keys: ['rock'] }]),
+    true
+  );
+});

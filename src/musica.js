@@ -59,74 +59,117 @@ const CLIENT_ID = (() => {
   return id;
 })();
 
+function getMusicLocaleRequestParams() {
+  let rawCountry = 'AUTO';
+  try {
+    rawCountry = localStorage.getItem('papaleguas_music_country') || localStorage.getItem('papaleguas_selected_country') || 'AUTO';
+  } catch (e) { swallowed(e, 'musica:locale'); }
+  const country = (rawCountry && /^[A-Z]{2}$/i.test(rawCountry) && rawCountry.toUpperCase() !== 'AUTO')
+    ? rawCountry.toUpperCase()
+    : 'AUTO';
+  const lang = (window.__pplUiLang && window.__pplUiLang !== 'pt')
+    ? window.__pplUiLang
+    : ((typeof navigator !== 'undefined' && (navigator.language || (navigator.languages && navigator.languages[0]))) || 'pt-BR');
+  const forceLang = (window.__pplUiLangForced && window.__pplUiLang) ? window.__pplUiLang : '';
+  return { country, lang, forceLang };
+}
+
+async function fetchMusicJson(url, options = {}, timeoutMs = 15000, buildFallback = null) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timer = null;
+  if (controller && timeoutMs > 0) {
+    timer = setTimeout(() => {
+      try { controller.abort(); } catch (e) {}
+    }, timeoutMs);
+  }
+  try {
+    const mergedHeaders = Object.assign({ 'X-Client-Id': CLIENT_ID }, (options && options.headers) || {});
+    const fetchOpts = Object.assign({}, options, { headers: mergedHeaders });
+    if (controller) fetchOpts.signal = controller.signal;
+    const res = await fetch(url, fetchOpts);
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok) {
+      if (data && typeof data === 'object' && data.success === false) return data;
+      return typeof buildFallback === 'function'
+        ? buildFallback(false, new Error('http_' + res.status))
+        : { success: false };
+    }
+    return (data && typeof data === 'object')
+      ? data
+      : (typeof buildFallback === 'function' ? buildFallback(false, new Error('invalid_json')) : { success: false });
+  } catch (e) {
+    const isTimeout = Boolean(e && (e.name === 'AbortError' || /abort/i.test(String(e.message || ''))));
+    return typeof buildFallback === 'function' ? buildFallback(isTimeout, e) : { success: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function getDjErrorReply(langCode, isTimeout) {
+  const l = String(langCode || 'pt').toLowerCase().slice(0, 2);
+  if (isTimeout) {
+    if (l === 'es') return 'El DJ tardó demasiado en responder. Inténtalo de nuevo.';
+    if (l === 'en') return 'DJ request timed out. Please try again.';
+    return 'O DJ demorou para responder. Tente novamente.';
+  }
+  if (l === 'es') return 'Error de conexión con el DJ.';
+  if (l === 'en') return 'Connection error.';
+  return 'Erro de conexão com o DJ. Tente novamente.';
+}
+
 // Polyfill de torBrowserAPI para funcionamento pleno no celular (mobile web / iframe)
 if (!window.torBrowserAPI) {
   window.torBrowserAPI = {
     isElectron: false,
-    searchMusic: async (query, limit = 30, index = 0) => {
-      try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(query)}&limit=${limit}&index=${index}&clientId=${encodeURIComponent(CLIENT_ID)}`, {
-          headers: { 'X-Client-Id': CLIENT_ID }
-        });
-        return await res.json();
-      } catch (e) { return { success: false, results: [] }; }
+    searchMusic: (query, limit = 30, index = 0) => fetchMusicJson(
+      `/api/search?q=${encodeURIComponent(query)}&limit=${limit}&index=${index}&clientId=${encodeURIComponent(CLIENT_ID)}`,
+      {},
+      15000,
+      () => ({ success: false, results: [] })
+    ),
+    searchPlaylists: (query) => {
+      const { country, forceLang } = getMusicLocaleRequestParams();
+      const forced = forceLang ? ('&ui_lang=' + encodeURIComponent(forceLang)) : '';
+      return fetchMusicJson(
+        `/api/playlists?q=${encodeURIComponent(query || '')}&country=${encodeURIComponent(country)}${forced}&clientId=${encodeURIComponent(CLIENT_ID)}`,
+        {},
+        15000,
+        () => ({ success: false, results: [] })
+      );
     },
-    searchPlaylists: async (query) => {
-      try {
-        const rawCountry = localStorage.getItem('papaleguas_music_country') || localStorage.getItem('papaleguas_selected_country') || 'AUTO';
-        const country = (rawCountry && /^[A-Z]{2}$/i.test(rawCountry) && rawCountry.toUpperCase() !== 'AUTO') ? rawCountry.toUpperCase() : 'AUTO';
-        const forced = (window.__pplUiLangForced && window.__pplUiLang) ? ('&ui_lang=' + encodeURIComponent(window.__pplUiLang)) : '';
-        const res = await fetch(`/api/playlists?q=${encodeURIComponent(query || '')}&country=${encodeURIComponent(country)}${forced}&clientId=${encodeURIComponent(CLIENT_ID)}`, {
-          headers: { 'X-Client-Id': CLIENT_ID }
-        });
-        return await res.json();
-      } catch (e) { return { success: false, results: [] }; }
-    },
-    searchAll: async (query) => {
-      try {
-        const res = await fetch(`/api/all?q=${encodeURIComponent(query)}&clientId=${encodeURIComponent(CLIENT_ID)}`, {
-          headers: { 'X-Client-Id': CLIENT_ID }
-        });
-        return await res.json();
-      } catch (e) { return { success: false, results: [] }; }
-    },
-    getPlaylistTracks: async (playlistId) => {
-      try {
-        const res = await fetch(`/api/playlist-tracks?id=${encodeURIComponent(playlistId)}&clientId=${encodeURIComponent(CLIENT_ID)}`, {
-          headers: { 'X-Client-Id': CLIENT_ID }
-        });
-        return await res.json();
-      } catch (e) { return { success: false, tracks: [] }; }
-    },
-    getAiMusicRecommendations: async (query, category, excludeTitles) => {
-      try {
-        const rawCountry = localStorage.getItem('papaleguas_music_country') || localStorage.getItem('papaleguas_selected_country') || 'AUTO';
-        const country = (rawCountry && /^[A-Z]{2}$/i.test(rawCountry) && rawCountry.toUpperCase() !== 'AUTO') ? rawCountry.toUpperCase() : 'AUTO';
-        const lang = (window.__pplUiLang && window.__pplUiLang !== 'pt') ? window.__pplUiLang : ((navigator && (navigator.language || (navigator.languages && navigator.languages[0]))) || 'pt-BR');
-        const forceLang = (window.__pplUiLangForced && window.__pplUiLang) ? window.__pplUiLang : '';
-        const res = await fetch('/api/recommendations', {
+    searchAll: (query) => fetchMusicJson(
+      `/api/all?q=${encodeURIComponent(query)}&clientId=${encodeURIComponent(CLIENT_ID)}`,
+      {},
+      15000,
+      () => ({ success: false, results: [] })
+    ),
+    getPlaylistTracks: (playlistId) => fetchMusicJson(
+      `/api/playlist-tracks?id=${encodeURIComponent(playlistId)}&clientId=${encodeURIComponent(CLIENT_ID)}`,
+      {},
+      15000,
+      () => ({ success: false, tracks: [] })
+    ),
+    getAiMusicRecommendations: (query, category, excludeTitles) => {
+      const { country, lang, forceLang } = getMusicLocaleRequestParams();
+      return fetchMusicJson(
+        '/api/recommendations',
+        {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Client-Id': CLIENT_ID
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ query, category, excludeTitles, clientId: CLIENT_ID, country, lang, forceLang })
-        });
-        return await res.json();
-      } catch (e) { return { success: false, results: [] }; }
+        },
+        25000,
+        () => ({ success: false, results: [] })
+      );
     },
-    chatDjPapaleguas: async (userMessage, history, excludeTitles, trackCount, mixGenres) => {
-      try {
-        const rawCountry = localStorage.getItem('papaleguas_music_country') || localStorage.getItem('papaleguas_selected_country') || 'AUTO';
-        const country = (rawCountry && /^[A-Z]{2}$/i.test(rawCountry) && rawCountry.toUpperCase() !== 'AUTO') ? rawCountry.toUpperCase() : 'AUTO';
-        const lang = (window.__pplUiLang && window.__pplUiLang !== 'pt') ? window.__pplUiLang : ((navigator && (navigator.language || (navigator.languages && navigator.languages[0]))) || 'pt-BR');
-        const forceLang = (window.__pplUiLangForced && window.__pplUiLang) ? window.__pplUiLang : '';
-        const res = await fetch('/api/dj-chat', {
+    chatDjPapaleguas: (userMessage, history, excludeTitles, trackCount, mixGenres) => {
+      const { country, lang, forceLang } = getMusicLocaleRequestParams();
+      return fetchMusicJson(
+        '/api/dj-chat',
+        {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Client-Id': CLIENT_ID
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             userMessage,
             history,
@@ -138,23 +181,21 @@ if (!window.torBrowserAPI) {
             lang,
             forceLang
           })
-        });
-        return await res.json();
-      } catch (e) { return { success: false, reply: 'Connection error.', results: [] }; }
+        },
+        25000,
+        (isTimeout) => ({ success: false, reply: getDjErrorReply(lang, isTimeout), results: [] })
+      );
     },
-    getFullAudioStream: async ({ title, artist }) => {
-      try {
-        const res = await fetch('/api/audio-stream', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Client-Id': CLIENT_ID
-          },
-          body: JSON.stringify({ title, artist, clientId: CLIENT_ID })
-        });
-        return await res.json();
-      } catch (e) { return { success: false }; }
-    }
+    getFullAudioStream: ({ title, artist }) => fetchMusicJson(
+      '/api/audio-stream',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, artist, clientId: CLIENT_ID })
+      },
+      30000,
+      () => ({ success: false })
+    )
   };
 }
 
@@ -297,7 +338,12 @@ function stopStandbyDeckImmediately() {
     clearInterval(musicFadeInterval);
     musicFadeInterval = null;
   }
+  if (musicPreFadeInterval) {
+    clearInterval(musicPreFadeInterval);
+    musicPreFadeInterval = null;
+  }
   isCrossfading = false;
+  crossfadePending = false;
   const standby = getStandbyMusicDeck();
   if (standby && standby !== spotifyPreviewAudio) {
     try { standby.pause(); } catch (e) {}
@@ -369,7 +415,7 @@ function startMusicAutoLevelLoop() {
     if (!musicEqReady || !musicEqCtx || !musicPreAnalyser || !musicAutoLevelGain) return;
     if (musicEqCtx.state !== 'running') return;
     if (!musicMasterState.normalize) return;
-    if (!spotifyPreviewAudio || spotifyPreviewAudio.paused || isCrossfading) return;
+    if (!spotifyPreviewAudio || spotifyPreviewAudio.paused || isCrossfading || crossfadePending) return;
     if (!musicRmsBuffer) musicRmsBuffer = new Float32Array(musicPreAnalyser.fftSize);
     musicPreAnalyser.getFloatTimeDomainData(musicRmsBuffer);
     let sumSq = 0;
@@ -400,14 +446,37 @@ function startMusicAutoLevelLoop() {
   }, 120);
 }
 
-function runEqualPowerCrossfade(outgoingDeck, incomingDeck, durationSec, onComplete) {
+function getDeckOutputLevel(deck) {
+  if (!deck) return 1.0;
+  if (musicEqReady && musicEqCtx && musicDeckGainMap.has(deck)) {
+    const val = Number(musicDeckGainMap.get(deck).gain.value);
+    if (Number.isFinite(val)) return Math.max(0, Math.min(1, val));
+  }
+  const v = Number(deck.volume);
+  return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1.0;
+}
+
+function getDeckRemainingSeconds(deck) {
+  if (!deck) return Infinity;
+  const d = Number(deck.duration);
+  const c = Number(deck.currentTime) || 0;
+  if (Number.isFinite(d) && d > 0) return Math.max(0, d - c);
+  return Infinity;
+}
+
+function runEqualPowerCrossfade(outgoingDeck, incomingDeck, durationSec, onComplete, startOutLevel = null) {
   if (musicFadeInterval) {
     clearInterval(musicFadeInterval);
     musicFadeInterval = null;
   }
+  if (musicPreFadeInterval) {
+    clearInterval(musicPreFadeInterval);
+    musicPreFadeInterval = null;
+  }
   const durMs = Math.max(200, Math.round((Number(durationSec) || 0) * 1000));
   if (!outgoingDeck || outgoingDeck === incomingDeck || durMs <= 200) {
     isCrossfading = false;
+    crossfadePending = false;
     setDeckOutputLevel(incomingDeck, 1.0);
     if (outgoingDeck && outgoingDeck !== incomingDeck) {
       try { outgoingDeck.pause(); } catch (e) {}
@@ -418,10 +487,18 @@ function runEqualPowerCrossfade(outgoingDeck, incomingDeck, durationSec, onCompl
   }
 
   isCrossfading = true;
+  crossfadePending = false;
+  const outStart = (startOutLevel !== null && Number.isFinite(Number(startOutLevel)))
+    ? Math.max(0.05, Math.min(1.0, Number(startOutLevel)))
+    : Math.max(0.05, getDeckOutputLevel(outgoingDeck));
   const startMs = Date.now();
   const outNode = musicEqReady && musicEqCtx && musicEqCtx.state === 'running' ? musicDeckGainMap.get(outgoingDeck) : null;
   const inNode = musicEqReady && musicEqCtx && musicEqCtx.state === 'running' ? musicDeckGainMap.get(incomingDeck) : null;
   let usingAudioCurve = false;
+
+  // Curva perceptiva nítida: a música atual baixa gradualmente nos últimos 5s enquanto a próxima sobe suavemente
+  const fadeOutCurveAt = (t) => outStart * Math.pow(Math.max(0, 1 - t), 1.35);
+  const fadeInCurveAt = (t) => Math.pow(Math.max(0, t), 1.15);
 
   if (outNode && inNode) {
     try {
@@ -430,8 +507,8 @@ function runEqualPowerCrossfade(outgoingDeck, incomingDeck, durationSec, onCompl
       const inCurve = new Float32Array(steps);
       for (let i = 0; i < steps; i++) {
         const t = i / (steps - 1);
-        outCurve[i] = Math.cos(t * Math.PI * 0.5);
-        inCurve[i] = Math.sin(t * Math.PI * 0.5);
+        outCurve[i] = fadeOutCurveAt(t);
+        inCurve[i] = fadeInCurveAt(t);
       }
       const now = musicEqCtx.currentTime;
       const durSec = durMs / 1000;
@@ -449,22 +526,21 @@ function runEqualPowerCrossfade(outgoingDeck, incomingDeck, durationSec, onCompl
 
   if (!usingAudioCurve) {
     setDeckOutputLevel(incomingDeck, 0.01);
-    setDeckOutputLevel(outgoingDeck, 1.0);
+    setDeckOutputLevel(outgoingDeck, outStart);
   }
 
   musicFadeInterval = setInterval(() => {
     const elapsed = Date.now() - startMs;
     const p = Math.min(1, Math.max(0, elapsed / durMs));
     if (!usingAudioCurve) {
-      const outGain = Math.cos(p * Math.PI * 0.5);
-      const inGain = Math.sin(p * Math.PI * 0.5);
-      setDeckOutputLevel(outgoingDeck, outGain);
-      setDeckOutputLevel(incomingDeck, inGain);
+      setDeckOutputLevel(outgoingDeck, fadeOutCurveAt(p));
+      setDeckOutputLevel(incomingDeck, fadeInCurveAt(p));
     }
     if (p >= 1) {
       clearInterval(musicFadeInterval);
       musicFadeInterval = null;
       isCrossfading = false;
+      crossfadePending = false;
       setDeckOutputLevel(incomingDeck, 1.0);
       setDeckOutputLevel(outgoingDeck, 0);
       try {
@@ -925,7 +1001,11 @@ let currentTrackIndex = 0;
 let isShuffle = false;
 let isRepeat = false;
 let isCrossfading = false;
+let crossfadePending = false;
 let musicFadeInterval = null;
+let musicPreFadeInterval = null;
+let plannedAutoNextIndex = -1;
+let plannedAutoNextSessionId = -1;
 let currentPlaybackSessionId = 0;
 
 // Estado de Paginação e Rolagem Infinita por Gênero
@@ -1154,6 +1234,18 @@ function buildFreshTrackStreamUrl(track, isRetry) {
   return resolveMediaUrl(raw);
 }
 
+/**
+ * Indica se a abertura do stream de áudio está travada (readyState < 2),
+ * respeitando pausa intencional, espera por gesto de autoplay e troca de sessão.
+ */
+function shouldTriggerStreamOpenWatchdog(audioEl, awaitingUserGesture, isIntentionallyPaused, sessionId, activeSessionId) {
+  if (!audioEl || sessionId !== activeSessionId) return false;
+  if (isIntentionallyPaused || awaitingUserGesture) return false;
+  if (audioEl.ended) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  return Number(audioEl.readyState || 0) < 2;
+}
+
 let consecutiveTrackErrorCount = 0;
 
 function resolveMediaSessionArtwork(rawCover) {
@@ -1226,6 +1318,22 @@ function updateMediaSession(track, isPlaying) {
   }
 }
 
+function setHeroArtistStatus(prefix, artist) {
+  if (!spHeroSub) return;
+  const text = artist ? `${prefix} • ${artist}` : prefix;
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    const span = document.createElement('span');
+    span.textContent = text;
+    if (typeof spHeroSub.replaceChildren === 'function') spHeroSub.replaceChildren(span);
+    else {
+      spHeroSub.textContent = '';
+      spHeroSub.appendChild(span);
+    }
+  } else {
+    spHeroSub.textContent = text;
+  }
+}
+
 function updateBottomPlayerState(isPlaying) {
   const actList = window.playingTracksList || currentTracksList;
     const track = actList && actList[currentTrackIndex];
@@ -1246,9 +1354,7 @@ function updateBottomPlayerState(isPlaying) {
     }
   }
   if (spHeroSub && track) {
-    spHeroSub.innerHTML = isPlaying 
-      ? `<span>▶ Tocando agora • ${track.artist || ''}</span>`
-      : `<span>⏸ Pausado • ${track.artist || ''}</span>`;
+    setHeroArtistStatus(isPlaying ? '▶ Tocando agora' : '⏸ Pausado', track.artist || '');
   }
   if (spBottomPlayer) {
     if (isPlaying) {
@@ -1288,7 +1394,9 @@ async function playTrackAtIndex(index, fromUserClick = true, transitionOpts = nu
     if (isRepeat || isCurrentPlaylistFavorite) {
       index = 0;
     } else {
+      const preFetchSession = currentPlaybackSessionId;
       const moreTracks = await fetchMoreAiRecommendations(window.playingPlaylistName || currentInfiniteQuery);
+      if (preFetchSession !== currentPlaybackSessionId || window.isUserIntentionallyPaused) return;
       actList = window.playingTracksList || currentTracksList;
       if (!moreTracks || moreTracks.length === 0 || index >= actList.length) {
         index = 0;
@@ -1303,12 +1411,12 @@ async function playTrackAtIndex(index, fromUserClick = true, transitionOpts = nu
   currentTrackIndex = index;
   const track = actList[currentTrackIndex];
   if (!track) return;
+  const key = offlineTrackKey(track);
   const sessionId = ++currentPlaybackSessionId;
 
   // Ativa cadeia de Masterização (Volume Alto + Normalizador Padrão + Limiter) já na 1ª faixa
   ensureMusicEq();
   resumeMusicEqContext();
-  resetAutoLevelForNewTrack();
 
   // Decide transição suave Dual-Deck (Crossfade real de 5s no fim da música, ou 1.1s suave em troca manual)
   const cfSettingSec = Math.max(0, Number(musicMasterState.crossfadeSec) || 0);
@@ -1324,26 +1432,58 @@ async function playTrackAtIndex(index, fromUserClick = true, transitionOpts = nu
   );
   let outgoingDeck = null;
   let fadeDurSec = 0;
+  let preFadeOutLevel = 1.0;
   if (canDualDeckFade) {
-    // Se já havia um crossfade anterior rodando (ex: cliques rápidos em "Próxima"), encerra o timer anterior antes de reutilizar o deck standby
+    // Se já havia um crossfade anterior rodando (ex: cliques rápidos em "Próxima"), encerra os timers anteriores antes de reutilizar o deck standby
     if (musicFadeInterval) {
       clearInterval(musicFadeInterval);
       musicFadeInterval = null;
-      isCrossfading = false;
     }
+    if (musicPreFadeInterval) {
+      clearInterval(musicPreFadeInterval);
+      musicPreFadeInterval = null;
+    }
+    isCrossfading = false;
+    crossfadePending = true;
     const nextDeck = getStandbyMusicDeck();
     if (nextDeck && nextDeck !== prevDeck && !nextDeck.paused) {
       try { nextDeck.pause(); } catch (e) {}
       setDeckOutputLevel(nextDeck, 0);
     }
     outgoingDeck = prevDeck;
-    setDeckOutputLevel(outgoingDeck, 1.0);
+    preFadeOutLevel = Math.max(0.1, getDeckOutputLevel(outgoingDeck));
+    setDeckOutputLevel(outgoingDeck, preFadeOutLevel);
     spotifyPreviewAudio = nextDeck;
     fadeDurSec = opts.fromAutoCrossfade
       ? Math.max(1.2, Math.min(cfSettingSec, Number(opts.fadeDurationSec) || cfSettingSec))
       : Math.min(1.15, Math.max(0.55, cfSettingSec * 0.28));
   } else {
-    stopStandbyDeckImmediately();
+    // Mesmo sem crossfade (faixa terminou em ended, pausada ou crossfade=0), promove o deck standby já pré-carregado para a faixa alvo
+    const standby = getStandbyMusicDeck();
+    const canPromoteStandby = Boolean(
+      standby
+      && standby !== prevDeck
+      && key
+      && standby.dataset.preloadedKey === key
+      && standby.src
+      && !standby.error
+      && (standby.readyState >= 2 || standby.networkState === 2)
+    );
+    if (canPromoteStandby) {
+      if (musicFadeInterval) { clearInterval(musicFadeInterval); musicFadeInterval = null; }
+      if (musicPreFadeInterval) { clearInterval(musicPreFadeInterval); musicPreFadeInterval = null; }
+      isCrossfading = false;
+      crossfadePending = false;
+      if (prevDeck) {
+        try { prevDeck.pause(); } catch (e) {}
+        setDeckOutputLevel(prevDeck, 0);
+      }
+      spotifyPreviewAudio = standby;
+      setDeckOutputLevel(spotifyPreviewAudio, 1.0);
+    } else {
+      stopStandbyDeckImmediately();
+    }
+    resetAutoLevelForNewTrack();
   }
 
   if (spMiniThumb) {
@@ -1388,7 +1528,7 @@ async function playTrackAtIndex(index, fromUserClick = true, transitionOpts = nu
   // Sincroniza o Mini Player de Destaque no topo da tela
   if (spHeroImg && track.cover) spHeroImg.src = track.cover;
   if (spHeroTitle && track.title) spHeroTitle.textContent = track.title;
-  if (spHeroSub && track.artist) spHeroSub.innerHTML = `<span>▶ Tocando agora • ${track.artist}</span>`;
+  if (spHeroSub && track.artist) setHeroArtistStatus('▶ Tocando agora', track.artist);
   if (spHeroPlayBtn) {
     spHeroPlayBtn.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
   }
@@ -1439,7 +1579,6 @@ async function playTrackAtIndex(index, fromUserClick = true, transitionOpts = nu
   };
 
   // 1. Tenta carregar URL de áudio offline do cache síncrono imediatamente (ou reaproveita deck já pré-bufferizado!)
-  const key = offlineTrackKey(track);
   const syncOffline = key && offlineUrlCache.get(key);
   const initialSrc = resolveMediaUrl(syncOffline || fullUrl);
   const deckAlreadyPreloaded = Boolean(
@@ -1461,37 +1600,69 @@ async function playTrackAtIndex(index, fromUserClick = true, transitionOpts = nu
 
   let crossfadeStartedForSession = false;
   let transitionWaiting = false;
+  const startOutgoingPreFade = () => {
+    if (!opts.fromAutoCrossfade || !outgoingDeck || musicPreFadeInterval || musicFadeInterval) return;
+    const startRemaining = getDeckRemainingSeconds(outgoingDeck);
+    const preWindow = Math.min(cfSettingSec, Math.max(1.2, Number.isFinite(startRemaining) ? startRemaining : fadeDurSec));
+    const t0 = Date.now();
+    const startLvl = Math.max(0.1, preFadeOutLevel);
+    musicPreFadeInterval = setInterval(() => {
+      if (sessionId !== currentPlaybackSessionId || crossfadeStartedForSession || outgoingDeck.paused || outgoingDeck.ended) {
+        clearInterval(musicPreFadeInterval);
+        musicPreFadeInterval = null;
+        return;
+      }
+      const p = Math.min(1, Math.max(0, (Date.now() - t0) / (preWindow * 1000)));
+      preFadeOutLevel = Math.max(0.05, startLvl * Math.pow(Math.max(0, 1 - p), 1.35));
+      setDeckOutputLevel(outgoingDeck, preFadeOutLevel);
+      if (p >= 1) {
+        clearInterval(musicPreFadeInterval);
+        musicPreFadeInterval = null;
+      }
+    }, 60);
+  };
   const startTransitionFadeIfNeeded = (force) => {
     if (crossfadeStartedForSession || sessionId !== currentPlaybackSessionId) return;
-    // Só inicia o fade quando a nova faixa realmente está tocando com buffer; senão a antiga some e o áudio "trava"
+    // Só inicia o fade-in da nova faixa quando ela realmente está tocando com buffer;
+    // enquanto isso, em crossfade automático a música antiga já começa a baixar suavemente!
     if (outgoingDeck && fadeDurSec > 0) {
       const inc = spotifyPreviewAudio;
-      const ready = !inc.paused && inc.readyState >= 3 && (inc.currentTime || 0) > 0.02;
+      const ready = !inc.paused && inc.readyState >= 2 && (inc.currentTime || 0) > 0.01;
       if (!ready) {
+        startOutgoingPreFade();
         const waitStart = Date.now();
         if (!transitionWaiting) {
           transitionWaiting = true;
           const iv = setInterval(() => {
             const stale = sessionId !== currentPlaybackSessionId;
-            const ok = !inc.paused && inc.readyState >= 3 && (inc.currentTime || 0) > 0.02;
+            const ok = !inc.paused && inc.readyState >= 2 && (inc.currentTime || 0) > 0.01;
             if (stale || ok || Date.now() - waitStart > 6000) {
               clearInterval(iv);
               transitionWaiting = false;
               if (!stale) startTransitionFadeIfNeeded(true);
             }
-          }, 80);
+          }, 50);
         }
         if (force !== true) return;
       }
     }
     crossfadeStartedForSession = true;
     if (outgoingDeck && fadeDurSec > 0) {
-      runEqualPowerCrossfade(outgoingDeck, spotifyPreviewAudio, fadeDurSec, () => {
-        if (sessionId === currentPlaybackSessionId) {
-          preloadNextTrackStream(currentTrackIndex + 1);
+      let effectiveFadeSec = fadeDurSec;
+      if (opts.fromAutoCrossfade) {
+        const remOut = getDeckRemainingSeconds(outgoingDeck);
+        if (Number.isFinite(remOut) && remOut > 0.2) {
+          effectiveFadeSec = Math.max(0.8, Math.min(fadeDurSec, remOut - 0.08));
         }
-      });
+      }
+      runEqualPowerCrossfade(outgoingDeck, spotifyPreviewAudio, effectiveFadeSec, () => {
+        if (sessionId === currentPlaybackSessionId) {
+          resetAutoLevelForNewTrack();
+          preloadNextTrackStream(pickNextTrackIndexForAutoTransition(true));
+        }
+      }, preFadeOutLevel);
     } else if (cfSettingSec > 0) {
+      crossfadePending = false;
       // Micro fade-in de 320ms na 1ª faixa para entrada macia sem estalo
       const targetDeck = spotifyPreviewAudio;
       const t0 = Date.now();
@@ -1506,17 +1677,21 @@ async function playTrackAtIndex(index, fromUserClick = true, transitionOpts = nu
         if (p >= 1) clearInterval(introIv);
       }, 30);
     } else {
+      crossfadePending = false;
       setDeckOutputLevel(spotifyPreviewAudio, 1.0);
     }
   };
 
+  let awaitingUserGesture = false;
   const scheduleAutoplayRetryOnGesture = () => {
+    awaitingUserGesture = true;
     const resumeOnNextGesture = () => {
       if (sessionId !== currentPlaybackSessionId || window.isUserIntentionallyPaused) return;
       if (typeof resumeMusicEqContext === 'function') resumeMusicEqContext();
       spotifyPreviewAudio.muted = false;
       spotifyPreviewAudio.play().then(() => {
         if (sessionId !== currentPlaybackSessionId) return;
+        awaitingUserGesture = false;
         startTransitionFadeIfNeeded();
         stopLoadingIfCurrent();
         updateBottomPlayerState(true);
@@ -1531,6 +1706,7 @@ async function playTrackAtIndex(index, fromUserClick = true, transitionOpts = nu
   if (p !== undefined) {
     p.then(() => {
       if (sessionId !== currentPlaybackSessionId) return;
+      awaitingUserGesture = false;
       startTransitionFadeIfNeeded();
       stopLoadingIfCurrent();
       updateBottomPlayerState(true);
@@ -1552,7 +1728,10 @@ async function playTrackAtIndex(index, fromUserClick = true, transitionOpts = nu
     // Em segundo plano o primeiro play() pode ter sido rejeitado; tenta de novo quando houver buffer
     if (spotifyPreviewAudio.paused && !window.isUserIntentionallyPaused) {
       spotifyPreviewAudio.play().then(() => {
-        if (sessionId === currentPlaybackSessionId) startTransitionFadeIfNeeded();
+        if (sessionId === currentPlaybackSessionId) {
+          awaitingUserGesture = false;
+          startTransitionFadeIfNeeded();
+        }
       }).catch((err) => {
         if (err && err.name === 'NotAllowedError') {
           updateBottomPlayerState(false);
@@ -1561,11 +1740,12 @@ async function playTrackAtIndex(index, fromUserClick = true, transitionOpts = nu
         }
       });
     } else {
+      awaitingUserGesture = false;
       startTransitionFadeIfNeeded();
     }
     stopLoadingIfCurrent();
     updateBottomPlayerState(!spotifyPreviewAudio.paused);
-    if (!isCrossfading) preloadNextTrackStream(currentTrackIndex + 1);
+    if (!isCrossfading && !crossfadePending) preloadNextTrackStream(pickNextTrackIndexForAutoTransition(true));
   };
 
   if (spotifyPreviewAudio.readyState >= 2) onReady();
@@ -1575,23 +1755,32 @@ async function playTrackAtIndex(index, fromUserClick = true, transitionOpts = nu
   // força nova resolução limpa e, se a faixa estiver indisponível, avança automaticamente para a próxima!
   if (!syncOffline) {
     setTimeout(() => {
-      if (sessionId !== currentPlaybackSessionId || window.isUserIntentionallyPaused) return;
-      if (spotifyPreviewAudio.readyState < 2 && spotifyPreviewAudio.paused) {
+      if (!shouldTriggerStreamOpenWatchdog(spotifyPreviewAudio, awaitingUserGesture, window.isUserIntentionallyPaused, sessionId, currentPlaybackSessionId)) {
+        return;
+      }
+      if (spotifyPreviewAudio._retriedForSession !== sessionId) {
         console.warn('[DJ AUDIO] Stream demorou na abertura; renovando stream completo sem prévia:', track.title);
         startMediaKeepAlive();
         spotifyPreviewAudio._retriedForSession = sessionId;
         spotifyPreviewAudio.src = buildFreshTrackStreamUrl(track, true);
         spotifyPreviewAudio.currentTime = 0;
         spotifyPreviewAudio.play().catch(() => {});
-        setTimeout(() => {
-          if (sessionId !== currentPlaybackSessionId || window.isUserIntentionallyPaused) return;
-          if (spotifyPreviewAudio.readyState < 2 && spotifyPreviewAudio.paused) {
-            console.warn('[DJ AUDIO] Faixa indisponível após renovação; avançando direto para a próxima música.');
-            startMediaKeepAlive();
-            playNextTrack();
-          }
-        }, 18000);
       }
+      setTimeout(() => {
+        if (!shouldTriggerStreamOpenWatchdog(spotifyPreviewAudio, awaitingUserGesture, window.isUserIntentionallyPaused, sessionId, currentPlaybackSessionId)) {
+          return;
+        }
+        consecutiveTrackErrorCount += 1;
+        const maxSkips = Math.max(3, Math.min(8, actList.length || 3));
+        if (actList.length > 1 && consecutiveTrackErrorCount <= maxSkips) {
+          console.warn('[DJ AUDIO] Faixa indisponível após renovação; avançando direto para a próxima música.');
+          startMediaKeepAlive();
+          playNextTrack();
+        } else {
+          stopMediaKeepAlive();
+          setMusicLoading(false);
+        }
+      }, 18000);
     }, 20000);
   }
 
@@ -1603,9 +1792,16 @@ async function playTrackAtIndex(index, fromUserClick = true, transitionOpts = nu
         // Só substitui a URL do player se for um Blob local (offline puro) ou se a URL atual falhou
         if (asyncOffline.startsWith('blob:') || !spotifyPreviewAudio.src || spotifyPreviewAudio.error) {
           const curTime = spotifyPreviewAudio.currentTime || 0;
-          spotifyPreviewAudio.src = asyncOffline;
-          spotifyPreviewAudio.currentTime = curTime;
-          spotifyPreviewAudio.play().catch(() => {});
+          const targetDeck = spotifyPreviewAudio;
+          targetDeck.src = asyncOffline;
+          if (curTime > 0.5) {
+            const restoreSeek = () => {
+              if (sessionId !== currentPlaybackSessionId || targetDeck !== spotifyPreviewAudio) return;
+              try { targetDeck.currentTime = curTime; } catch (e) {}
+            };
+            targetDeck.addEventListener('loadedmetadata', restoreSeek, { once: true });
+          }
+          targetDeck.play().catch(() => {});
         }
       }
     }).catch(() => {});
@@ -2810,20 +3006,31 @@ async function downloadPlaylistToDevice() {
 }
 
 // Pré-carrega em segundo plano a URL e o buffer da próxima música no Deck Standby (para crossfade 0ms!)
-function pickNextTrackIndexForAutoTransition() {
+function pickNextTrackIndexForAutoTransition(reusePlanned = false) {
   const actList = window.playingTracksList || currentTracksList;
   if (!actList || actList.length === 0) return -1;
+  if (reusePlanned && plannedAutoNextSessionId === currentPlaybackSessionId
+      && plannedAutoNextIndex >= 0 && plannedAutoNextIndex < actList.length
+      && isPlayableMusicTrack(actList[plannedAutoNextIndex])
+      && (actList.length <= 1 || plannedAutoNextIndex !== currentTrackIndex)) {
+    return plannedAutoNextIndex;
+  }
+  let chosen = -1;
   if (isShuffle) {
     const playable = [];
     for (let i = 0; i < actList.length; i++) {
       if (isPlayableMusicTrack(actList[i]) && (actList.length <= 1 || i !== currentTrackIndex)) playable.push(i);
     }
-    if (playable.length > 0) return playable[Math.floor(Math.random() * playable.length)];
+    if (playable.length > 0) chosen = playable[Math.floor(Math.random() * playable.length)];
   }
-  const nextIdx = findNextPlayableTrackIndex(actList, currentTrackIndex + 1, 1);
-  if (nextIdx >= 0 && nextIdx < actList.length) return nextIdx;
-  if (isRepeat || isCurrentPlaylistFavorite) return findNextPlayableTrackIndex(actList, 0, 1);
-  return -1;
+  if (chosen < 0) {
+    const nextIdx = findNextPlayableTrackIndex(actList, currentTrackIndex + 1, 1);
+    if (nextIdx >= 0 && nextIdx < actList.length) chosen = nextIdx;
+    else if (isRepeat || isCurrentPlaylistFavorite) chosen = findNextPlayableTrackIndex(actList, 0, 1);
+  }
+  plannedAutoNextIndex = chosen;
+  plannedAutoNextSessionId = currentPlaybackSessionId;
+  return chosen;
 }
 
 let lastStandbyPreloadToken = '';
@@ -2944,7 +3151,7 @@ if (btnSpPlayPause && spotifyPreviewAudio) {
     if (spotifyPreviewAudio.paused) {
       window.isUserIntentionallyPaused = false;
       resumeMusicEqContext();
-      spotifyPreviewAudio.play();
+      spotifyPreviewAudio.play().catch(() => {});
       updateBottomPlayerState(true);
     } else {
       window.isUserIntentionallyPaused = true;
@@ -2955,7 +3162,7 @@ if (btnSpPlayPause && spotifyPreviewAudio) {
   });
 
   function restoreFullMusicVolume() {
-    if (isCrossfading) return;
+    if (isCrossfading || crossfadePending) return;
     if (spotifyPreviewAudio) {
       setDeckOutputLevel(spotifyPreviewAudio, 1.0);
     }
@@ -2992,20 +3199,21 @@ if (btnSpPlayPause && spotifyPreviewAudio) {
       const realDur = getEffectiveDuration();
       const timeLeft = (realDur && isFinite(realDur) && realDur > 8) ? (realDur - cur) : Infinity;
 
-      // Garante pré-buffer da próxima faixa quando faltar <= 20s
-      if (timeLeft <= 60 && timeLeft > 0 && !isCrossfading && !isRepeat) {
-        preloadNextTrackStream(currentTrackIndex + 1);
+      // Garante pré-buffer da próxima faixa exata (inclusive no Shuffle) quando faltar <= 60s
+      if (timeLeft <= 60 && timeLeft > 0 && !isCrossfading && !crossfadePending && !isRepeat) {
+        const plannedIdx = pickNextTrackIndexForAutoTransition(true);
+        if (plannedIdx >= 0) preloadNextTrackStream(plannedIdx);
       }
 
-      // Dispara transição suave (Crossfade Dual-Deck Equal-Power) nos últimos N segundos — funciona mesmo com tela apagada!
+      // Dispara transição suave (Crossfade Dual-Deck) nos últimos N segundos (com folga de 0.4s para compensar intervalo do timeupdate!)
       const cfSec = Math.max(0, Number(musicMasterState.crossfadeSec) || 0);
-      if (cfSec > 0 && realDur > cfSec + 4 && timeLeft <= cfSec && timeLeft > 0.35 && !isCrossfading && !isRepeat && !window.isUserIntentionallyPaused) {
-        const nextIdx = pickNextTrackIndexForAutoTransition();
+      if (cfSec > 0 && realDur > cfSec + 4 && timeLeft <= (cfSec + 0.4) && timeLeft > 0.35 && !isCrossfading && !crossfadePending && !isRepeat && !window.isUserIntentionallyPaused) {
+        const nextIdx = pickNextTrackIndexForAutoTransition(true);
         if (nextIdx >= 0) {
           startMediaKeepAlive();
           playTrackAtIndex(nextIdx, false, {
             fromAutoCrossfade: true,
-            fadeDurationSec: Math.min(cfSec, Math.max(1.5, timeLeft - 0.15))
+            fadeDurationSec: Math.min(cfSec, Math.max(1.2, timeLeft))
           });
           return;
         }
@@ -3420,6 +3628,13 @@ async function playNextTrack() {
   let actList = window.playingTracksList || currentTracksList;
   if (!actList || actList.length === 0) return;
   if (isShuffle) {
+    if (typeof pickNextTrackIndexForAutoTransition === 'function') {
+      const plannedIdx = pickNextTrackIndexForAutoTransition(true);
+      if (plannedIdx >= 0 && plannedIdx < actList.length) {
+        playTrackAtIndex(plannedIdx, false);
+        return;
+      }
+    }
     const playableIndices = [];
     for (let i = 0; i < actList.length; i++) {
       if (isPlayableMusicTrack(actList[i]) && (actList.length <= 1 || i !== currentTrackIndex)) {
@@ -3443,7 +3658,9 @@ async function playNextTrack() {
       return;
     }
     const prevLen = actList.length;
+    const preFetchSession = currentPlaybackSessionId;
     const moreTracks = await fetchMoreAiRecommendations(window.playingPlaylistName || currentInfiniteQuery);
+    if (preFetchSession !== currentPlaybackSessionId || window.isUserIntentionallyPaused) return;
     actList = window.playingTracksList || currentTracksList;
     if (moreTracks && moreTracks.length > 0 && actList && actList.length > prevLen) {
       const resumedIdx = findNextPlayableTrackIndex(actList, prevLen, 1);
@@ -4109,7 +4326,7 @@ function renderSpotifySearchResults(tracks, query, aiSummary = null, playlistNam
           spotifyPreviewAudio.pause();
           updateBottomPlayerState(false);
         } else if (spotifyPreviewAudio && spotifyPreviewAudio.src) {
-          spotifyPreviewAudio.play();
+          spotifyPreviewAudio.play().catch(() => {});
           updateBottomPlayerState(true);
         } else {
           playTrackAtIndex(0);
@@ -4123,7 +4340,7 @@ function renderSpotifySearchResults(tracks, query, aiSummary = null, playlistNam
         spotifyPreviewAudio.pause();
         updateBottomPlayerState(false);
       } else if (spotifyPreviewAudio && spotifyPreviewAudio.src) {
-        spotifyPreviewAudio.play();
+        spotifyPreviewAudio.play().catch(() => {});
         updateBottomPlayerState(true);
       } else {
         playTrackAtIndex(0);
@@ -4295,13 +4512,17 @@ function renderSpotifyPlaylists(playlists, query) {
   });
 }
 
+let musicBrowseRequestSeq = 0;
+
 // Carrega as músicas da playlist e inicia a reprodução
 async function openAndPlayPlaylist(playlistId, playlistTitle) {
+  const reqSeq = ++musicBrowseRequestSeq;
   const name = String(playlistTitle || playlistId || 'Playlist').trim();
   const isAlreadyPlayingThisPlaylist = (window.playingPlaylistName && window.playingPlaylistName.toLowerCase() === name.toLowerCase());
 
   // Verifica se é uma playlist salva/baixada localmente
   const allFavs = await collectFavoritePlaylists().catch(() => ({ playlists: [] }));
+  if (reqSeq !== musicBrowseRequestSeq) return;
   const matchingLocal = (allFavs.playlists || []).find(p => p.name.toLowerCase() === name.toLowerCase() || p.name === playlistId);
   if (matchingLocal) {
     await loadSavedFavorite(matchingLocal.name, matchingLocal.source || 'disk', !isAlreadyPlayingThisPlaylist);
@@ -4314,6 +4535,7 @@ async function openAndPlayPlaylist(playlistId, playlistTitle) {
   }
   try {
     const res = await window.torBrowserAPI.getPlaylistTracks(playlistId);
+    if (reqSeq !== musicBrowseRequestSeq) return;
     if (res && res.success && res.tracks && res.tracks.length > 0) {
       renderSpotifySearchResults(res.tracks, name, null, name, false, 'online');
       if (spHeroTitle) spHeroTitle.textContent = name;
@@ -4322,6 +4544,7 @@ async function openAndPlayPlaylist(playlistId, playlistTitle) {
       return;
     }
     const fallback = await window.torBrowserAPI.searchMusic(name);
+    if (reqSeq !== musicBrowseRequestSeq) return;
     if (fallback && fallback.success && fallback.results && fallback.results.length > 0) {
       renderSpotifySearchResults(fallback.results, name, null, name, false, 'online');
       if (spHeroTitle) spHeroTitle.textContent = name;
@@ -4334,6 +4557,7 @@ async function openAndPlayPlaylist(playlistId, playlistTitle) {
       spTrackList.innerHTML = `<div class="sp-search-placeholder">Não achei músicas em "${name}".</div>`;
     }
   } catch (err) {
+    if (reqSeq !== musicBrowseRequestSeq) return;
     console.error('Erro ao abrir playlist:', err);
     showSelectedPlaylist(name, false, 'online', 0);
   }
@@ -4342,6 +4566,7 @@ async function openAndPlayPlaylist(playlistId, playlistTitle) {
 // Executa a busca comum direta (sem IA, definida pelo que o usuário quer ouvir)
 let searchDebounce = null;
 async function fetchMusicTracks(query, category = 'all') {
+  const reqSeq = ++musicBrowseRequestSeq;
   const q = (query || '').trim();
   if (spAiBanner && q) spAiBanner.classList.add('hidden');
 
@@ -4397,7 +4622,6 @@ async function fetchMusicTracks(query, category = 'all') {
       const combined = [...onlinePlaylists, ...tracks];
       if (combined.length > 0) {
         if (!q) {
-          lastRenderedHomeCountry = detectedCountry;
           try {
             localStorage.setItem(`papaleguas_fast_music_home_v2_${detectedCountry}`, JSON.stringify({
               ts: Date.now(),
@@ -4407,16 +4631,20 @@ async function fetchMusicTracks(query, category = 'all') {
             }));
           } catch (e) { swallowed(e, 'musica:fetchMusicTracks@3230'); }
         }
+        if (reqSeq !== musicBrowseRequestSeq) return;
+        if (!q) lastRenderedHomeCountry = detectedCountry;
         if (!renderedCachedHome || q || detectedCountry !== knownCountry) {
           renderSpotifySearchResults(combined, q, bannerTitle);
         }
         return;
       }
+      if (reqSeq !== musicBrowseRequestSeq) return;
     }
 
     if (!q) {
       if (category === 'playlist') {
         const allFavs = await collectFavoritePlaylists().catch(() => ({ playlists: [] }));
+        if (reqSeq !== musicBrowseRequestSeq) return;
         const localPls = (allFavs.playlists || []).map(p => ({
           id: p.name,
           title: p.name,
@@ -4434,6 +4662,7 @@ async function fetchMusicTracks(query, category = 'all') {
           const plRes = await window.torBrowserAPI.searchPlaylists('');
           if (plRes && plRes.success && plRes.results) onlinePls = plRes.results;
         } catch (e) { swallowed(e, 'musica:fetchMusicTracks@3258'); }
+        if (reqSeq !== musicBrowseRequestSeq) return;
 
         const combined = [...localPls, ...onlinePls];
         if (combined.length > 0) {
@@ -4443,6 +4672,7 @@ async function fetchMusicTracks(query, category = 'all') {
       }
       const excludeTitles = typeof getSessionExcludeTitles === 'function' ? getSessionExcludeTitles() : [];
       const res = await window.torBrowserAPI.getAiMusicRecommendations('', category, excludeTitles);
+      if (reqSeq !== musicBrowseRequestSeq) return;
       if (res && res.success && res.results && res.results.length > 0) {
         if (typeof registerSessionTracks === 'function') registerSessionTracks(res.results);
         renderSpotifySearchResults(res.results, '', res.summary || 'Hits bombando agora');
@@ -4453,6 +4683,7 @@ async function fetchMusicTracks(query, category = 'all') {
     // Se o filtro for 'playlist', busca playlists reais em vez de faixas soltas!
     if (category === 'playlist') {
       const allFavs = await collectFavoritePlaylists().catch(() => ({ playlists: [] }));
+      if (reqSeq !== musicBrowseRequestSeq) return;
       const matchingLocal = (allFavs.playlists || []).filter(p => p.name.toLowerCase().includes(q.toLowerCase())).map(p => ({
         id: p.name,
         title: p.name,
@@ -4470,6 +4701,7 @@ async function fetchMusicTracks(query, category = 'all') {
         const plRes = await window.torBrowserAPI.searchPlaylists(q);
         if (plRes && plRes.success && plRes.results) onlinePls = plRes.results;
       } catch (e) { swallowed(e, 'musica:fetchMusicTracks@3294'); }
+      if (reqSeq !== musicBrowseRequestSeq) return;
 
       const combined = [...matchingLocal, ...onlinePls];
       if (combined.length > 0) {
@@ -4484,6 +4716,7 @@ async function fetchMusicTracks(query, category = 'all') {
       else if (category === 'album') searchParam += ' album';
     }
     const res = await window.torBrowserAPI.searchMusic(searchParam);
+    if (reqSeq !== musicBrowseRequestSeq) return;
     if (res && res.success && res.results) {
       renderSpotifySearchResults(res.results, query);
     }
@@ -4510,6 +4743,7 @@ function performMusicSearch(query, category = null) {
 
 // Executa o Agente de IA para Recomendações e Busca Inteligente conforme Pesquisa e Categoria
 async function fetchAiRecommendations(query, category = null) {
+  const reqSeq = ++musicBrowseRequestSeq;
   const q = (query && query.trim()) ? query.trim() : (spotifySearchInput && spotifySearchInput.value.trim() ? spotifySearchInput.value.trim() : '');
   const cat = (category === 'ai' || !category) ? 'all' : category;
   const catLabels = {
@@ -4548,6 +4782,7 @@ async function fetchAiRecommendations(query, category = null) {
       });
       res = await apiRes.json();
     }
+    if (reqSeq !== musicBrowseRequestSeq) return;
     if (res && res.success && res.results && res.results.length > 0) {
       if (typeof registerSessionTracks === 'function') registerSessionTracks(res.results);
       renderSpotifySearchResults(res.results, q, res.summary || 'Hits recomendados pela IA', q || 'Recomendações IA');
@@ -4555,6 +4790,7 @@ async function fetchAiRecommendations(query, category = null) {
       fetchMusicTracks(q, cat);
     }
   } catch (err) {
+    if (reqSeq !== musicBrowseRequestSeq) return;
     console.error('Erro no agente IA de música:', err);
     fetchMusicTracks(q, cat);
   }
@@ -6982,6 +7218,8 @@ const DJ_UI_LOCALES = {
     playSingle: (g) => `▶ Tocar ${g}`,
     playMix: (list) => `🎛️ Misturar e Tocar (${list.length}): ${list.join(' + ')}`,
     clear: 'Limpar',
+    editMsg: 'Editar',
+    editMsgTitle: 'Editar e reenviar mensagem',
     qtyPrefix: 'Quantidade',
     qtySuffix: 'músicas',
     placeholder: 'Diga o gênero, artista ou misture (ex: Rock + Pop)...',
@@ -6998,6 +7236,8 @@ const DJ_UI_LOCALES = {
     playSingle: (g) => `▶ Play ${g}`,
     playMix: (list) => `🎛️ Mix & Play (${list.length}): ${list.join(' + ')}`,
     clear: 'Clear',
+    editMsg: 'Edit',
+    editMsgTitle: 'Edit and resend message',
     qtyPrefix: 'Tracks',
     qtySuffix: 'songs',
     placeholder: 'Type a genre, artist, or mix (e.g. Pop + Hip-Hop)...',
@@ -7014,6 +7254,8 @@ const DJ_UI_LOCALES = {
     playSingle: (g) => `▶ Tocar ${g}`,
     playMix: (list) => `🎛️ Mezclar y Tocar (${list.length}): ${list.join(' + ')}`,
     clear: 'Limpiar',
+    editMsg: 'Editar',
+    editMsgTitle: 'Editar y reenviar mensaje',
     qtyPrefix: 'Cantidad',
     qtySuffix: 'canciones',
     placeholder: 'Di el género, artista o mezcla (ej.: Reggaeton + Pop)...',
@@ -7030,6 +7272,8 @@ const DJ_UI_LOCALES = {
     playSingle: (g) => `▶ ${g} spielen`,
     playMix: (list) => `🎛️ Mischen & Spielen (${list.length}): ${list.join(' + ')}`,
     clear: 'Leeren',
+    editMsg: 'Bearbeiten',
+    editMsgTitle: 'Nachricht bearbeiten und erneut senden',
     qtyPrefix: 'Anzahl',
     qtySuffix: 'Songs',
     placeholder: 'Genre, Künstler oder Mix eingeben (z. B. Deutschrap + Techno)...',
@@ -7046,6 +7290,8 @@ const DJ_UI_LOCALES = {
     playSingle: (g) => `▶ Jouer ${g}`,
     playMix: (list) => `🎛️ Mixer & Jouer (${list.length}) : ${list.join(' + ')}`,
     clear: 'Effacer',
+    editMsg: 'Modifier',
+    editMsgTitle: 'Modifier et renvoyer le message',
     qtyPrefix: 'Nombre',
     qtySuffix: 'titres',
     placeholder: 'Genre, artiste ou mix (ex. : Rap Français + Électro)...',
@@ -7062,6 +7308,8 @@ const DJ_UI_LOCALES = {
     playSingle: (g) => `▶ Riproduci ${g}`,
     playMix: (list) => `🎛️ Mescola e Suona (${list.length}): ${list.join(' + ')}`,
     clear: 'Pulisci',
+    editMsg: 'Modifica',
+    editMsgTitle: 'Modifica e reinvia messaggio',
     qtyPrefix: 'Quantità',
     qtySuffix: 'brani',
     placeholder: 'Scrivi genere, artista o mix (es.: Pop Italiano + Dance)...',
@@ -7283,7 +7531,41 @@ function appendDjChatMessage(role, text, options, isWelcome = false) {
   }
 
   msgEl.appendChild(avatarEl);
-  msgEl.appendChild(bubbleEl);
+  if (role === 'user') {
+    const contentWrap = document.createElement('div');
+    contentWrap.className = 'sp-dj-msg-content';
+    contentWrap.appendChild(bubbleEl);
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'sp-dj-msg-edit-btn';
+    const pack = getDjUiPack();
+    editBtn.textContent = `✎ ${pack.editMsg || 'Editar'}`;
+    editBtn.title = pack.editMsgTitle || 'Editar e reenviar mensagem';
+    editBtn.setAttribute('aria-label', editBtn.title);
+    editBtn.addEventListener('click', () => {
+      if (!spDjChatInput || spDjChatInput.disabled) return;
+      const wasEditing = msgEl.classList.contains('is-editing');
+      if (spDjChatMessages) {
+        spDjChatMessages.querySelectorAll('.sp-dj-msg.is-editing').forEach((el) => el.classList.remove('is-editing'));
+      }
+      if (wasEditing) {
+        spDjChatInput.value = '';
+        return;
+      }
+      msgEl.classList.add('is-editing');
+      spDjChatInput.value = String(text || '');
+      spDjChatInput.focus();
+      try {
+        const len = spDjChatInput.value.length;
+        spDjChatInput.setSelectionRange(len, len);
+      } catch (e) {}
+    });
+    contentWrap.appendChild(editBtn);
+    msgEl.appendChild(contentWrap);
+  } else {
+    msgEl.appendChild(bubbleEl);
+  }
   spDjChatMessages.appendChild(msgEl);
 
   // Auto scroll para a última mensagem
@@ -7337,6 +7619,11 @@ if (spDjChatForm && spDjChatInput) {
 
     // Desbloqueia o player de áudio sincronamente durante o gesto de envio do usuário
     unlockAudioForAutoplay();
+
+    // Limpa eventual marcação de edição antes de enviar o texto atualizado
+    if (spDjChatMessages) {
+      spDjChatMessages.querySelectorAll('.sp-dj-msg.is-editing').forEach((el) => el.classList.remove('is-editing'));
+    }
 
     // Adiciona a mensagem do usuário no chat
     appendDjChatMessage('user', message);
@@ -7451,7 +7738,7 @@ if (spDjChatForm && spDjChatInput) {
           resumeMusicAfterVoice();
         }
       } else {
-        appendDjChatMessage('dj', 'Opa, deu uma interferência na sintonia! Tente mandar o pedido novamente.');
+        appendDjChatMessage('dj', (response && response.reply) || uiPackNow.errRetry);
         resumeMusicAfterVoice();
       }
     } catch (err) {
@@ -7459,7 +7746,7 @@ if (spDjChatForm && spDjChatInput) {
       if (loadingMsgEl.parentNode) {
         loadingMsgEl.remove();
       }
-      appendDjChatMessage('dj', 'Opa, não consegui conectar ao mixer agora! Tente de novo em instantes.');
+      appendDjChatMessage('dj', uiPackNow.errConn);
       resumeMusicAfterVoice();
     } finally {
       spDjChatInput.disabled = false;

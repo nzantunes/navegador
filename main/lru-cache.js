@@ -3,6 +3,7 @@
  * Evita crescimento ilimitado de memória em servidores 24/7 e promove itens acessados.
  * Integrado ao Motor PPL (agent_intent + hw_probe + search_index).
  */
+const crypto = require('crypto');
 let pplRuntime = null;
 try { pplRuntime = require('../papaleguas-lang/runtime'); } catch (e) {}
 let externalStorage = null;
@@ -22,7 +23,18 @@ function getPplCompressPpl() {
 
 const PPLZ_MIN_COMPRESS_BYTES = 2048;
 const PPLZ_DISK_SPILL_BYTES = 16384; // Objetos >= 16 KB também recebem camada L3 em disco/HD Externo compactada em PPLZ!
+const PPLZ_MAX_RAW_KEY_LEN = 180;
 let nextCacheInstanceId = 1;
+
+function buildCompressedCacheKey(cacheNs, key) {
+  const raw = String(key);
+  if (raw.length <= PPLZ_MAX_RAW_KEY_LEN && !raw.includes('\0')) {
+    return cacheNs + raw;
+  }
+  const digest = crypto.createHash('sha1').update(raw).digest('hex').slice(0, 16);
+  const safePrefix = raw.slice(0, 140).replace(/\0/g, '_');
+  return `${cacheNs}${safePrefix}#${digest}`;
+}
 
 function isSafeJsonValue(val, depth = 0) {
   if (depth > 8) return false;
@@ -66,6 +78,20 @@ function createLruCache({ maxEntries = 500, ttlMs = 0, compress = true } = {}) {
   const ttlSec = ttl > 0 ? Math.max(1, Math.ceil(ttl / 1000)) : 0;
   const store = new Map();
   const hits = new Map();
+  const entryTimes = new Map();
+
+  function removeEntry(key, entry) {
+    releaseEntry(entry);
+    store.delete(key);
+    hits.delete(key);
+    entryTimes.delete(key);
+  }
+
+  function extractExplicitTimestamp(val) {
+    if (!val || typeof val !== 'object') return 0;
+    const ts = val.t || val.ts || val.timestamp || 0;
+    return typeof ts === 'number' && ts > 0 ? ts : 0;
+  }
 
   function releaseEntry(entry) {
     if (entry && typeof entry === 'object' && entry.__pplz === true && entry.cKey) {
@@ -87,7 +113,7 @@ function createLruCache({ maxEntries = 500, ttlMs = 0, compress = true } = {}) {
       const isStr = typeof value === 'string';
       if (isStr) {
         if (value.length < PPLZ_MIN_COMPRESS_BYTES) return value;
-        const cKey = cacheNs + String(key).slice(0, 220);
+        const cKey = buildCompressedCacheKey(cacheNs, key);
         // Zero rastros em disco: mantém compressão PPLZ estritamente em RAM volátil (nunca grava buscas/URLs no disco)
         if (zMod.cache_set(cKey, value, ttlSec)) {
           return { __pplz: true, cKey, isStr: true, onDisk: false, t: Date.now() };
@@ -97,7 +123,7 @@ function createLruCache({ maxEntries = 500, ttlMs = 0, compress = true } = {}) {
       if (value && typeof value === 'object' && isSafeJsonValue(value, 0)) {
         const serialized = JSON.stringify(value);
         if (!serialized || serialized.length < PPLZ_MIN_COMPRESS_BYTES) return value;
-        const cKey = cacheNs + String(key).slice(0, 220);
+        const cKey = buildCompressedCacheKey(cacheNs, key);
         const ts = value.t || value.ts || value.timestamp || Date.now();
         // Zero rastros em disco: mantém compressão PPLZ estritamente em RAM volátil (nunca grava buscas/URLs no disco)
         if (zMod.cache_set(cKey, serialized, ttlSec)) {
@@ -126,9 +152,10 @@ function createLruCache({ maxEntries = 500, ttlMs = 0, compress = true } = {}) {
     }
   }
 
-  function isExpired(entry, now = Date.now()) {
-    if (!ttl || !entry || typeof entry !== 'object') return false;
-    const ts = entry.t || entry.ts || entry.timestamp || 0;
+  function isExpired(key, entry, now = Date.now()) {
+    if (!ttl) return false;
+    const explicitTs = extractExplicitTimestamp(entry);
+    const ts = explicitTs || entryTimes.get(key) || 0;
     return ts > 0 && (now - ts > ttl);
   }
 
@@ -142,17 +169,14 @@ function createLruCache({ maxEntries = 500, ttlMs = 0, compress = true } = {}) {
     has(key) {
       if (!store.has(key)) return false;
       const val = store.get(key);
-      if (isExpired(val)) {
-        releaseEntry(val);
-        store.delete(key);
-        hits.delete(key);
+      if (isExpired(key, val)) {
+        removeEntry(key, val);
         return false;
       }
       if (val && typeof val === 'object' && val.__pplz === true) {
         const unpacked = unpackEntry(val);
         if (unpacked === undefined) {
-          store.delete(key);
-          hits.delete(key);
+          removeEntry(key, null);
           return false;
         }
       }
@@ -161,16 +185,13 @@ function createLruCache({ maxEntries = 500, ttlMs = 0, compress = true } = {}) {
     get(key) {
       if (!store.has(key)) return undefined;
       const val = store.get(key);
-      if (isExpired(val)) {
-        releaseEntry(val);
-        store.delete(key);
-        hits.delete(key);
+      if (isExpired(key, val)) {
+        removeEntry(key, val);
         return undefined;
       }
       const unpacked = unpackEntry(val);
       if (val && typeof val === 'object' && val.__pplz === true && unpacked === undefined) {
-        store.delete(key);
-        hits.delete(key);
+        removeEntry(key, null);
         return undefined;
       }
       // Promove item acessado para o final (mais recente)
@@ -180,51 +201,87 @@ function createLruCache({ maxEntries = 500, ttlMs = 0, compress = true } = {}) {
       return unpacked;
     },
     set(key, value) {
+      const now = Date.now();
       if (store.has(key)) {
-        releaseEntry(store.get(key));
-        store.delete(key);
+        removeEntry(key, store.get(key));
       } else if (store.size >= limit) {
-        const oldestKey = store.keys().next().value;
-        if (oldestKey !== undefined) {
-          releaseEntry(store.get(oldestKey));
-          store.delete(oldestKey);
-          hits.delete(oldestKey);
+        if (ttl) this.pruneExpired(now);
+        while (store.size >= limit) {
+          const oldestKey = store.keys().next().value;
+          if (oldestKey === undefined) break;
+          removeEntry(oldestKey, store.get(oldestKey));
         }
       }
+      const storedTs = extractExplicitTimestamp(value) || now;
       store.set(key, packEntry(key, value));
+      entryTimes.set(key, storedTs);
       if (!hits.has(key)) hits.set(key, 1);
       return this;
     },
     delete(key) {
-      if (store.has(key)) releaseEntry(store.get(key));
+      const had = store.has(key);
+      if (had) releaseEntry(store.get(key));
       hits.delete(key);
+      entryTimes.delete(key);
       return store.delete(key);
     },
     clear() {
       for (const v of store.values()) releaseEntry(v);
       store.clear();
       hits.clear();
+      entryTimes.clear();
     },
     keys() {
       return store.keys();
     },
     *values() {
-      for (const v of store.values()) yield unpackEntry(v);
+      for (const [k, v] of Array.from(store.entries())) {
+        if (isExpired(k, v)) {
+          removeEntry(k, v);
+          continue;
+        }
+        const unpacked = unpackEntry(v);
+        if (v && typeof v === 'object' && v.__pplz === true && unpacked === undefined) {
+          removeEntry(k, null);
+          continue;
+        }
+        yield unpacked;
+      }
     },
     *entries() {
-      for (const [k, v] of store.entries()) yield [k, unpackEntry(v)];
+      for (const [k, v] of Array.from(store.entries())) {
+        if (isExpired(k, v)) {
+          removeEntry(k, v);
+          continue;
+        }
+        const unpacked = unpackEntry(v);
+        if (v && typeof v === 'object' && v.__pplz === true && unpacked === undefined) {
+          removeEntry(k, null);
+          continue;
+        }
+        yield [k, unpacked];
+      }
     },
     forEach(cb, thisArg) {
-      for (const [k, v] of store.entries()) cb.call(thisArg, unpackEntry(v), k, cacheObj);
+      for (const [k, v] of Array.from(store.entries())) {
+        if (isExpired(k, v)) {
+          removeEntry(k, v);
+          continue;
+        }
+        const unpacked = unpackEntry(v);
+        if (v && typeof v === 'object' && v.__pplz === true && unpacked === undefined) {
+          removeEntry(k, null);
+          continue;
+        }
+        cb.call(thisArg, unpacked, k, cacheObj);
+      }
     },
     pruneExpired(now = Date.now()) {
       if (!ttl) return 0;
       let removed = 0;
-      for (const [k, v] of store.entries()) {
-        if (isExpired(v, now)) {
-          releaseEntry(v);
-          store.delete(k);
-          hits.delete(k);
+      for (const [k, v] of Array.from(store.entries())) {
+        if (isExpired(k, v, now)) {
+          removeEntry(k, v);
           removed += 1;
         }
       }
@@ -251,7 +308,7 @@ function createLruCache({ maxEntries = 500, ttlMs = 0, compress = true } = {}) {
           const p = pressurePct !== null ? Math.max(0, Math.min(100, Math.floor(pressurePct))) : 50;
           const scored = [];
           for (const [k, v] of store.entries()) {
-            const ts = (v && typeof v === 'object') ? (v.t || v.ts || v.timestamp || 0) : 0;
+            const ts = extractExplicitTimestamp(v) || entryTimes.get(k) || 0;
             const age = ts > 0 ? Math.max(0, now - ts) : 0;
             const hc = hits.get(k) || 1;
             const prio = Number(intentMod.score_cache_eviction_priority(age, ttl, hc, p)) || 0;
@@ -260,9 +317,7 @@ function createLruCache({ maxEntries = 500, ttlMs = 0, compress = true } = {}) {
           scored.sort((a, b) => b[1] - a[1]);
           const toDrop = store.size - limit;
           for (let i = 0; i < toDrop && i < scored.length; i++) {
-            releaseEntry(store.get(scored[i][0]));
-            store.delete(scored[i][0]);
-            hits.delete(scored[i][0]);
+            removeEntry(scored[i][0], store.get(scored[i][0]));
             evicted += 1;
           }
           return evicted;
@@ -271,9 +326,7 @@ function createLruCache({ maxEntries = 500, ttlMs = 0, compress = true } = {}) {
       while (store.size > limit) {
         const oldestKey = store.keys().next().value;
         if (oldestKey === undefined) break;
-        releaseEntry(store.get(oldestKey));
-        store.delete(oldestKey);
-        hits.delete(oldestKey);
+        removeEntry(oldestKey, store.get(oldestKey));
         evicted += 1;
       }
       return evicted;

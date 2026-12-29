@@ -2,123 +2,74 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://papaleguas.app/</loc>
-    <lastmod>2026-11-23</lastmod>
+    <lastmod>2026-12-26</lastmod>
     <changefreq>hourly</changefreq>
     <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://papaleguas.app/noticias</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>always</changefreq>
+    <priority>0.95</priority>
   </url>
   <url>
     <loc>https://papaleguas.app/baixatube</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>hourly</changefreq>
-    <priority>1.0</priority>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.95</priority>
   </url>
   <url>
     <loc>https://papaleguas.app/baixar-video-youtube</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>hourly</changefreq>
-    <priority>1.0</priority>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
   </url>
   <url>
     <loc>https://papaleguas.app/youtube-sem-propaganda</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>hourly</changefreq>
-    <priority>1.0</priority>
-  </url>
-  <url>
-    <loc>https://papaleguas.app/assistir-filmes-online</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.95</priority>
-  </url>
-  <url>
-    <loc>https://papaleguas.app/musica-online</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.95</priority>
-  </url>
-  <url>
-    <loc>https://papaleguas.app/filmes</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>daily</changefreq>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
     <loc>https://papaleguas.app/musica</loc>
-    <lastmod>2026-11-23</lastmod>
+    <lastmod>2026-12-26</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
   </url>
-  <!-- Categorias Temáticas do Papaléguas BaixaTube para Motores de Busca -->
   <url>
-    <loc>https://papaleguas.app/baixatube?q=noticias</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>hourly</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>https://papaleguas.app/baixatube?q=musicas</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>hourly</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>https://papaleguas.app/baixatube?q=esportes</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>hourly</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>https://papaleguas.app/baixatube?q=financeiro</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>hourly</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>https://papaleguas.app/baixatube?q=criptomoedas</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>hourly</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>https://papaleguas.app/baixatube?q=podcasts</loc>
-    <lastmod>2026-11-23</lastmod>
+    <loc>https://papaleguas.app/filmes</loc>
+    <lastmod>2026-12-26</lastmod>
     <changefreq>daily</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://papaleguas.app/chat</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>weekly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>https://papaleguas.app/baixatube?q=games</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.85</priority>
-  </url>
-  <url>
-    <loc>https://papaleguas.app/baixatube?q=filmes</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.85</priority>
-  </url>
-  <url>
-    <loc>https://papaleguas.app/baixatube?q=tecnologia</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.85</priority>
-  </url>
-  <url>
-    <loc>https://papaleguas.app/baixatube?q=ao+vivo</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>hourly</changefreq>
+    <loc>https://papaleguas.app/guia/ouvir-youtube-tela-apagada</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://papaleguas.app/baixatube?q=humor</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
+    <loc>https://papaleguas.app/guia/assistir-youtube-sem-comercial</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://papaleguas.app/baixatube?q=em+alta</loc>
-    <lastmod>2026-11-23</lastmod>
-    <changefreq>hourly</changefreq>
-    <priority>0.95</priority>
+    <loc>https://papaleguas.app/guia/ouvir-musica-gratis-sem-propaganda</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://papaleguas.app/guia/navegador-privado-sem-anuncios</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
   </url>
 </urlset>

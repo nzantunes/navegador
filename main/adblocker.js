@@ -73,7 +73,21 @@ const adBlockPatterns = [
   '*://*.yandex.ru/ads/*',
   '*://*.alwingulla.com/*',
   '*://*.deloplen.com/*',
-  '*://*.coinhive.com/*'
+  '*://*.coinhive.com/*',
+  // Redes de anti-bot/popunder/redirect de anúncios que sequestram abas com JS (ex.: AdscoreInit)
+  '*://*.adsco.re/*',
+  '*://*.adscore.com/*',
+  '*://*.popcash.net/*',
+  '*://*.juicyads.com/*',
+  '*://*.acscdn.com/*',
+  '*://*.onclickalgo.com/*',
+  '*://*.highperformanceformat.com/*',
+  '*://*.profitablegatecpm.com/*',
+  '*://*.effectivegatecpm.com/*',
+  '*://*.doublepimp.com/*',
+  '*://*.realsrv.com/*',
+  '*://*.magsrv.com/*',
+  '*://*.tsyndicate.com/*'
 ];
 
 // Palavras-chave no caminho da URL que indicam publicidade/tracking
@@ -138,142 +152,207 @@ const adHideCSS = `
   }
 `;
 
+const SAFE_ALLOWLIST_DOMAINS = [
+  'youtube.com',
+  'googlevideo.com',
+  'youtu.be',
+  'ytimg.com',
+  'gstatic.com',
+  'googleapis.com',
+  'googleusercontent.com',
+  'spotify.com',
+  'scdn.co',
+  'spoti.fi',
+  'maistocadas.mus.br',
+  'pluto.tv',
+  'plex.tv',
+  'plex.direct',
+  'plex.services',
+  'instagram.com',
+  'cdninstagram.com',
+  'facebook.com',
+  'fbcdn.net',
+  'tiktok.com',
+  'twitter.com',
+  'x.com',
+  'threads.net',
+  'whatsapp.com'
+];
+
+const EMBED_HOST_PREFIXES = [
+  'vidsrc',
+  'vidlink',
+  'autoembed',
+  '123embed',
+  'embedder',
+  'embedplayer',
+  'cloudorchestranova',
+  'embed69',
+  'superflix',
+  'brasilstream',
+  'jmvstream'
+];
+
+function parseUrlParts(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    return {
+      host: String(u.hostname || '').toLowerCase().replace(/\.+$/, ''),
+      pathname: String(u.pathname || '').toLowerCase(),
+      pathAndQuery: (String(u.pathname || '') + String(u.search || '')).toLowerCase()
+    };
+  } catch (e) {
+    return { host: '', pathname: '', pathAndQuery: String(rawUrl || '').toLowerCase() };
+  }
+}
+
+function hostMatchesDomain(host, domain) {
+  return Boolean(host && (host === domain || host.endsWith('.' + domain)));
+}
+
+function extractUrlHost(rawUrl) {
+  if (!rawUrl) return '';
+  try {
+    return String(new URL(String(rawUrl)).hostname || '').toLowerCase().replace(/\.+$/, '');
+  } catch (e) {
+    return '';
+  }
+}
+
+function matchesAdPattern(url, host, pathname, pattern) {
+  const withoutScheme = String(pattern || '').replace(/^\*:\/\//, '');
+  const slashIdx = withoutScheme.indexOf('/');
+  const hostPat = slashIdx === -1 ? withoutScheme : withoutScheme.slice(0, slashIdx);
+  const pathPat = slashIdx === -1 ? '' : withoutScheme.slice(slashIdx).replace(/\*+$/g, '');
+
+  let hostOk = false;
+  if (host) {
+    if (hostPat.startsWith('*.')) {
+      hostOk = hostMatchesDomain(host, hostPat.slice(2));
+    } else if (hostPat.endsWith('.*')) {
+      hostOk = host.startsWith(hostPat.slice(0, -1));
+    } else {
+      hostOk = hostMatchesDomain(host, hostPat);
+    }
+  } else {
+    const clean = pattern.replace(/\*/g, '').replace('://', '');
+    hostOk = url.includes(clean);
+  }
+  if (!hostOk) return false;
+  if (!pathPat || pathPat === '/') return true;
+  return pathname.startsWith(pathPat);
+}
+
+function isKnownAdHost(url, host, pathname) {
+  if (!host) return false;
+  if (adblockEnginePpl && typeof adblockEnginePpl.should_block_ad_url === 'function' && adblockEnginePpl.should_block_ad_url(`https://${host}/`)) {
+    return true;
+  }
+  return adBlockPatterns.some((pattern) => matchesAdPattern(url, host, pathname, pattern));
+}
+
+function evaluateAdblockRequest(details) {
+  if (!adblockEnabled) {
+    return { cancel: false };
+  }
+
+  const url = String((details && details.url) || '').toLowerCase();
+  if (!url || url.startsWith('file://')) {
+    return { cancel: false };
+  }
+
+  if (urlFilterPpl && typeof urlFilterPpl.is_ip_leak_or_stun_url === 'function' && urlFilterPpl.is_ip_leak_or_stun_url(url)) {
+    blockedCount++;
+    return { cancel: true };
+  }
+
+  const { host, pathname, pathAndQuery } = parseUrlParts(url);
+
+  // Bloqueia anúncios, métricas e páginas de configurações/conta do Spotify por segurança (via PPL nativo quando disponível)
+  if (hostMatchesDomain(host, 'spotify.com') || hostMatchesDomain(host, 'scdn.co') || hostMatchesDomain(host, 'spoti.fi')) {
+    if (urlFilterPpl && typeof urlFilterPpl.is_spotify_restricted_url === 'function') {
+      if (urlFilterPpl.is_spotify_restricted_url(url)) {
+        blockedCount++;
+        return { cancel: true };
+      }
+    } else if (
+      pathname.includes('/account') ||
+      pathname.includes('/preferences') ||
+      pathname.includes('/settings') ||
+      url.includes('accounts.spotify.com/status') ||
+      url.includes('accounts.spotify.com/change-password') ||
+      pathname.includes('/ad-logic/') ||
+      pathname.includes('/ads/') ||
+      pathname.includes('/ad/') ||
+      (host === 'audio-ak-spotify-com.akamaized.net' && pathname.includes('/ad/')) ||
+      host === 'heads-fa.spotify.com' ||
+      (host === 'spclient.wg.spotify.com' && (pathname.startsWith('/ads/') || pathname.startsWith('/ad-logic/') || pathname.startsWith('/commercial-video/')))
+    ) {
+      blockedCount++;
+      return { cancel: true };
+    }
+  }
+
+  const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+  const isGoogleSafe = hostMatchesDomain(host, 'google.com')
+    && !host.startsWith('adservice.google.')
+    && !pathname.startsWith('/pagead/')
+    && !pathname.startsWith('/aclk');
+  const initHost = extractUrlHost(details && details.initiator);
+  const refHost = extractUrlHost(details && details.referrer);
+  const isPlexOrPlutoInitiator =
+    hostMatchesDomain(initHost, 'plex.tv') ||
+    hostMatchesDomain(refHost, 'plex.tv') ||
+    hostMatchesDomain(initHost, 'pluto.tv') ||
+    hostMatchesDomain(refHost, 'pluto.tv');
+  const isEmbedHost = EMBED_HOST_PREFIXES.some((prefix) => host.startsWith(prefix) || host.includes('.' + prefix));
+  const isMediaDrmOrEmbedAllow =
+    pathname.endsWith('.m3u8') ||
+    pathname.endsWith('.ts') ||
+    isEmbedHost ||
+    host.includes('widevine') ||
+    pathname.includes('/license') ||
+    pathname.includes('/drm/') ||
+    isPlexOrPlutoInitiator;
+
+  // Não bloqueia fluxos essenciais de autenticação Google, DRM, IPTV streams, Spotify, YouTube e Players de Filmes
+  // (verificados por hostname/pathname reais e !isKnownAdHost para impedir bypass via /drm/, /license, widevine, embed substring ou Plex/Pluto)
+  if (
+    isLocalHost ||
+    isGoogleSafe ||
+    SAFE_ALLOWLIST_DOMAINS.some((domain) => hostMatchesDomain(host, domain)) ||
+    (isMediaDrmOrEmbedAllow && !isKnownAdHost(url, host, pathname))
+  ) {
+    return { cancel: false };
+  }
+
+  // Verifica domínios de anúncios e trackers via Papaléguas Lang (.ppl.node) em C nativo primeiro
+  if (adblockEnginePpl && typeof adblockEnginePpl.should_block_ad_url === 'function' && adblockEnginePpl.should_block_ad_url(url)) {
+    blockedCount++;
+    return { cancel: true };
+  }
+  if (urlFilterPpl && typeof urlFilterPpl.is_ad_domain_or_keyword === 'function' && urlFilterPpl.is_ad_domain_or_keyword(url)) {
+    blockedCount++;
+    return { cancel: true };
+  }
+
+  // Fallback JS para padrões complementares
+  const isAdDomain = adBlockPatterns.some((pattern) => matchesAdPattern(url, host, pathname, pattern));
+  const hasAdKeyword = adKeywords.some((kw) => pathAndQuery.includes(kw));
+
+  if (isAdDomain || hasAdKeyword) {
+    blockedCount++;
+    return { cancel: true };
+  }
+
+  return { cancel: false };
+}
+
 function setupAdblocker(sessionInstance) {
   if (!sessionInstance || !sessionInstance.webRequest) return;
 
   sessionInstance.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
-    if (!adblockEnabled) {
-      callback({ cancel: false });
-      return;
-    }
-
-    const url = details.url.toLowerCase();
-
-    // Permite carregamento de arquivos locais (newtab, extensões, etc.)
-    if (url.startsWith('file://')) {
-      callback({ cancel: false });
-      return;
-    }
-
-    if (urlFilterPpl && typeof urlFilterPpl.is_ip_leak_or_stun_url === 'function' && urlFilterPpl.is_ip_leak_or_stun_url(url)) {
-      blockedCount++;
-      callback({ cancel: true });
-      return;
-    }
-
-    // Bloqueia anúncios, métricas e páginas de configurações/conta do Spotify por segurança (via PPL nativo quando disponível)
-    if (url.includes('spotify.com') || url.includes('scdn.co') || url.includes('spoti.fi')) {
-      if (urlFilterPpl && typeof urlFilterPpl.is_spotify_restricted_url === 'function') {
-        if (urlFilterPpl.is_spotify_restricted_url(url)) {
-          blockedCount++;
-          callback({ cancel: true });
-          return;
-        }
-      } else if (
-        url.includes('/account') ||
-        url.includes('/preferences') ||
-        url.includes('/settings') ||
-        url.includes('accounts.spotify.com/status') ||
-        url.includes('accounts.spotify.com/change-password') ||
-        url.includes('/ad-logic/') ||
-        url.includes('/ads/') ||
-        url.includes('/ad/') ||
-        (url.includes('audio-ak-spotify-com.akamaized.net') && url.includes('/ad/')) ||
-        url.includes('heads-fa.spotify.com') ||
-        url.includes('spclient.wg.spotify.com/ads/') ||
-        url.includes('spclient.wg.spotify.com/ad-logic/') ||
-        url.includes('spclient.wg.spotify.com/commercial-video/')
-      ) {
-        blockedCount++;
-        callback({ cancel: true });
-        return;
-      }
-    }
-
-    // Permite que o player de vídeo do YouTube e embeds funcionem sem travamentos ou falhas de rede
-    if (url.includes('youtube.com') || url.includes('googlevideo.com') || url.includes('youtu.be') || url.includes('ytimg.com')) {
-      callback({ cancel: false });
-      return;
-    }
-
-    // Não bloqueia fluxos essenciais de autenticação Google, DRM, IPTV streams, Spotify, Netflix, YouTube e Players de Filmes
-    if (
-      url.includes('localhost') ||
-      url.includes('127.0.0.1') ||
-      url.includes('.m3u8') ||
-      url.includes('.ts') ||
-      url.includes('google.com') ||
-      url.includes('gstatic.com') ||
-      url.includes('googleapis.com') ||
-      url.includes('googleusercontent.com') ||
-      url.includes('spotify.com') ||
-      url.includes('scdn.co') ||
-      url.includes('spoti.fi') ||
-      url.includes('widevine') ||
-      url.includes('/license') ||
-      url.includes('/drm/') ||
-      url.includes('vidsrc') ||
-      url.includes('vidlink') ||
-      url.includes('autoembed') ||
-      url.includes('123embed') ||
-      url.includes('embedder') ||
-      url.includes('embedplayer') ||
-      url.includes('cloudorchestranova') ||
-      url.includes('embed69') ||
-      url.includes('superflix') ||
-      url.includes('brasilstream') ||
-      url.includes('jmvstream') ||
-      url.includes('maistocadas.mus.br') ||
-      url.includes('pluto.tv') ||
-      url.includes('plex.tv') ||
-      url.includes('plex.direct') ||
-      url.includes('plex.services') ||
-      url.includes('instagram.com') ||
-      url.includes('cdninstagram.com') ||
-      url.includes('facebook.com') ||
-      url.includes('fbcdn.net') ||
-      url.includes('tiktok.com') ||
-      url.includes('twitter.com') ||
-      url.includes('x.com') ||
-      url.includes('threads.net') ||
-      url.includes('whatsapp.com') ||
-      ((details.initiator || '').toLowerCase().includes('plex.tv')) ||
-      ((details.referrer || '').toLowerCase().includes('plex.tv')) ||
-      ((details.initiator || '').toLowerCase().includes('pluto.tv')) ||
-      ((details.referrer || '').toLowerCase().includes('pluto.tv'))
-    ) {
-      callback({ cancel: false });
-      return;
-    }
-
-    // Verifica domínios de anúncios e trackers via Papaléguas Lang (.ppl.node) em C nativo primeiro
-    if (adblockEnginePpl && typeof adblockEnginePpl.should_block_ad_url === 'function' && adblockEnginePpl.should_block_ad_url(url)) {
-      blockedCount++;
-      callback({ cancel: true });
-      return;
-    }
-    if (urlFilterPpl && typeof urlFilterPpl.is_ad_domain_or_keyword === 'function' && urlFilterPpl.is_ad_domain_or_keyword(url)) {
-      blockedCount++;
-      callback({ cancel: true });
-      return;
-    }
-
-    // Fallback JS para padrões complementares
-    const isAdDomain = adBlockPatterns.some(pattern => {
-      const clean = pattern.replace(/\*/g, '').replace('://', '');
-      return url.includes(clean);
-    });
-
-    // Verifica keywords de publicidade
-    const hasAdKeyword = adKeywords.some(kw => url.includes(kw));
-
-    if (isAdDomain || hasAdKeyword) {
-      blockedCount++;
-      callback({ cancel: true });
-      return;
-    }
-
-    callback({ cancel: false });
+    callback(evaluateAdblockRequest(details));
   });
 }
 
@@ -296,6 +375,7 @@ function toggleAdblock(enabled) {
 
 module.exports = {
   setupAdblocker,
+  evaluateAdblockRequest,
   getAdblockStatus,
   toggleAdblock,
   adHideCSS

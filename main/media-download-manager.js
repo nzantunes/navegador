@@ -4,7 +4,9 @@ const fs = require('fs');
 const path = require('path');
 
 const MEDIA_FILE_PREFIX_RE = /^media_\d+_[a-z0-9]+/i;
-const PARTIAL_EXT_RE = /\.(?:part|ytdl|temp|info\.json|f\d+\.(?:mp4|webm|m4a))$/i;
+const PARTIAL_EXT_RE = /\.(?:part|ytdl|temp|info\.json|temp\.[a-z0-9]+|f\d+\.(?:mp4|webm|m4a|mkv|opus|ogg))$/i;
+const NON_MEDIA_SIDECAR_RE = /\.(?:json|jpg|jpeg|png|webp|gif|vtt|srt|ass|lrc|txt|description)$/i;
+const MEDIA_EXT_PRIORITY = ['mp4', 'mp3', 'm4a', 'webm', 'mkv', 'm4v', 'ogg', 'opus'];
 
 function normalizeMediaCacheTarget(urlOrId) {
   const raw = String(urlOrId || '').trim();
@@ -70,6 +72,61 @@ function cleanupPartialDownloadFiles(dir, fileId) {
   return removed;
 }
 
+/**
+ * Resolve o arquivo de mídia final não-vazio produzido para um fileId,
+ * ignorando arquivos parciais/temporários e sidecars (.info.json, legendas, capas).
+ */
+function resolveCompletedMediaFile(dir, fileId, preferredExt = 'mp4') {
+  if (!dir || !fileId || !MEDIA_FILE_PREFIX_RE.test(fileId)) return null;
+  const resolvedDir = path.resolve(String(dir));
+  const pref = String(preferredExt || 'mp4').trim().toLowerCase().replace(/^\./, '');
+  const priorityOrder = [];
+  if (pref) priorityOrder.push(pref);
+  for (const ext of MEDIA_EXT_PRIORITY) {
+    if (!priorityOrder.includes(ext)) priorityOrder.push(ext);
+  }
+
+  let entries;
+  try {
+    if (!fs.existsSync(resolvedDir)) return null;
+    entries = fs.readdirSync(resolvedDir);
+  } catch (e) {
+    return null;
+  }
+
+  const candidates = [];
+  for (const name of entries) {
+    if (!name.startsWith(`${fileId}.`)) continue;
+    if (PARTIAL_EXT_RE.test(name) || NON_MEDIA_SIDECAR_RE.test(name)) continue;
+    const fullPath = path.resolve(resolvedDir, name);
+    if (!fullPath.startsWith(resolvedDir + path.sep)) continue;
+    try {
+      const st = fs.statSync(fullPath);
+      if (!st.isFile() || st.size <= 0) continue;
+      const extMatch = name.toLowerCase().match(/\.([a-z0-9]+)$/);
+      const ext = extMatch ? extMatch[1] : '';
+      const rankIdx = priorityOrder.indexOf(ext);
+      candidates.push({
+        filename: name,
+        filePath: fullPath,
+        ext: ext || pref || 'mp4',
+        size: st.size,
+        rank: rankIdx === -1 ? priorityOrder.length : rankIdx
+      });
+    } catch (e) {}
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => (a.rank - b.rank) || (b.size - a.size));
+  const best = candidates[0];
+  return {
+    filename: best.filename,
+    filePath: best.filePath,
+    ext: best.ext,
+    size: best.size
+  };
+}
+
 function extractFileIdFromName(filename) {
   const m = String(filename || '').match(/^(media_\d+_[a-z0-9]+)/i);
   return m ? m[1] : '';
@@ -129,6 +186,7 @@ function createAbortError(message = 'Download cancelado pelo usuário') {
 function createMediaDownloadCoordinator(opts = {}) {
   const maxConcurrent = Math.max(1, Number(opts.maxConcurrent) || 2);
   const resultCacheTtlMs = Math.max(60 * 1000, Number(opts.resultCacheTtlMs) || (30 * 60 * 1000));
+  const maxCacheEntries = Math.max(8, Number(opts.maxCacheEntries) || 100);
   const existsSync = typeof opts.existsSync === 'function' ? opts.existsSync : fs.existsSync;
   const nowFn = typeof opts.now === 'function' ? opts.now : Date.now;
 
@@ -136,6 +194,20 @@ function createMediaDownloadCoordinator(opts = {}) {
   const resultCache = new Map();
   const queue = [];
   let activeCount = 0;
+
+  function pruneCache() {
+    const now = nowFn();
+    for (const [k, cached] of resultCache.entries()) {
+      if (!cached || (now - cached.savedAt >= resultCacheTtlMs)) {
+        resultCache.delete(k);
+      }
+    }
+    while (resultCache.size >= maxCacheEntries) {
+      const oldestKey = resultCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      resultCache.delete(oldestKey);
+    }
+  }
 
   function getCachedResult(key) {
     const cached = resultCache.get(key);
@@ -148,6 +220,8 @@ function createMediaDownloadCoordinator(opts = {}) {
       resultCache.delete(key);
       return null;
     }
+    resultCache.delete(key);
+    resultCache.set(key, cached);
     return cached.result;
   }
 
@@ -182,11 +256,13 @@ function createMediaDownloadCoordinator(opts = {}) {
       execPromise
         .then((result) => {
           activeCount = Math.max(0, activeCount - 1);
-          inFlight.delete(entry.key);
+          if (inFlight.get(entry.key) === entry) inFlight.delete(entry.key);
           if (entry.aborted) {
             entry.rejectAll(createAbortError());
           } else {
             if (result && result.filePath && existsSync(result.filePath)) {
+              pruneCache();
+              resultCache.delete(entry.key);
               resultCache.set(entry.key, { result, savedAt: nowFn() });
             }
             entry.resolveAll(result);
@@ -194,7 +270,7 @@ function createMediaDownloadCoordinator(opts = {}) {
           drainQueue();
         }, (err) => {
           activeCount = Math.max(0, activeCount - 1);
-          inFlight.delete(entry.key);
+          if (inFlight.get(entry.key) === entry) inFlight.delete(entry.key);
           entry.rejectAll(err);
           drainQueue();
         });
@@ -230,6 +306,7 @@ function createMediaDownloadCoordinator(opts = {}) {
     }
 
     let entry = inFlight.get(key);
+    if (entry && entry.aborted) entry = null;
     if (!entry) {
       entry = {
         key,
@@ -285,11 +362,11 @@ function createMediaDownloadCoordinator(opts = {}) {
 
         if (entry.subscribers.size === 0 && !entry.aborted) {
           entry.aborted = true;
+          if (inFlight.get(entry.key) === entry) inFlight.delete(entry.key);
           try { entry.controller.abort(); } catch (e) {}
           if (!entry.started) {
             const idx = queue.indexOf(entry);
             if (idx !== -1) queue.splice(idx, 1);
-            inFlight.delete(entry.key);
             updateQueuePositions();
           }
         }
@@ -336,6 +413,7 @@ module.exports = {
   normalizeMediaCacheTarget,
   buildDownloadCacheKey,
   cleanupPartialDownloadFiles,
+  resolveCompletedMediaFile,
   pruneExpiredMediaDownloads,
   createMediaDownloadCoordinator
 };

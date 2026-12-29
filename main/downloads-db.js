@@ -145,13 +145,13 @@ function isLikelyBotUserAgent(userAgent = '', { allowCliInstaller = false } = {}
     return { isBot: true, reason: 'spoofed_ios13_crawler_ua' };
   }
 
-  // Integra detector PPL de bot-commander se disponível (evita divergência entre módulos)
+  // Integra detector nativo PPL (bot_tracker.ppl) diretamente
   try {
-    const botCommander = require('./bot-commander');
-    if (botCommander && typeof botCommander.detectBot === 'function') {
-      const det = botCommander.detectBot({ headers: { 'user-agent': raw } });
-      if (det && det.isBot) {
-        return { isBot: true, reason: `bot_commander_${det.category || 'bot'}` };
+    const botMod = getBotTrackerPpl();
+    if (botMod && typeof botMod.classify_bot_ua === 'function') {
+      const code = Number(botMod.classify_bot_ua(raw)) || 0;
+      if (code > 0) {
+        return { isBot: true, reason: `ppl_bot_tracker_${code}` };
       }
     }
   } catch (e) {}

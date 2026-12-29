@@ -29,7 +29,7 @@ const MAX_ACTIVE_TASKS = 200;
 
 let state = {
   version: 2,
-  enabled: true,
+  enabled: false,
   totalTasksIssued: 0,
   totalTasksCompleted: 0,
   cleanExtractedCount: 0,
@@ -202,6 +202,7 @@ function loadState() {
     const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
     if (raw && typeof raw === 'object') {
       state = Object.assign({}, state, raw);
+      state.enabled = process.env.PAPALEGUAS_AI_GRID_ENABLED === '1';
       if (!state.contributors || typeof state.contributors !== 'object') state.contributors = {};
       if (!Array.isArray(state.recentResults)) state.recentResults = [];
       let strippedIps = false;
@@ -433,6 +434,7 @@ function touchContributor(deviceId, meta = {}, addTask = false, addCpuMs = 0) {
 }
 
 function registerHeartbeat(body = {}, _clientIp = '') {
+  if (!state.enabled) return { ok: true, enabled: false, disabled: true, nextPollSec: 3600 };
   const deviceId = String(body.deviceId || 'apk-anon').trim().slice(0, 48);
   touchContributor(deviceId, Object.assign({}, body), false, 0);
   scheduleSave();
@@ -440,8 +442,8 @@ function registerHeartbeat(body = {}, _clientIp = '') {
 }
 
 function issueTask(deviceId = 'apk-anon', meta = {}) {
+  if (!state.enabled) return { ok: true, enabled: false, hasTask: false, reason: 'grid_disabled', nextPollSec: 3600 };
   touchContributor(deviceId, Object.assign({}, meta, { status: 'requesting_task' }), false, 0);
-  if (!state.enabled) return { ok: true, hasTask: false, reason: 'grid_disabled' };
   pruneExpiredTasks();
 
   // Reseta cache de chaves processadas se esgotar para manter ciclos contínuos com dados novos
@@ -496,6 +498,7 @@ function issueTask(deviceId = 'apk-anon', meta = {}) {
 }
 
 function submitResult(body = {}) {
+  if (!state.enabled) return { ok: false, enabled: false, error: 'grid_disabled' };
   const taskId = String(body.taskId || '').trim();
   const deviceId = String(body.deviceId || 'apk-anon').trim().slice(0, 48);
   const cpuMs = Math.max(0, Math.min(60000, Number(body.cpuMs) || 0));

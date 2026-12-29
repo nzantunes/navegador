@@ -16,6 +16,7 @@ function redactSensitive(value) {
   return text
     .replace(/(?:https?|file|wss?|socks5?):\/\/[^\s'")\]}>]+/gi, '[url]')
     .replace(/\b[a-z2-7]{16,63}\.onion(?:\/[^\s'")\]}>]*)?/gi, '[onion]')
+    .replace(/(["']?)\b(authorization|proxy-authorization|cookie|set-cookie|api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|token)\1\s*:\s*"[^"]*"/gi, '$1$2$1:"[oculto]"')
     .replace(/\b(authorization|proxy-authorization)\b\s*[:=]\s*(?:bearer|basic)\s+\S+/gi, '$1=[oculto]')
     .replace(/\b(authorization|proxy-authorization|cookie|set-cookie|api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret)\b\s*[:=]\s*\S+/gi, '$1=[oculto]')
     .replace(/\b(bearer|basic)\s+\S+/gi, '$1 [oculto]')

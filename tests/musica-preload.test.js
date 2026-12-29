@@ -167,3 +167,94 @@ test('playTrackAtIndex reaproveita deck pre-carregado com networkState=2 sem rei
     'playTrackAtIndex não deve reaproveitar deck com erro'
   );
 });
+
+test('fetchMusicTracks e openAndPlayPlaylist descartam respostas atrasadas quando nova busca inicia', async () => {
+  const src = fs.readFileSync(MUSICA_JS_PATH, 'utf8');
+  const browseCode = extractSlice(
+    src,
+    'let musicBrowseRequestSeq = 0;',
+    '// Executa o Agente de IA para Recomendações e Busca Inteligente conforme Pesquisa e Categoria'
+  );
+
+  const rendered = [];
+  const played = [];
+  let resolveSlowSearch;
+  let resolveSlowPl;
+
+  const ctx = {
+    spAiBanner: null,
+    spTrackList: { innerHTML: '' },
+    spHeroTitle: { textContent: '' },
+    spHeroSub: { textContent: '' },
+    lastRenderedHomeCountry: '',
+    localStorage: { getItem: () => null, setItem() {} },
+    document: { querySelector: () => null },
+    window: {
+      playingPlaylistName: '',
+      torBrowserAPI: {
+        searchMusic(q) {
+          if (q === 'rock_lento') {
+            return new Promise((r) => { resolveSlowSearch = r; });
+          }
+          return Promise.resolve({ success: true, results: [{ title: `Hit ${q}`, artist: 'Artista' }] });
+        },
+        getPlaylistTracks(id) {
+          if (id === 'pl_lenta') {
+            return new Promise((r) => { resolveSlowPl = r; });
+          }
+          return Promise.resolve({ success: true, tracks: [{ title: `Track ${id}`, artist: 'Artista' }] });
+        }
+      }
+    },
+    collectFavoritePlaylists: async () => ({ playlists: [] }),
+    showSelectedPlaylist() {},
+    renderSpotifySearchResults(tracks, query) {
+      rendered.push({ query, count: tracks.length, first: tracks[0] && tracks[0].title });
+    },
+    renderSpotifyPlaylists() {},
+    playTrackAtIndex(idx) { played.push(idx); },
+    getDetectedMusicCountryCode: () => 'AUTO',
+    getLocalizedHomeBannerTitle: () => 'Top Hits',
+    swallowed() {}
+  };
+
+  vm.createContext(ctx);
+  vm.runInContext(browseCode, ctx);
+
+  // 1) Busca lenta "rock_lento" seguida de busca rápida "sertanejo"
+  const pSlow = ctx.fetchMusicTracks('rock_lento', 'track');
+  const pFast = ctx.fetchMusicTracks('sertanejo', 'track');
+  await pFast;
+  resolveSlowSearch({ success: true, results: [{ title: 'Stale Rock', artist: 'Old' }] });
+  await pSlow;
+
+  assert.equal(rendered.length, 1, 'Resposta atrasada de rock_lento não pode sobrescrever sertanejo');
+  assert.equal(rendered[0].query, 'sertanejo');
+
+  // 2) Clique lento em playlist seguido de clique rápido em outra playlist
+  const plSlow = ctx.openAndPlayPlaylist('pl_lenta', 'Playlist Lenta');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(typeof resolveSlowPl, 'function', 'pl_lenta deve ter iniciado getPlaylistTracks');
+  const plFast = ctx.openAndPlayPlaylist('pl_rapida', 'Playlist Rápida');
+  await plFast;
+  resolveSlowPl({ success: true, tracks: [{ title: 'Stale Pl Track', artist: 'Old' }] });
+  await plSlow;
+
+  assert.equal(rendered.length, 2, 'Playlist atrasada não pode sobrescrever playlist mais recente');
+  assert.equal(rendered[1].first, 'Track pl_rapida');
+  assert.equal(played.length, 1, 'Playlist atrasada não pode chamar playTrackAtIndex');
+});
+
+test('playTrackAtIndex promove deck standby pre-carregado mesmo sem crossfade e restaura curTime apos loadedmetadata', () => {
+  const src = fs.readFileSync(MUSICA_JS_PATH, 'utf8');
+  assert.match(
+    src,
+    /const canPromoteStandby = Boolean\([\s\S]*?standby\.dataset\.preloadedKey === key[\s\S]*?\(standby\.readyState >= 2 \|\| standby\.networkState === 2\)[\s\S]*?\);\s*if \(canPromoteStandby\)[\s\S]*?spotifyPreviewAudio = standby;/,
+    'playTrackAtIndex deve promover standby pré-carregado quando !canDualDeckFade'
+  );
+  assert.match(
+    src,
+    /targetDeck\.addEventListener\('loadedmetadata', restoreSeek, \{ once: true \}\);/,
+    'Troca assíncrona para blob offline deve restaurar currentTime após loadedmetadata'
+  );
+});

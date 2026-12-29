@@ -231,3 +231,431 @@ test('routes/youtube.js /api/media/download-stream repassa quality, lang e abort
   await new Promise((r) => setTimeout(r, 15));
   assert.equal(aborted, true, 'Fechar conexão SSE antes de finalizar deve abortar o download');
 });
+
+test('server.js handleAudioStreamingProxy limpa cache e faz retry em erro transitório de socket antes dos headers', () => {
+  const fs = require('fs');
+  const serverCode = fs.readFileSync(path.join(__dirname, '../main/server.js'), 'utf8');
+  assert.ok(serverCode.includes('const retryWithFreshStream = () =>'), 'handleAudioStreamingProxy deve centralizar retryWithFreshStream');
+  assert.ok(serverCode.includes('if (!clientAborted && isTransientSocketErr && retryWithFreshStream())'), 'proxyReq error transitório (socket hang up / ECONNRESET / ETIMEDOUT) deve acionar retry único');
+  const retryIdx = serverCode.indexOf('if (shouldRetry) {');
+  assert.ok(retryIdx !== -1, 'bloco shouldRetry deve existir em handleAudioStreamingProxy');
+  const retryBlock = serverCode.slice(retryIdx, retryIdx + 900);
+  assert.ok(retryBlock.includes('proxyRes.destroy()') && retryBlock.includes("res.writeHead(502") && retryBlock.includes("'Cache-Control': 'no-store'"), 'shouldRetry após _attempt > 0 deve encerrar proxyRes e responder 502 no-store sem cair no pipe');
+  assert.ok(serverCode.includes("(statusCode >= 200 && statusCode < 300) ? 'public, max-age=86400' : 'no-store'"), 'erros upstream >= 400 não devem ser cacheados por 24h');
+});
+
+test('novo pedido para a mesma mídia durante teardown de download abortado inicia nova execução sem erro de cancelamento', async () => {
+  const coord = manager.createMediaDownloadCoordinator({
+    maxConcurrent: 1,
+    existsSync: () => true
+  });
+
+  let execCount = 0;
+  let releaseFirstTeardown = null;
+  const ac1 = new AbortController();
+
+  const p1 = coord.run('yt:requeue123|mp4|720|pt', (_emit, signal) => {
+    execCount++;
+    const runId = execCount;
+    if (runId === 1) {
+      return new Promise((_resolve, reject) => {
+        releaseFirstTeardown = () => reject(new Error('teardown done'));
+        signal.addEventListener('abort', () => {
+          // Simula subprocesso yt-dlp demorando alguns ms após SIGTERM antes de finalizar
+        }, { once: true });
+      });
+    }
+    return Promise.resolve({ id: 'fresh_2', filePath: '/tmp/fresh_2.mp4' });
+  }, { signal: ac1.signal });
+
+  // Cancela o primeiro assinante enquanto o primeiro executor ainda está finalizando
+  ac1.abort();
+  await assert.rejects(p1, /cancelado/i);
+
+  // Novo pedido com a mesma chave chega antes do teardown terminar
+  const p2 = coord.run('yt:requeue123|mp4|720|pt', () => {
+    execCount++;
+    return Promise.resolve({ id: 'fresh_2', filePath: '/tmp/fresh_2.mp4' });
+  });
+
+  releaseFirstTeardown();
+  const res2 = await p2;
+  assert.equal(execCount, 2, 'Novo pedido não deve reutilizar entrada abortada em teardown');
+  assert.equal(res2.id, 'fresh_2');
+});
+
+test('resultCache respeita maxCacheEntries e routes/youtube.js /api/media/download repassa quality', async () => {
+  const coord = manager.createMediaDownloadCoordinator({
+    maxConcurrent: 2,
+    maxCacheEntries: 8,
+    existsSync: () => true
+  });
+  for (let i = 0; i < 12; i++) {
+    await coord.run(`k_${i}`, async () => ({ id: `id_${i}`, filePath: `/tmp/id_${i}.mp4` }));
+  }
+  assert.ok(coord.getStats().cachedCount <= 8, 'resultCache deve permanecer limitado por maxCacheEntries');
+
+  const req = new EventEmitter();
+  req.method = 'GET';
+  req.url = '/api/media/download?url=dQw4w9WgXcQ&format=mp4&quality=1080&lang=pt';
+  req.headers = {};
+  req.socket = { remoteAddress: '127.0.0.1' };
+
+  const res = new EventEmitter();
+  res.statusCode = 200;
+  res.headers = {};
+  res.writableEnded = false;
+  res.destroyed = false;
+  res.writeHead = (c, h) => { res.statusCode = c; res.headers = h; };
+  res.end = () => { res.writableEnded = true; };
+
+  let gotQuality = null;
+  await youtubeRoutes.handle(req, res, {
+    pathname: '/api/media/download',
+    reqUrl: new URL('http://localhost:8080' + req.url),
+    body: {},
+    downloadMediaFile: async (_u, _f, _p, quality) => {
+      gotQuality = quality;
+      return { id: 'm1', url: '/api/media/file/m1.mp4' };
+    }
+  });
+  assert.equal(gotQuality, '1080');
+
+  const serverCode = fs.readFileSync(path.join(__dirname, '../main/server.js'), 'utf8');
+  assert.ok(serverCode.includes('cleanupTimersAndState(true)'), 'onAbort deve manter forceKillTimer ativo até proc fechar');
+  assert.ok(serverCode.includes('playUrlPending.has(safeHref)'), 'resolvePlayableMediaUrl deve deduplicar resoluções concorrentes');
+});
+
+test('routes/youtube.js /api/media/download-status evita complete sem url e HEAD /api/media/file não abre stream', async () => {
+  const jobs = new Map();
+  jobs.set('job_premature', {
+    jobId: 'job_premature',
+    stage: 'complete',
+    progress: 100,
+    text: 'Finalizando...',
+    result: null
+  });
+  jobs.set('job_url_only', {
+    jobId: 'job_url_only',
+    stage: 'complete',
+    progress: 100,
+    id: 'm2',
+    filename: 'm2.mp4',
+    title: 'Teste',
+    format: 'mp4',
+    url: '/api/media/file/m2.mp4',
+    result: null
+  });
+
+  const callStatus = async (jobId) => {
+    const req = new EventEmitter();
+    req.method = 'GET';
+    req.url = `/api/media/download-status?jobId=${jobId}`;
+    req.headers = {};
+    let body = '';
+    const res = new EventEmitter();
+    res.writableEnded = false;
+    res.writeHead = () => {};
+    res.end = (chunk) => { body += String(chunk || ''); res.writableEnded = true; };
+    await youtubeRoutes.handle(req, res, {
+      pathname: '/api/media/download-status',
+      reqUrl: new URL('http://localhost:8080' + req.url),
+      body: {},
+      mediaJobs: jobs
+    });
+    return JSON.parse(body);
+  };
+
+  const s1 = await callStatus('job_premature');
+  assert.equal(s1.stage, 'finalizing', 'Sem result ou url, download-status não deve expor stage=complete vazio');
+  const s2 = await callStatus('job_url_only');
+  assert.equal(s2.stage, 'complete');
+  assert.equal(s2.url, '/api/media/file/m2.mp4');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppl-media-head-'));
+  try {
+    const mp4Path = path.join(tmpDir, 'sample.mp4');
+    fs.writeFileSync(mp4Path, Buffer.alloc(64, 1));
+    const reqHead = new EventEmitter();
+    reqHead.method = 'HEAD';
+    reqHead.url = '/api/media/file/sample.mp4?title=MeuVideo';
+    reqHead.headers = {};
+    const resHead = new EventEmitter();
+    resHead.statusCode = 0;
+    resHead.headers = {};
+    resHead.writableEnded = false;
+    let bodyChunks = 0;
+    resHead.writeHead = (c, h) => { resHead.statusCode = c; resHead.headers = h; };
+    resHead.write = () => { bodyChunks++; return true; };
+    resHead.end = (chunk) => { if (chunk) bodyChunks++; resHead.writableEnded = true; };
+
+    await youtubeRoutes.handle(reqHead, resHead, {
+      pathname: '/api/media/file/sample.mp4',
+      reqUrl: new URL('http://localhost:8080' + reqHead.url),
+      body: {},
+      MEDIA_DOWNLOADS_DIR: tmpDir
+    });
+    assert.equal(resHead.statusCode, 200);
+    assert.equal(resHead.headers['Content-Length'], 64);
+    assert.equal(resHead.headers['Content-Type'], 'video/mp4');
+    assert.equal(bodyChunks, 0, 'HEAD /api/media/file não deve transmitir corpo');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('resolveCompletedMediaFile ignora parciais/vazios, aceita fallback de extensão e /api/media/file serve opus/m4v', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppl-media-resolve-'));
+  try {
+    const fileId = 'media_3000_ab12c';
+    fs.writeFileSync(path.join(tmpDir, `${fileId}.info.json`), '{"title":"ok"}');
+    fs.writeFileSync(path.join(tmpDir, `${fileId}.mp4`), Buffer.alloc(0));
+    fs.writeFileSync(path.join(tmpDir, `${fileId}.temp.mp4`), Buffer.alloc(512, 1));
+    fs.writeFileSync(path.join(tmpDir, `${fileId}.f137.mp4`), Buffer.alloc(512, 2));
+    fs.writeFileSync(path.join(tmpDir, `${fileId}.mp4.part`), Buffer.alloc(512, 3));
+
+    assert.equal(
+      manager.resolveCompletedMediaFile(tmpDir, fileId, 'mp4'),
+      null,
+      'Arquivo 0-byte, .temp.mp4, .f137.mp4 e .part não devem ser resolvidos como mídia pronta'
+    );
+
+    const webmPath = path.join(tmpDir, `${fileId}.webm`);
+    fs.writeFileSync(webmPath, Buffer.alloc(256, 7));
+    const fallbackRes = manager.resolveCompletedMediaFile(tmpDir, fileId, 'mp4');
+    assert.ok(fallbackRes, 'Deve resolver fallback .webm não-vazio quando .mp4 falhou');
+    assert.equal(fallbackRes.filename, `${fileId}.webm`);
+    assert.equal(fallbackRes.ext, 'webm');
+    assert.equal(fallbackRes.size, 256);
+
+    const mp4Path = path.join(tmpDir, `${fileId}.mp4`);
+    fs.writeFileSync(mp4Path, Buffer.alloc(128, 9));
+    const preferredRes = manager.resolveCompletedMediaFile(tmpDir, fileId, 'mp4');
+    assert.equal(preferredRes.filename, `${fileId}.mp4`, 'Deve priorizar a extensão preferida quando não-vazia');
+
+    // Testa /api/media/file com .opus e .m4v
+    fs.writeFileSync(path.join(tmpDir, 'track.opus'), Buffer.alloc(32, 4));
+    const reqOpus = new EventEmitter();
+    reqOpus.method = 'HEAD';
+    reqOpus.url = '/api/media/file/track.opus?title=Faixa';
+    reqOpus.headers = {};
+    const resOpus = new EventEmitter();
+    resOpus.statusCode = 0;
+    resOpus.headers = {};
+    resOpus.writeHead = (c, h) => { resOpus.statusCode = c; resOpus.headers = h; };
+    resOpus.end = () => { resOpus.writableEnded = true; };
+    await youtubeRoutes.handle(reqOpus, resOpus, {
+      pathname: '/api/media/file/track.opus',
+      reqUrl: new URL('http://localhost:8080' + reqOpus.url),
+      body: {},
+      MEDIA_DOWNLOADS_DIR: tmpDir
+    });
+    assert.equal(resOpus.statusCode, 200);
+    assert.equal(resOpus.headers['Content-Type'], 'audio/opus');
+
+    const serverCode = fs.readFileSync(path.join(__dirname, '../main/server.js'), 'utf8');
+    assert.ok(serverCode.includes('mediaDownloadManager.resolveCompletedMediaFile('), 'downloadMediaFile deve validar arquivo concluído no disco antes de emitir complete');
+    assert.ok(serverCode.includes("detached: process.platform !== 'win32'") && serverCode.includes('killMediaProcessTree('), 'downloadMediaFile deve isolar grupo de processo para encerrar yt-dlp+ffmpeg ao abortar');
+    assert.ok(serverCode.includes('runAudioExtract(') && serverCode.includes("'ios,tv,mweb,web'"), 'getFullAudioStreamByVideoId deve ter fallback de clientes yt-dlp');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('routes/youtube.js /api/youtube-oembed sanitiza HTML/erro upstream e evita Cache-Control 24h em não-200', async () => {
+  const req = new EventEmitter();
+  req.method = 'GET';
+  req.url = '/api/youtube-oembed?v=aBcDeFg1234';
+  req.headers = {};
+  let status = 0;
+  let headers = {};
+  let body = '';
+  const res = new EventEmitter();
+  res.writableEnded = false;
+  res.destroyed = false;
+  res.writeHead = (c, h) => { status = c; headers = h; };
+  res.end = (chunk) => { body += String(chunk || ''); res.writableEnded = true; };
+
+  await youtubeRoutes.handle(req, res, {
+    pathname: '/api/youtube-oembed',
+    reqUrl: new URL('http://localhost:8080' + req.url),
+    body: {},
+    httpsGet: (_url, _opts, cb) => {
+      const upReq = new EventEmitter();
+      upReq.setTimeout = () => {};
+      upReq.destroy = () => {};
+      process.nextTick(() => {
+        const upRes = new EventEmitter();
+        upRes.statusCode = 429;
+        cb(upRes);
+        upRes.emit('data', '<html><body>Too Many Requests</body></html>');
+        upRes.emit('end');
+      });
+      return upReq;
+    }
+  });
+
+  assert.equal(status, 429);
+  assert.equal(headers['Cache-Control'], 'no-store');
+  assert.deepEqual(JSON.parse(body), {});
+});
+
+test('server.js getFullAudioStream valida URL e usa fallback de clientes yt-dlp; handleAudioStreamingProxy silencia aborto intencional do cliente', () => {
+  const fs = require('fs');
+  const serverCode = fs.readFileSync(path.join(__dirname, '../main/server.js'), 'utf8');
+  const fnIdx = serverCode.indexOf('function getFullAudioStream(');
+  const fnEnd = serverCode.indexOf('function hasCachedAudioStream(', fnIdx);
+  assert.ok(fnIdx !== -1 && fnEnd > fnIdx, 'getFullAudioStream deve existir em server.js');
+  const fnSlice = serverCode.slice(fnIdx, fnEnd);
+  assert.ok(fnSlice.includes('is_valid_stream_url'), 'getFullAudioStream deve validar streamUrl via is_valid_stream_url');
+  assert.ok(fnSlice.includes("'youtube:player_client=ios,tv,mweb,web'"), 'getFullAudioStream deve ter fallback de clientes yt-dlp na 2a tentativa');
+
+  const abortIdx = serverCode.indexOf('const abortUpstream = () => {');
+  assert.ok(abortIdx !== -1, 'abortUpstream deve existir em handleAudioStreamingProxy');
+  const abortSlice = serverCode.slice(abortIdx, abortIdx + 420);
+  assert.ok(abortSlice.includes('if (res.writableEnded && !res.destroyed) return;'), 'abortUpstream não deve marcar clientAborted após resposta finalizada');
+
+  const errIdx = serverCode.indexOf("proxyReq.on('error', (err) => {");
+  assert.ok(errIdx !== -1);
+  const errSlice = serverCode.slice(errIdx, errIdx + 260);
+  assert.ok(errSlice.includes('if (clientAborted) return;'), 'proxyReq error após clientAborted deve retornar sem logar [STREAM PROXY WARN]');
+
+  const hlsIdx = serverCode.indexOf('if (isHlsPayload && statusCode >= 200 && statusCode < 300)');
+  assert.ok(hlsIdx !== -1, 'Bloco HLS de handleAudioStreamingProxy deve existir');
+  const hlsSlice = serverCode.slice(hlsIdx, hlsIdx + 4200);
+  assert.ok(hlsSlice.includes('try { proxyReq.destroy(); } catch (e) {}'), 'HEAD em HLS deve destruir proxyReq');
+  assert.ok(hlsSlice.includes('hlsOverflow') && hlsSlice.includes('res.writeHead(413'), 'Playlist HLS acima de 2MB deve retornar 413 e encerrar upstream');
+  assert.ok(hlsSlice.includes("proxyRes.on('close'"), 'Playlist HLS interrompida antes de end deve liquidar resposta sem travar');
+});
+
+test('routes/youtube.js /api/youtube-oembed e /api/yt-thumb liquidam e limpam in-flight em close prematuro', async () => {
+  const invokePrematureClose = async (pathname, query) => {
+    let calls = 0;
+    const runOnce = async () => {
+      const req = new EventEmitter();
+      req.method = 'GET';
+      req.url = `${pathname}?${query}`;
+      req.headers = {};
+      let status = 0;
+      let body = '';
+      const res = new EventEmitter();
+      res.writableEnded = false;
+      res.destroyed = false;
+      res.writeHead = (c) => { status = c; };
+      res.end = (chunk) => { body += String(chunk || ''); res.writableEnded = true; };
+      await youtubeRoutes.handle(req, res, {
+        pathname,
+        reqUrl: new URL('http://localhost:8080' + req.url),
+        body: {},
+        httpsGet: (_url, _opts, cb) => {
+          calls++;
+          const upReq = new EventEmitter();
+          upReq.setTimeout = () => {};
+          upReq.destroy = () => {};
+          process.nextTick(() => {
+            const upRes = new EventEmitter();
+            upRes.statusCode = 200;
+            upRes.headers = { 'content-type': 'image/jpeg' };
+            cb(upRes);
+            upRes.emit('close');
+          });
+          return upReq;
+        }
+      });
+      return { status, body };
+    };
+    const first = await runOnce();
+    const second = await runOnce();
+    return { first, second, calls };
+  };
+
+  const oembedRes = await invokePrematureClose('/api/youtube-oembed', 'v=CloseTst001');
+  assert.equal(oembedRes.first.status, 502);
+  assert.equal(oembedRes.second.status, 502);
+  assert.equal(oembedRes.calls, 2, 'ytOembedInFlight deve ser limpo após close prematuro');
+
+  const thumbRes = await invokePrematureClose('/api/yt-thumb', 'v=CloseTst002');
+  assert.equal(thumbRes.first.status, 502);
+  assert.equal(thumbRes.second.status, 502);
+  assert.equal(thumbRes.calls, 2, 'ytThumbInFlight deve ser limpo após close prematuro');
+});
+
+test('server.js fetchJsonDirectFast, runYtdlpDirectStream e /api/external-video-stream tratam overflow, proxy e close HLS', () => {
+  const serverCode = fs.readFileSync(path.join(__dirname, '../main/server.js'), 'utf8');
+
+  const jsonIdx = serverCode.indexOf('function fetchJsonDirectFast(');
+  const jsonEnd = serverCode.indexOf('function runYtdlpDirectStream(', jsonIdx);
+  assert.ok(jsonIdx !== -1 && jsonEnd > jsonIdx);
+  const jsonSlice = serverCode.slice(jsonIdx, jsonEnd);
+  assert.ok(jsonSlice.includes('hardTimer'), 'fetchJsonDirectFast deve ter hardTimer contra slowloris');
+  assert.ok(jsonSlice.includes("res.on('close'") && jsonSlice.includes("res.on('error'"), 'fetchJsonDirectFast deve liquidar em close/error');
+  assert.ok(jsonSlice.includes('req.destroy()') && jsonSlice.includes('overflow = true'), 'fetchJsonDirectFast deve abortar e liquidar em overflow >512KB');
+
+  const directIdx = serverCode.indexOf('function runYtdlpDirectStream(');
+  const directEnd = serverCode.indexOf('async function resolveExternalVideoInfo(', directIdx);
+  assert.ok(directIdx !== -1 && directEnd > directIdx);
+  const directSlice = serverCode.slice(directIdx, directEnd);
+  assert.ok(directSlice.includes('...ytdlpProxyArgs()'), 'runYtdlpDirectStream deve respeitar ytdlpProxyArgs');
+  assert.ok(directSlice.includes("'--js-runtimes', 'node'"), 'runYtdlpDirectStream deve usar runtime node');
+
+  const extIdx = serverCode.indexOf("if (pathname === '/api/external-video-stream')");
+  assert.ok(extIdx !== -1);
+  const extSlice = serverCode.slice(extIdx, extIdx + 12000);
+  assert.ok(extSlice.includes("failStream(502, 'Playlist HLS interrompida')"), '/api/external-video-stream deve encerrar HLS truncada sem travar');
+  assert.ok(extSlice.includes('hardTimer = setTimeout(onConnectTimeout, 18000)'), '/api/external-video-stream deve usar hardTimer contra slowloris/TTFB');
+  assert.ok(extSlice.includes('try { upRes.destroy(); } catch (e) {}') && extSlice.includes('upReq = lib.get('), '/api/external-video-stream deve destruir socket de redirect e proteger lib.get');
+});
+
+test('routes/youtube.js /api/youtube-oembed e /api/yt-thumb liquidam por hardTimer e exceção síncrona sem travar in-flight', async () => {
+  const invoke = async (pathname, query, httpsGet) => {
+    const req = new EventEmitter();
+    req.method = 'GET';
+    req.url = `${pathname}?${query}`;
+    req.headers = {};
+    let status = 0;
+    let body = '';
+    const res = new EventEmitter();
+    res.writableEnded = false;
+    res.destroyed = false;
+    res.writeHead = (c) => { status = c; };
+    res.end = (chunk) => { body += String(chunk || ''); res.writableEnded = true; };
+    await youtubeRoutes.handle(req, res, {
+      pathname,
+      reqUrl: new URL('http://localhost:8080' + req.url),
+      body: {},
+      ytMetaTimeoutMs: 30,
+      httpsGet
+    });
+    return { status, body };
+  };
+
+  let hangCalls = 0;
+  const hangGet = () => {
+    hangCalls++;
+    const req = new EventEmitter();
+    req.setTimeout = () => {};
+    req.destroy = () => { req.destroyed = true; };
+    return req;
+  };
+  const keepAlive = setTimeout(() => {}, 500);
+  try {
+    const oe1 = await invoke('/api/youtube-oembed', 'v=HardTst0001', hangGet);
+    const oe2 = await invoke('/api/youtube-oembed', 'v=HardTst0001', hangGet);
+    assert.equal(oe1.status, 504);
+    assert.equal(oe2.status, 504);
+    assert.equal(hangCalls, 2, 'ytOembedInFlight deve ser limpo após hardTimer');
+  } finally {
+    clearTimeout(keepAlive);
+  }
+
+  let throwCalls = 0;
+  const throwGet = () => {
+    throwCalls++;
+    throw new Error('sync network failure');
+  };
+  const th1 = await invoke('/api/yt-thumb', 'v=SyncErr0001', throwGet);
+  const th2 = await invoke('/api/yt-thumb', 'v=SyncErr0001', throwGet);
+  assert.equal(th1.status, 502);
+  assert.equal(th2.status, 502);
+  assert.equal(throwCalls, 2, 'ytThumbInFlight deve ser limpo após exceção síncrona');
+});

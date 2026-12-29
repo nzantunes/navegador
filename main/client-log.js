@@ -52,22 +52,18 @@ async function handleClientLog(req, res, requesterIp) {
   let payload;
   try { payload = JSON.parse(raw); } catch (e) { return; }
   const entries = Array.isArray(payload && payload.errors) ? payload.errors.slice(0, 20) : [payload];
-  const ua = clip(req.headers['user-agent'], 160);
-  const ip = clip(requesterIp, 64);
 
   for (const item of entries) {
     if (!item || typeof item !== 'object') continue;
     const line = [
       new Date().toISOString(),
       `[${clip(item.kind || 'error', 20)}]`,
-      `page=${clip(item.page, 80)}`,
+      `page=${clip(String(item.page || '').split('?')[0], 80)}`,
       `v=${clip(item.version, 40)}`,
       `msg=${clip(item.message, 500)}`,
       item.source ? `at=${clip(item.source, 160)}:${clip(item.line, 8)}:${clip(item.col, 8)}` : '',
       item.stack ? `stack=${clip(item.stack, 1200)}` : '',
-      item.count > 1 ? `x${clip(item.count, 6)}` : '',
-      `ip=${ip}`,
-      `ua=${ua}`
+      item.count > 1 ? `x${clip(item.count, 6)}` : ''
     ].filter(Boolean).join(' ');
     appendLine('client-errors.log', line);
   }

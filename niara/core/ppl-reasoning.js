@@ -312,6 +312,53 @@ function selectCleanContext(question, webSources = [], memFacts = []) {
 }
 
 /**
+ * Fecha resposta longa cortada no meio por maxTokens preservando blocos de código markdown fechados
+ * (evita podar respostas técnicas terminadas em crase/bloco ```).
+ */
+function hasBalancedCodeFences(text) {
+  return ((String(text || '').match(/```/g) || []).length % 2) === 0;
+}
+
+function closeTruncatedReply(rawText, minLen = 160) {
+  let text = String(rawText || '').trim();
+  if (!text || text.length <= minLen) return text;
+  const balanced = hasBalancedCodeFences(text);
+  if (balanced && (/[.!?…)"'»\]`\n]$/.test(text) || /https?:\/\/\S+$/i.test(text))) {
+    return text;
+  }
+  const searchLimit = balanced ? text.length : Math.max(0, text.lastIndexOf('```'));
+  const head = text.slice(0, searchLimit);
+  const lastEnd = Math.max(
+    head.lastIndexOf('. '),
+    head.lastIndexOf('.\n'),
+    head.lastIndexOf('! '),
+    head.lastIndexOf('!\n'),
+    head.lastIndexOf('? '),
+    head.lastIndexOf('?\n')
+  );
+  if (lastEnd >= Math.floor(text.length * 0.5)) {
+    return text.slice(0, lastEnd + 1).trim();
+  }
+  if (!balanced && searchLimit >= 0 && text.indexOf('\n', searchLimit) !== -1) {
+    return `${text}\n\`\`\``;
+  }
+  if (balanced) {
+    const lastClause = Math.max(head.lastIndexOf(', '), head.lastIndexOf('; '));
+    if (lastClause > lastEnd && lastClause >= Math.floor(text.length * 0.55)) {
+      return `${text.slice(0, lastClause).trim()}.`;
+    }
+    if (lastEnd >= Math.max(40, Math.floor(text.length * 0.30))) {
+      return text.slice(0, lastEnd + 1).trim();
+    }
+    const lastSpace = head.lastIndexOf(' ');
+    if (lastSpace >= Math.floor(text.length * 0.70)) {
+      return `${text.slice(0, lastSpace).trim()}…`;
+    }
+  }
+  return text;
+}
+
+/**
  * Verificação pós-geração (< 1ms em CPU):
  * - Remove vazamentos de prompt / ChatML / prefixos robóticos
  * - Valida e corrige citações [1]..[N] (remove números inexistentes e ancora se faltou citação)
@@ -366,20 +413,8 @@ function verifyAndPolishAnswer(question, rawAnswer, sources = [], options = {}) 
     }
   }
 
-  // Fecha na última sentença completa se cortou no meio por maxTokens
-  if (text.length > 160 && !/[.!?…)"'»\]\n]$/.test(text) && !/https?:\/\/\S+$/i.test(text)) {
-    const lastEnd = Math.max(
-      text.lastIndexOf('. '),
-      text.lastIndexOf('.\n'),
-      text.lastIndexOf('! '),
-      text.lastIndexOf('!\n'),
-      text.lastIndexOf('? '),
-      text.lastIndexOf('?\n')
-    );
-    if (lastEnd >= Math.floor(text.length * 0.5)) {
-      text = text.slice(0, lastEnd + 1).trim();
-    }
-  }
+  // Fecha na última sentença completa se cortou no meio por maxTokens (preservando blocos de código)
+  text = closeTruncatedReply(text, 160);
 
   if (fixedCitations) store.totalCitationsFixed += 1;
   store.totalVerifiedAnswers += 1;
@@ -828,6 +863,51 @@ function solveSymbolicQuery(message, history = [], clientLocale = null) {
     }
   }
 
+  // 13b. Porcentagem em português (ex.: "Quanto é 35% de 480?", "12,5% de R$ 1.200")
+  if (!/%.*%/.test(q) && !/[+\-*/^]/.test(q) && !/\b(?:desconto|abatimento|off|acrescimo|aumento|juros|compostos?|simples)\b/.test(q)) {
+    const mPtPct = q.match(/(\d+(?:[.,]\d+)?)\s*%\s+(?:de|sobre)\s+(?:r\$\s*)?(\d+(?:[.,]\d+)*)(?!\s*(?:%|x\b|vezes|parcelas|mes|ano|kg|km|ml|g\b|l\b))/);
+    if (mPtPct) {
+      const pct = parseLocaleNum(mPtPct[1]);
+      const base = parseLocaleNum(mPtPct[2]);
+      if (Number.isFinite(pct) && Number.isFinite(base)) {
+        const res = (base * pct) / 100;
+        const isMoney = /\b(?:reais|real)\b|r\$/i.test(raw);
+        const fmtMoney = (v) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const resStr = isMoney ? fmtMoney(res) : fmtNumBr(res, 4);
+        const baseStr = isMoney ? fmtMoney(base) : fmtNumBr(base, 4);
+        return {
+          reply: `🧮 **Cálculo Exato:** **${fmtNumBr(pct, 4)}%** de **${baseStr}** = **${resStr}**`,
+          engine: 'Papaléguas Raciocínio Simbólico (PPL)',
+          category: 'math_percent_pt'
+        };
+      }
+    }
+  }
+
+  // 13c. Divisão igualitária de conta/valor (ex.: "Se uma conta de R$ 342 for dividida igualmente entre 6 pessoas, quanto cada uma paga?")
+  if (!/\b(?:%|desconto|juros|parcela)\b/.test(q)) {
+    const mSplit1 = q.match(/(?:conta|valor|total|quantia|despesa|r\$)?\s*(?:de\s+)?(?:r\$\s*)?(\d+(?:[.,]\d+)*)\s*(?:reais)?[\w\s]{0,24}?(?:dividid[oa]s?|repartid[oa]s?|partilhad[oa]s?|rachad[oa]s?)\s*(?:igualmente\s+)?(?:entre|por|para|em)\s+(\d+(?:[.,]\d+)*)\s*(?:pessoas?|amigos?|participantes?|partes?|irmaos?|integrantes?)?/);
+    const mSplit2 = q.match(/(?:dividir|divida|repartir|reparta|rachar|rache)\s+(?:igualmente\s+)?(?:uma?\s+conta\s+de\s+)?(?:r\$\s*)?(\d+(?:[.,]\d+)*)\s*(?:reais\s+)?(?:igualmente\s+)?(?:entre|por|para|em)\s+(\d+(?:[.,]\d+)*)\s*(?:pessoas?|amigos?|participantes?|partes?|irmaos?|integrantes?)?/);
+    const mSplit = mSplit1 || mSplit2;
+    if (mSplit) {
+      const total = parseLocaleNum(mSplit[1]);
+      const parts = parseLocaleNum(mSplit[2]);
+      if (Number.isFinite(total) && Number.isFinite(parts) && total > 0 && parts > 0) {
+        const each = total / parts;
+        const isMoney = /\b(?:reais|real|conta|paga|pagar|despesa|rachar)\b|r\$/i.test(raw);
+        const fmtMoney = (v) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const totalStr = isMoney ? fmtMoney(total) : fmtNumBr(total, 4);
+        const eachStr = isMoney ? fmtMoney(each) : fmtNumBr(each, 4);
+        const unitLbl = /\b(?:pessoas?|amigos?|participantes?|irmaos?|integrantes?)\b/.test(q) ? 'por pessoa' : 'por parte';
+        return {
+          reply: `🧮 **Divisão Exata:** **${totalStr}** ÷ **${fmtNumBr(parts, 2)}** = **${eachStr}** ${unitLbl}.`,
+          engine: 'Papaléguas Raciocínio Simbólico (PPL)',
+          category: 'math_split_equal'
+        };
+      }
+    }
+  }
+
   // 10) Equação de 1º grau exata (ex.: "2x + 10 = 34", "3x - 5 = 16", "x + 7 = 20")
   const mLin = raw.match(/(?:^|[^\w])(-?\d*(?:[.,]\d+)?)\s*x\s*([+-])\s*(\d+(?:[.,]\d+)?)\s*=\s*(-?\d+(?:[.,]\d+)?)/i);
   if (mLin) {
@@ -947,7 +1027,223 @@ function solveSymbolicQuery(message, history = [], clientLocale = null) {
     }
   }
 
-  // 15) Expressões aritméticas simples (ex.: "Qual é 2+2?", "quanto é 15 * 8?", "(100 - 25) / 5", "25 mais 17")
+  // 15) Regra de três simples direta (ex.: "se 5 metros custam 40 reais, quanto custam 12 metros?" ou "regra de 3: 4 para 20, 9 para x")
+  {
+    const r3a = raw.match(/\bse\s+([\d.,]+)\s+([^\d,.;?!]{1,24}?)\s+(?:custam?|valem?|produzem?|fazem?|levam?|rendem?|equivalem?\s+a|d[aã]o|gastam?|consomem?)\s+(?:r\$\s*)?([\d.,]+)\s*([^,.;?!]{0,20})[,;\s]+(?:quanto\s+(?:custam?|valem?|produzem?|fazem?|levam?|rendem?|d[aã]o|gastam?|consomem?)|quant[oa]s?\s+[^?\d]{0,20}?(?:em|para|com)?)\s*([\d.,]+)/i);
+    const r3b = !r3a ? raw.match(/\bregra\s+de\s+(?:3|tr[eê]s)\b[^\d]*([\d.,]+)\s+(?:est[aá]\s+para|para|->|=|:)\s*([\d.,]+)[^\d]+([\d.,]+)/i) : null;
+    if (r3a) {
+      const a = parseLocaleNum(r3a[1]);
+      const b = parseLocaleNum(r3a[3]);
+      const c = parseLocaleNum(r3a[5]);
+      const unitB = String(r3a[4] || '').trim();
+      if (Number.isFinite(a) && a !== 0 && Number.isFinite(b) && Number.isFinite(c)) {
+        const x = (b * c) / a;
+        const suffix = unitB ? ` ${unitB}` : '';
+        return {
+          reply: `📐 **Regra de Três Exata:** (${fmtNumBr(b)} × ${fmtNumBr(c)}) ÷ ${fmtNumBr(a)} = **${fmtNumBr(x, 4)}${suffix}**.`,
+          engine: 'Papaléguas Raciocínio Simbólico (PPL)',
+          category: 'math_rule_of_three'
+        };
+      }
+    } else if (r3b) {
+      const a = parseLocaleNum(r3b[1]);
+      const b = parseLocaleNum(r3b[2]);
+      const c = parseLocaleNum(r3b[3]);
+      if (Number.isFinite(a) && a !== 0 && Number.isFinite(b) && Number.isFinite(c)) {
+        const x = (b * c) / a;
+        return {
+          reply: `📐 **Regra de Três Exata:** (${fmtNumBr(b)} × ${fmtNumBr(c)}) ÷ ${fmtNumBr(a)} = **${fmtNumBr(x, 4)}**.`,
+          engine: 'Papaléguas Raciocínio Simbólico (PPL)',
+          category: 'math_rule_of_three'
+        };
+      }
+    }
+  }
+
+  // 16) Juros compostos, juros simples e parcelamento (Price / sem juros)
+  {
+    const jcM = raw.match(/\bjuros\s+(compostos?|simples)\b[^\d]*(?:r\$\s*)?([\d.,]+)[^\d]+([\d.,]+)\s*%[^\d]+(\d+)\s*(m[eê]s(?:es)?|anos?)/i);
+    if (jcM) {
+      const isComp = jcM[1].toLowerCase().startsWith('compost');
+      const cap = parseLocaleNum(jcM[2]);
+      const ratePct = parseLocaleNum(jcM[3]);
+      const n = Number(jcM[4]);
+      const unit = jcM[5].toLowerCase().startsWith('ano') ? 'anos' : 'meses';
+      if (Number.isFinite(cap) && cap > 0 && Number.isFinite(ratePct) && ratePct >= 0 && Number.isFinite(n) && n > 0 && n <= 600) {
+        const r = ratePct / 100;
+        const total = isComp ? cap * Math.pow(1 + r, n) : cap * (1 + r * n);
+        const juros = total - cap;
+        return {
+          reply: `💰 **Juros ${isComp ? 'Compostos' : 'Simples'} (Exato):** Capital R$ ${fmtNumBr(cap, 2)} a ${fmtNumBr(ratePct, 2)}% por ${n} ${unit} → Montante **R$ ${fmtNumBr(total, 2)}** (juros de **R$ ${fmtNumBr(juros, 2)}**).`,
+          engine: 'Papaléguas Raciocínio Simbólico (PPL)',
+          category: 'math_interest'
+        };
+      }
+    }
+    const parcM = raw.match(/\b(?:parcelar|financiar|empr[eé]stimo\s+de)\s+(?:r\$\s*)?([\d.,]+)\s+(?:reais\s+)?em\s+(\d+)\s*(?:x|vezes|parcelas?)(?:\s+(?:com\s+)?([\d.,]+)\s*%\s*(?:ao\s+m[eê]s|a\.?m\.?))?/i);
+    if (parcM) {
+      const principal = parseLocaleNum(parcM[1]);
+      const n = Number(parcM[2]);
+      const ratePct = parcM[3] ? parseLocaleNum(parcM[3]) : 0;
+      if (Number.isFinite(principal) && principal > 0 && Number.isFinite(n) && n >= 1 && n <= 480 && Number.isFinite(ratePct) && ratePct >= 0) {
+        const r = ratePct / 100;
+        const pmt = r === 0 ? (principal / n) : (principal * (r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1));
+        const total = pmt * n;
+        const extra = r === 0 ? 'sem juros' : `a ${fmtNumBr(ratePct, 2)}% a.m. (total R$ ${fmtNumBr(total, 2)}, juros R$ ${fmtNumBr(total - principal, 2)})`;
+        return {
+          reply: `💳 **Parcelamento Exato:** R$ ${fmtNumBr(principal, 2)} em **${n}x de R$ ${fmtNumBr(pmt, 2)}** ${extra}.`,
+          engine: 'Papaléguas Raciocínio Simbólico (PPL)',
+          category: 'math_installments'
+        };
+      }
+    }
+  }
+
+  // 17) Diferença entre datas e dias úteis (dd/mm/aaaa)
+  {
+    const parseBrDate = (dStr) => {
+      const m = String(dStr || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if (!m) return null;
+      const d = new Date(Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1])));
+      if (d.getUTCFullYear() !== Number(m[3]) || d.getUTCMonth() !== Number(m[2]) - 1 || d.getUTCDate() !== Number(m[1])) return null;
+      return d;
+    };
+    const betweenM = raw.match(/\bquantos\s+dias\s+(?:([uú]teis)\s+)?(?:h[aá]\s+)?entre\s+(\d{1,2}\/\d{1,2}\/\d{4})\s+e\s+(\d{1,2}\/\d{1,2}\/\d{4})/i);
+    if (betweenM) {
+      const onlyBiz = Boolean(betweenM[1]);
+      const d1 = parseBrDate(betweenM[2]);
+      const d2 = parseBrDate(betweenM[3]);
+      if (d1 && d2) {
+        const start = d1 <= d2 ? d1 : d2;
+        const end = d1 <= d2 ? d2 : d1;
+        const diffDays = Math.round((end.getTime() - start.getTime()) / 86400000);
+        if (onlyBiz && diffDays <= 4000) {
+          let biz = 0;
+          for (let cur = new Date(start.getTime()); cur <= end; cur.setUTCDate(cur.getUTCDate() + 1)) {
+            const dow = cur.getUTCDay();
+            if (dow !== 0 && dow !== 6) biz++;
+          }
+          return {
+            reply: `📅 **Dias Úteis Exatos:** entre ${betweenM[2]} e ${betweenM[3]} há **${biz} dias úteis** (seg–sex, desconsiderando feriados; total de ${diffDays} dias corridos).`,
+            engine: 'Papaléguas Raciocínio Simbólico (PPL)',
+            category: 'date_business_days'
+          };
+        }
+        return {
+          reply: `📅 **Diferença Exata entre Datas:** entre ${betweenM[2]} e ${betweenM[3]} há **${diffDays} dias** (${fmtNumBr(diffDays / 7, 1)} semanas).`,
+          engine: 'Papaléguas Raciocínio Simbólico (PPL)',
+          category: 'date_diff'
+        };
+      }
+    }
+    const untilM = raw.match(/\bquantos\s+dias\s+(?:faltam\s+para|at[eé])\s+(\d{1,2}\/\d{1,2}\/\d{4})/i);
+    if (untilM) {
+      const target = parseBrDate(untilM[1]);
+      if (target) {
+        const now = new Date();
+        const todayUtc = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+        const diff = Math.round((target.getTime() - todayUtc.getTime()) / 86400000);
+        const msg = diff > 0
+          ? `Faltam **${diff} dias** para ${untilM[1]}.`
+          : (diff === 0 ? `${untilM[1]} é **hoje**!` : `${untilM[1]} foi há **${Math.abs(diff)} dias**.`);
+        return {
+          reply: `📅 **Calendário Exato:** ${msg}`,
+          engine: 'Papaléguas Raciocínio Simbólico (PPL)',
+          category: 'date_countdown'
+        };
+      }
+    }
+  }
+
+  // 18) Conversão de dados digitais (B, KB, MB, GB, TB) e velocidade (km/h <-> m/s <-> mph)
+  {
+    const dataM = raw.match(/(?:converta|convert[ae]|quantos?|quanto\s+[eé])?[^\d]*([\d.,]+)\s*(bytes?|kb|mb|gb|tb)\s+(?:em|para|to|=)\s*(bytes?|kb|mb|gb|tb)\b/i)
+      || raw.match(/\bquantos?\s+(bytes?|kb|mb|gb|tb)\s+(?:tem|cabem\s+em|h[aá]\s+em|existem\s+em)\s+([\d.,]+)\s*(bytes?|kb|mb|gb|tb)\b/i);
+    if (dataM) {
+      const isQuantos = /^quantos?/i.test(dataM[0]) && /^(?:bytes?|kb|mb|gb|tb)$/i.test(dataM[1]);
+      const val = parseLocaleNum(isQuantos ? dataM[2] : dataM[1]);
+      const fromU = String(isQuantos ? dataM[3] : dataM[2]).toLowerCase().replace(/^bytes?$/, 'b');
+      const toU = String(isQuantos ? dataM[1] : dataM[3]).toLowerCase().replace(/^bytes?$/, 'b');
+      const powMap = { b: 0, kb: 1, mb: 2, gb: 3, tb: 4 };
+      if (Number.isFinite(val) && powMap[fromU] !== undefined && powMap[toU] !== undefined && fromU !== toU) {
+        const binRes = val * Math.pow(1024, powMap[fromU] - powMap[toU]);
+        const decRes = val * Math.pow(1000, powMap[fromU] - powMap[toU]);
+        return {
+          reply: `💾 **Conversão de Dados Exata:** ${fmtNumBr(val, 4)} ${fromU.toUpperCase()} = **${fmtNumBr(binRes, 4)} ${toU.toUpperCase()}** (padrão binário 1024) ou **${fmtNumBr(decRes, 4)} ${toU.toUpperCase()}** (decimal 1000).`,
+          engine: 'Papaléguas Raciocínio Simbólico (PPL)',
+          category: 'unit_data'
+        };
+      }
+    }
+    const spdM = raw.match(/([\d.,]+)\s*(km\/h|m\/s|mph)\s+(?:em|para|to|=)\s*(km\/h|m\/s|mph)\b/i);
+    if (spdM) {
+      const v = parseLocaleNum(spdM[1]);
+      const fU = spdM[2].toLowerCase();
+      const tU = spdM[3].toLowerCase();
+      if (Number.isFinite(v) && fU !== tU) {
+        const toMs = fU === 'km/h' ? v / 3.6 : (fU === 'mph' ? v * 0.44704 : v);
+        const out = tU === 'km/h' ? toMs * 3.6 : (tU === 'mph' ? toMs / 0.44704 : toMs);
+        return {
+          reply: `⚡ **Conversão de Velocidade Exata:** ${fmtNumBr(v, 2)} ${fU} = **${fmtNumBr(out, 2)} ${tU}**.`,
+          engine: 'Papaléguas Raciocínio Simbólico (PPL)',
+          category: 'unit_speed'
+        };
+      }
+    }
+  }
+
+  // 19) Conversão de bases numéricas (decimal, binário, hexadecimal, octal)
+  {
+    const baseToM = raw.match(/\b(?:converta|convert[ae]|quanto\s+[eé])\s+(0x[0-9a-f]+|0b[01]+|[0-9a-f]+)\s+(?:de\s+(bin[aá]rio|hexadecimal|hex|octal|decimal)\s+)?(?:em|para|to)\s+(bin[aá]rio|hexadecimal|hex|octal|decimal)\b/i);
+    if (baseToM) {
+      const rawVal = baseToM[1].trim();
+      const fromLabel = String(baseToM[2] || '').toLowerCase();
+      const toLabel = String(baseToM[3] || '').toLowerCase();
+      const parseBase = (lbl) => lbl.startsWith('bin') ? 2 : (lbl.startsWith('hex') ? 16 : (lbl.startsWith('oct') ? 8 : 10));
+      let fromBase = fromLabel ? parseBase(fromLabel) : 10;
+      let cleanDigits = rawVal;
+      if (/^0x/i.test(rawVal)) { fromBase = 16; cleanDigits = rawVal.slice(2); }
+      else if (/^0b/i.test(rawVal)) { fromBase = 2; cleanDigits = rawVal.slice(2); }
+      const toBase = parseBase(toLabel);
+      const validRe = fromBase === 2 ? /^[01]+$/ : (fromBase === 8 ? /^[0-7]+$/ : (fromBase === 16 ? /^[0-9a-f]+$/i : /^\d+$/));
+      if (validRe.test(cleanDigits) && fromBase !== toBase) {
+        const num = parseInt(cleanDigits, fromBase);
+        if (Number.isSafeInteger(num)) {
+          const out = toBase === 16 ? '0x' + num.toString(16).toUpperCase() : num.toString(toBase);
+          return {
+            reply: `🔢 **Conversão de Base Exata:** \`${rawVal}\` (base ${fromBase}) = **\`${out}\`** (base ${toBase}).`,
+            engine: 'Papaléguas Raciocínio Simbólico (PPL)',
+            category: 'math_base_conversion'
+          };
+        }
+      }
+    }
+  }
+
+  // 20) Estatística rápida (média, mediana, soma, mínimo/máximo)
+  {
+    const statM = raw.match(/\b(m[eé]dia|mediana|soma|m[aá]ximo|m[ií]nimo)\s+(?:de|dos\s+n[uú]meros|entre)?\s*[:\-]?\s*([\d.,\s;e]+)[?!.]*$/i);
+    if (statM) {
+      const op = statM[1].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      const nums = (statM[2].match(/\d+(?:[.,]\d+)?/g) || []).map((x) => parseLocaleNum(x)).filter(Number.isFinite);
+      if (nums.length >= 2 && nums.length <= 50) {
+        const sum = nums.reduce((a, b) => a + b, 0);
+        const sorted = nums.slice().sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        const median = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+        const avg = sum / nums.length;
+        const val = op === 'media' ? avg : (op === 'mediana' ? median : (op === 'soma' ? sum : (op === 'maximo' ? sorted[sorted.length - 1] : sorted[0])));
+        const label = op === 'media' ? 'Média' : (op === 'mediana' ? 'Mediana' : (op === 'soma' ? 'Soma' : (op === 'maximo' ? 'Máximo' : 'Mínimo')));
+        return {
+          reply: `📊 **Estatística Exata (${nums.length} valores):** **${label} = ${fmtNumBr(val, 4)}** (soma: ${fmtNumBr(sum, 4)}, mín: ${fmtNumBr(sorted[0], 4)}, máx: ${fmtNumBr(sorted[sorted.length - 1], 4)}).`,
+          engine: 'Papaléguas Raciocínio Simbólico (PPL)',
+          category: 'math_stats'
+        };
+      }
+    }
+  }
+
+  // 21) Expressões aritméticas simples (ex.: "Qual é 2+2?", "quanto é 15 * 8?", "(100 - 25) / 5", "25 mais 17")
   const looksLikeMathQuery = raw.length <= 120 && !/\b(?:cep|cpf|cnpj|telefone|vers[aã]o|porta|ip|http|www|cap[ií]tulo|artigo|lei|ano|data|hora)\b/i.test(raw);
   if (looksLikeMathQuery) {
     let expr = raw
@@ -1061,6 +1357,8 @@ module.exports = {
   getReasoningGuidance,
   selectCleanContext,
   verifyAndPolishAnswer,
+  closeTruncatedReply,
+  hasBalancedCodeFences,
   detectUserTeaching,
   learnCorrection,
   extractSessionMemory,

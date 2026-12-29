@@ -1010,7 +1010,7 @@ test('Página Inicial em PPL: client_guard.ppl.wasm (score_home_feed_item) e cur
 
   const curatorCode = fs.readFileSync(path.join(__dirname, '../main/routes/curator.js'), 'utf8');
   assert.ok(curatorCode.includes('sanitize_search_query') && curatorCode.includes('score_search_phrase'), 'curator.js deve usar PPL no autocomplete da página inicial');
-  assert.ok(curatorCode.includes('Papaleguas-PPL/2.0 (Native C11)') && curatorCode.includes('PPL-Native'), 'curator-recommendations deve declarar engine PPL nos headers');
+  assert.ok(curatorCode.includes("'X-Curator-Engine': 'PPL-Native'") && !curatorCode.includes("'X-Powered-By'"), 'curator-recommendations deve declarar engine PPL nos headers sem X-Powered-By');
   assert.ok(curatorCode.includes('score_baixatube_video(') && curatorCode.includes('score_filme_candidate('), 'curator-recommendations deve ranquear vídeos e filmes via PPL');
 });
 
@@ -1554,11 +1554,11 @@ test('Novos módulos PPL WebAssembly (.ppl.wasm): music_engine, cast_engine, bot
   assert.equal(Number(aiW.score_cache_eviction_priority(50000n, 10000n, 0n, 50n)), 1000);
 });
 
-test('Integração real JS + PPL: bot-commander, cast-manager, downloads-db, ipcam-search, lru-cache e tracker', () => {
-  const botCommander = require('../main/bot-commander');
-  const detected = botCommander.detectBot({ headers: { 'user-agent': 'GPTBot/1.0 (+https://openai.com/gptbot)' } });
-  assert.ok(detected && detected.isBot && detected.category === 'ai' && detected.pplEngine === true);
-  assert.equal(botCommander.detectBot({ headers: { 'user-agent': 'Mozilla/5.0 Chrome/134.0' } }), null);
+test('Integração real JS + PPL: bot_tracker, cast-manager, downloads-db, ipcam-search, lru-cache e tracker', () => {
+  const botTracker = loadNativeModule('bot_tracker');
+  assert.ok(botTracker && typeof botTracker.classify_bot_ua === 'function');
+  assert.ok(Number(botTracker.classify_bot_ua('GPTBot/1.0 (+https://openai.com/gptbot)')) > 0);
+  assert.equal(Number(botTracker.classify_bot_ua('Mozilla/5.0 Chrome/134.0')), 0);
 
   const castManager = require('../main/cast-manager');
   assert.equal(castManager.isValidLanIp('192.168.1.44'), true);
@@ -1674,4 +1674,315 @@ test('Mercado Financeiro em PPL (N-API + WASM) e market-analyzer.js multi-ativo'
   assert.ok(sim && sim.handled && sim.reply.includes('R$ 1.000,00'));
   const chips = ma.buildMarketFollowUpSuggestions([tech]);
   assert.ok(Array.isArray(chips) && chips.length >= 3);
+});
+
+test('Runtime PPL: cache negativo CLI-only, auto-cura isolada sem sujar activeDir e closeDirWatch', () => {
+  const { getRuntimeStats, invalidateDirCache, closeDirWatch } = require('../papaleguas-lang/runtime');
+  const tmpActive = fs.mkdtempSync(path.join(os.tmpdir(), 'ppl-rt-active-'));
+  const tmpMods = fs.mkdtempSync(path.join(os.tmpdir(), 'ppl-rt-mods-'));
+  try {
+    const src = `
+      @policy(max_loops=50, no_network=true)
+      export fn inc(x: u64) -> u64 {
+        return x + 1;
+      }
+    `;
+    const modPath = path.join(tmpMods, 'mini_inc.ppl');
+    fs.writeFileSync(modPath, src, 'utf8');
+
+    const meta = compileSource(src, { outDir: tmpActive, name: 'mini_inc' });
+    assert.ok(fs.existsSync(meta.binPath));
+    assert.ok(meta.napiPath && fs.existsSync(meta.napiPath));
+
+    // Remove .ppl.node para testar caminho CLI-only + cache negativo sem statChecks repetidos
+    fs.unlinkSync(meta.napiPath);
+    invalidateDirCache(tmpActive, 'mini_inc');
+
+    const beforeStats = getRuntimeStats();
+    assert.equal(invokeNative('mini_inc', 'inc', [41], { activeDir: tmpActive, modulesDir: tmpMods }), 42);
+    const midStats = getRuntimeStats();
+    assert.equal(invokeNative('mini_inc', 'inc', [99], { activeDir: tmpActive, modulesDir: tmpMods }), 100);
+    const afterStats = getRuntimeStats();
+    assert.equal(afterStats.statChecks, midStats.statChecks, 'Segunda chamada CLI-only deve acertar fastLookupCache negativo');
+    assert.ok(afterStats.fastHits > beforeStats.fastHits);
+
+    // Simula .ppl.node corrompido: auto-cura recompila em tempdir isolado sem deixar .c/.napi.c em tmpActive
+    fs.rmSync(path.join(tmpActive, 'mini_inc.c'), { force: true });
+    fs.rmSync(path.join(tmpActive, 'mini_inc.napi.c'), { force: true });
+    fs.writeFileSync(meta.napiPath, 'corrupted-elf-binary', 'utf8');
+    invalidateDirCache(tmpActive, 'mini_inc');
+
+    const healedAddon = loadNativeModule('mini_inc', { activeDir: tmpActive, modulesDir: tmpMods, forceReload: true });
+    assert.ok(healedAddon && typeof healedAddon.inc === 'function', 'Auto-cura deve restaurar addon N-API funcional');
+    assert.equal(healedAddon.inc(7), 8);
+    assert.equal(fs.existsSync(path.join(tmpActive, 'mini_inc.c')), false, 'Auto-cura não deve deixar .c em activeDir');
+    assert.equal(fs.existsSync(path.join(tmpActive, 'mini_inc.napi.c')), false, 'Auto-cura não deve deixar .napi.c em activeDir');
+
+    closeDirWatch(tmpActive);
+    const finalStats = getRuntimeStats();
+    assert.ok(finalStats.watchedDirsCount >= 0);
+  } finally {
+    closeDirWatch(tmpActive);
+    fs.rmSync(tmpActive, { recursive: true, force: true });
+    fs.rmSync(tmpMods, { recursive: true, force: true });
+  }
+});
+
+test('Agente PPL: runSandboxSmokeTest valida addon N-API em sandbox e rejeita .ppl.node inválido', () => {
+  const { runSandboxSmokeTest } = require('../bin/papaleguas-agent');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppl-agent-smoke-'));
+  try {
+    const src = `
+      @policy(max_loops=20, no_network=true)
+      export fn ping_num() -> u64 {
+        return 77;
+      }
+    `;
+    const meta = compileSource(src, { outDir: tmpDir, name: 'smoke_probe' });
+    const okSmoke = runSandboxSmokeTest(meta);
+    assert.equal(okSmoke.passed, true);
+    assert.equal(okSmoke.napiVerified, true);
+
+    fs.writeFileSync(meta.napiPath, 'not-a-shared-object', 'utf8');
+    assert.throws(() => runSandboxSmokeTest(meta), /dlopen|ELF|invalid|Error/i);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('PPL Optimizer & Verifier: dead-branch pruning preserva escopo de let e match exaustivo em enum retorna sem wildcard', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppl-opt-scope-'));
+  try {
+    const src = `
+      @policy(max_loops=20, no_network=true)
+      enum RouteMode { Fast, Safe }
+
+      export fn scoped_dead_branch(delta: u64) -> u64 {
+        if true {
+          let x: u64 = 10 + delta;
+          let y: u64 = x * 2;
+          if false {
+            let x: u64 = 999;
+          } else {
+            let x: u64 = y;
+          }
+        }
+        let x: u64 = 20 + delta;
+        return x;
+      }
+
+      export fn enum_exhaustive_return(m: RouteMode) -> u64 {
+        match m {
+          RouteMode.Fast => { return 11; }
+          RouteMode.Safe => { return 22; }
+        }
+      }
+
+      enum SingleState { Ready }
+      export fn enum_single_arm(s: SingleState) -> u64 {
+        match s {
+          SingleState.Ready => { return 33; }
+        }
+      }
+    `;
+    const meta = compileSource(src, { outDir: tmpDir, name: 'opt_scope_probe' });
+    const cSrc = fs.readFileSync(meta.cPath, 'utf8');
+    assert.ok(cSrc.includes('} else {'), 'Match exaustivo em enum deve emitir else final em C11');
+    const { execFileSync } = require('node:child_process');
+    execFileSync('gcc', ['-std=c11', '-O3', '-Wall', '-Werror=return-type', '-fsyntax-only', meta.cPath], { encoding: 'utf8' });
+    assert.equal(invokeNative('opt_scope_probe', 'scoped_dead_branch', [5], { activeDir: tmpDir, modulesDir: tmpDir }), 25);
+    assert.equal(invokeNative('opt_scope_probe', 'enum_exhaustive_return', [0], { activeDir: tmpDir, modulesDir: tmpDir }), 11);
+    assert.equal(invokeNative('opt_scope_probe', 'enum_exhaustive_return', [1], { activeDir: tmpDir, modulesDir: tmpDir }), 22);
+    assert.equal(invokeNative('opt_scope_probe', 'enum_single_arm', [0], { activeDir: tmpDir, modulesDir: tmpDir }), 33);
+
+    if (meta.wasmPath && fs.existsSync(meta.wasmPath)) {
+      const wasmBytes = fs.readFileSync(meta.wasmPath);
+      const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+      assert.equal(Number(instance.exports.scoped_dead_branch(5n)), 25);
+      assert.equal(Number(instance.exports.enum_exhaustive_return(0n)), 11);
+      assert.equal(Number(instance.exports.enum_exhaustive_return(1n)), 22);
+    }
+    if (meta.x64DirectPath && fs.existsSync(meta.x64DirectPath)) {
+      assert.equal(fs.existsSync(meta.x64DirectPath), true);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('PPL C11 & WASM: divisão/módulo i64 com sinal, zero-guard sem trap e inferência de let em WASM', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppl-i64-wasm-'));
+  try {
+    const src = `
+      @policy(max_loops=20, no_network=true)
+      export fn div_i64_safe(a: i64, b: i64) -> i64 {
+        let folded: i64 = -15 / 4;
+        if b == 100 {
+          return folded;
+        }
+        return a / b;
+      }
+
+      export fn mod_i64_safe(a: i64, b: i64) -> i64 {
+        return a % b;
+      }
+
+      export fn infer_wasm_types(x: f64) -> f64 {
+        let scale = 1.5;
+        let active = true;
+        if active {
+          return x * scale;
+        }
+        return 0.0;
+      }
+    `;
+    const meta = compileSource(src, { outDir: tmpDir, name: 'i64_wasm_probe' });
+    assert.equal(invokeNative('i64_wasm_probe', 'div_i64_safe', [-10, 2], { activeDir: tmpDir, modulesDir: tmpDir }), -5);
+    assert.equal(invokeNative('i64_wasm_probe', 'div_i64_safe', [-10, 0], { activeDir: tmpDir, modulesDir: tmpDir }), 0);
+    assert.equal(invokeNative('i64_wasm_probe', 'div_i64_safe', [0, 100], { activeDir: tmpDir, modulesDir: tmpDir }), -3);
+    assert.equal(invokeNative('i64_wasm_probe', 'mod_i64_safe', [-10, 3], { activeDir: tmpDir, modulesDir: tmpDir }), -1);
+    assert.equal(invokeNative('i64_wasm_probe', 'mod_i64_safe', [-10, 0], { activeDir: tmpDir, modulesDir: tmpDir }), 0);
+    assert.equal(invokeNative('i64_wasm_probe', 'infer_wasm_types', [4.0], { activeDir: tmpDir, modulesDir: tmpDir }), 6.0);
+
+    if (meta.wasmPath && fs.existsSync(meta.wasmPath)) {
+      const wasmBytes = fs.readFileSync(meta.wasmPath);
+      const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+      assert.equal(Number(instance.exports.div_i64_safe(-10n, 2n)), -5);
+      assert.equal(Number(instance.exports.div_i64_safe(-10n, 0n)), 0);
+      assert.equal(Number(instance.exports.div_i64_safe(0n, 100n)), -3);
+      assert.equal(Number(instance.exports.mod_i64_safe(-10n, 3n)), -1);
+      assert.equal(Number(instance.exports.mod_i64_safe(-10n, 0n)), 0);
+      assert.equal(instance.exports.infer_wasm_types(4.0), 6.0);
+    }
+
+    const agentSrc = fs.readFileSync(path.join(__dirname, '../bin/papaleguas-agent.js'), 'utf8');
+    assert.ok(agentSrc.includes('promotionStarted'), 'processModule deve só acionar rollbackModule após iniciar promoção em active/');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('PPL WASM: coerção f64+i64, chamadas void, for/match aninhados e builtins sem dupla avaliação', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppl-wasm-nested-'));
+  try {
+    const src = `
+      @policy(max_loops=100, no_network=true)
+      fn noop_tick() -> void {
+        return;
+      }
+
+      fn scale_f64(base: f64, factor: f64) -> f64 {
+        return base * factor;
+      }
+
+      export fn mixed_f64(x: f64, n: u64) -> f64 {
+        noop_tick();
+        let stepped: f64 = scale_f64(x + 2, n);
+        if stepped > 10 {
+          return stepped + 1;
+        }
+        return stepped;
+      }
+
+      export fn nested_matrix_sum(rows: u64, cols: u64) -> u64 {
+        let acc: u64 = 0;
+        for r in 0..rows {
+          for c in 0..cols {
+            acc += (r + 1) * (c + 1);
+          }
+        }
+        return acc;
+      }
+
+      export fn nested_match_and_clamp(a: u64, b: u64) -> u64 {
+        let m: u64 = min_u64(a + 3, b + 1);
+        match a {
+          1 => {
+            match b {
+              2 => { return clamp_u64(m + 10, 5, 20); }
+              _ => { return clamp_u64(m, 2, 20); }
+            }
+          }
+          _ => { return m; }
+        }
+      }
+    `;
+    const meta = compileSource(src, { outDir: tmpDir, name: 'wasm_nested_probe' });
+    assert.ok(meta.wasmPath && fs.existsSync(meta.wasmPath), 'módulo com f64+i64, void e loops aninhados deve gerar .ppl.wasm');
+    assert.equal(invokeNative('wasm_nested_probe', 'mixed_f64', [3.0, 4], { activeDir: tmpDir, modulesDir: tmpDir }), 21.0);
+    assert.equal(invokeNative('wasm_nested_probe', 'nested_matrix_sum', [3, 4], { activeDir: tmpDir, modulesDir: tmpDir }), 60);
+    assert.equal(invokeNative('wasm_nested_probe', 'nested_match_and_clamp', [1, 2], { activeDir: tmpDir, modulesDir: tmpDir }), 13);
+
+    const wasmBytes = fs.readFileSync(meta.wasmPath);
+    const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+    assert.equal(instance.exports.mixed_f64(3.0, 4n), 21.0);
+    assert.equal(Number(instance.exports.nested_matrix_sum(3n, 4n)), 60);
+    assert.equal(Number(instance.exports.nested_match_and_clamp(1n, 2n)), 13);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('PPL x64-direct ELF64: for (iter/inclusive), enum MemberExpr.field, i64 div/mod overflow e coerção f64', () => {
+  const { execFileSync } = require('node:child_process');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppl-x64-direct-'));
+  try {
+    const srcLoopEnum = `
+      @policy(max_loops=100, no_network=true)
+      enum Tier { Basic, Pro, Ultra }
+
+      fn score_tier(t: Tier) -> u64 {
+        match t {
+          Tier.Basic => { return 10; }
+          Tier.Pro => { return 25; }
+          Tier.Ultra => { return 50; }
+        }
+      }
+
+      fn neg_half(v: i64) -> f64 {
+        return (-v) + 1.5;
+      }
+
+      export fn main() -> u64 {
+        let sum_exc: u64 = 0;
+        for i in 1..5 {
+          sum_exc += i;
+        }
+        let sum_inc: u64 = 0;
+        for j in 1..=5 {
+          if j == 2 { continue; }
+          if j == 5 { break; }
+          sum_inc += j;
+        }
+        let fval: f64 = neg_half(3);
+        let bonus: u64 = 0;
+        if fval < -1.0 and fval > -2.0 {
+          bonus = 5;
+        }
+        return sum_exc + sum_inc + score_tier(Tier.Ultra) + bonus;
+      }
+    `;
+    const meta1 = compileSource(srcLoopEnum, { outDir: tmpDir, name: 'x64_loop_enum', backend: 'x64-direct' });
+    const out1 = execFileSync(meta1.x64Path, [], { encoding: 'utf8', timeout: 3000 }).trim();
+    assert.equal(out1, '73', 'sum_exc(10) + sum_inc(1+3+4=8) + Tier.Ultra(50) + bonus(5) = 73');
+
+    const srcDivGuard = `
+      @policy(max_loops=20, no_network=true)
+      export fn main() -> i64 {
+        let min_val: i64 = -9223372036854775807 - 1;
+        let q: i64 = min_val / -1;
+        let r: i64 = min_val % -1;
+        let d: i64 = -15 / 4;
+        if q == 9223372036854775807 and r == 0 {
+          return d;
+        }
+        return -999;
+      }
+    `;
+    const meta2 = compileSource(srcDivGuard, { outDir: tmpDir, name: 'x64_div_guard', backend: 'x64-direct', optimize: false });
+    const out2 = execFileSync(meta2.x64Path, [], { encoding: 'utf8', timeout: 3000 }).trim();
+    assert.equal(out2, '-3', 'INT64_MIN / -1 deve saturar para INT64_MAX e % -1 retornar 0 sem SIGFPE');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

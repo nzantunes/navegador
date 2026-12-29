@@ -50,6 +50,12 @@ function sendCompressed(req, res, statusCode, headers, body, { minBytes = 1024 }
   if (!res || res.headersSent || res.writableEnded || res.destroyed) return;
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(String(body == null ? '' : body), 'utf8');
   const outHeaders = { ...(headers || {}), 'Vary': 'Accept-Encoding' };
+  if (req && req.method === 'HEAD') {
+    outHeaders['Content-Length'] = buf.length;
+    res.writeHead(statusCode, outHeaders);
+    res.end();
+    return;
+  }
   const acceptEncoding = String((req && req.headers && req.headers['accept-encoding']) || '').toLowerCase();
 
   const isLocal = isLocalLanRequest(req);

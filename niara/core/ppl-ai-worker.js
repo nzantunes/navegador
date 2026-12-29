@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { fork } = require('child_process');
 const { Worker, isMainThread, parentPort: _workerParentPort, workerData } = require('worker_threads');
@@ -9,8 +10,21 @@ const parentPort = isFastChild
   ? { postMessage: (m) => { try { if (process.send) process.send(m); } catch (e) {} }, on: (ev, fn) => process.on(ev, fn) }
   : _workerParentPort;
 
-const DEFAULT_MODEL_FILE = process.env.PPL_AI_MODEL_PATH || path.join(__dirname, '../../papaleguas/data/models/papaleguas.pplmodel');
-const FAST_MODEL_FILE = process.env.PPL_AI_FAST_MODEL_PATH || path.join(__dirname, '../../papaleguas/data/models/papaleguas-lite-0.5b.pplmodel');
+const MODEL_3B_Q4_FILE = path.join(__dirname, '../../papaleguas/data/models/papaleguas-3b.q4_0.pplmodel');
+const MODEL_3B_FILE = path.join(__dirname, '../../papaleguas/data/models/papaleguas-3b.q8_4.pplmodel');
+const MODEL_1_5B_Q4_FILE = path.join(__dirname, '../../papaleguas/data/models/papaleguas-1.5b.q4_0.pplmodel');
+const MODEL_1_5B_FILE = path.join(__dirname, '../../papaleguas/data/models/papaleguas.pplmodel');
+const DEFAULT_MODEL_FILE = process.env.PPL_AI_MODEL_PATH || (
+  fs.existsSync(MODEL_3B_Q4_FILE) ? MODEL_3B_Q4_FILE :
+  (fs.existsSync(MODEL_3B_FILE) ? MODEL_3B_FILE :
+  (fs.existsSync(MODEL_1_5B_Q4_FILE) ? MODEL_1_5B_Q4_FILE : MODEL_1_5B_FILE))
+);
+const DEEP_IS_3B = !process.env.PPL_AI_MODEL_PATH && (DEFAULT_MODEL_FILE === MODEL_3B_Q4_FILE || DEFAULT_MODEL_FILE === MODEL_3B_FILE);
+// Dual-Brain Q4_0: com o 3B como cérebro profundo, o 1.5B Q4_0 (12.3 tok/s decode, -224MB) vira o cérebro rápido do dia a dia
+const FAST_MODEL_FILE = process.env.PPL_AI_FAST_MODEL_PATH || (DEEP_IS_3B
+  ? (fs.existsSync(MODEL_1_5B_Q4_FILE) ? MODEL_1_5B_Q4_FILE : (fs.existsSync(MODEL_1_5B_FILE) ? MODEL_1_5B_FILE : path.join(__dirname, '../../papaleguas/data/models/papaleguas-lite-0.5b.pplmodel')))
+  : path.join(__dirname, '../../papaleguas/data/models/papaleguas-lite-0.5b.pplmodel'));
+const DUAL_BRAIN_ENABLED = process.env.PPL_AI_DUAL_BRAIN === '1' || (DEEP_IS_3B && process.env.PPL_AI_DUAL_BRAIN !== '0');
 const COMPUTE_CONFIG_FILE = path.join(__dirname, '../../papaleguas/data/ai_compute_config.json');
 const VALID_MODES = new Set(['eco', 'balanced', 'turbo', 'hybrid', 'ppl-pure']);
 let externalStorage = null;
@@ -50,13 +64,58 @@ function saveComputeModeToDisk(mode) {
 }
 
 if (!isMainThread || isFastChild) {
+  if (isFastChild) {
+    const exitOnOrphan = () => { try { process.exit(0); } catch (e) {} };
+    process.on('disconnect', exitOnOrphan);
+    const orphanWatchTimer = setInterval(() => {
+      if (!process.connected || process.ppid === 1) exitOnOrphan();
+    }, 2500);
+    if (typeof orphanWatchTimer.unref === 'function') orphanWatchTimer.unref();
+  }
   let pplRuntime = null;
   let aiMod = null;
   let status = { moduleLoaded: false, modelLoaded: false, info: { loaded: false } };
+  const abortView = (!isFastChild && workerData && workerData.abortSab instanceof SharedArrayBuffer)
+    ? new Int32Array(workerData.abortSab)
+    : null;
+  let fastAbortFd = null;
+  const fastAbortBuf = Buffer.allocUnsafe(4);
+  if (isFastChild && process.env.PPL_FAST_ABORT_FILE) {
+    try { fastAbortFd = fs.openSync(process.env.PPL_FAST_ABORT_FILE, 'r+'); } catch (e) { fastAbortFd = null; }
+  }
+  const isJobAborted = (jobId) => {
+    if (!(jobId > 0)) return false;
+    if (abortView) return Atomics.load(abortView, jobId & 15) === jobId;
+    if (fastAbortFd !== null) {
+      try {
+        fs.readSync(fastAbortFd, fastAbortBuf, 0, 4, (jobId & 15) * 4);
+        return fastAbortBuf.readInt32LE(0) === jobId;
+      } catch (e) {}
+    }
+    return false;
+  };
+  const clearJobAbort = (jobId) => {
+    if (!(jobId > 0)) return;
+    if (abortView) {
+      Atomics.compareExchange(abortView, jobId & 15, jobId, 0);
+      return;
+    }
+    if (fastAbortFd !== null) {
+      try {
+        fs.readSync(fastAbortFd, fastAbortBuf, 0, 4, (jobId & 15) * 4);
+        if (fastAbortBuf.readInt32LE(0) === jobId) {
+          fastAbortBuf.writeInt32LE(0, 0);
+          fs.writeSync(fastAbortFd, fastAbortBuf, 0, 4, (jobId & 15) * 4);
+        }
+      } catch (e) {}
+    }
+  };
 
   try {
-    pplRuntime = require('../../papaleguas-lang/runtime');
-    aiMod = pplRuntime.loadNativeModule('papaleguas_ai');
+    if (!isLlmDisabled()) {
+      pplRuntime = require('../../papaleguas-lang/runtime');
+      aiMod = pplRuntime.loadNativeModule('papaleguas_ai');
+    }
     if (aiMod) {
       status.moduleLoaded = true;
       const baseModelPath = isFastChild ? FAST_MODEL_FILE : ((workerData && workerData.modelPath) || DEFAULT_MODEL_FILE);
@@ -193,6 +252,11 @@ if (!isMainThread || isFastChild) {
           parentPort.postMessage({ type: 'result', id, ok: false, text: '', tps: 0 });
           return;
         }
+        if (isJobAborted(id)) {
+          clearJobAbort(id);
+          parentPort.postMessage({ type: 'result', id, ok: false, aborted: true, text: '', tps: 0 });
+          return;
+        }
         const prompt = String(msg.prompt || '').slice(0, 14000);
         const maxTokens = typeof msg.maxTokens === 'number' ? msg.maxTokens : 0;
         const temp = typeof msg.temperature === 'number' ? msg.temperature : 0.42;
@@ -207,12 +271,18 @@ if (!isMainThread || isFastChild) {
         }
         const started = Boolean(aiMod.stream_start(prompt, maxTokens, temp, topP));
         if (!started) {
+          clearJobAbort(id);
           parentPort.postMessage({ type: 'result', id, ok: false, text: '', tps: 0 });
           return;
         }
         let full = '';
         let repeatBreak = false;
+        let aborted = false;
         for (;;) {
+          if (isJobAborted(id)) {
+            aborted = true;
+            break;
+          }
           const tok = String(aiMod.stream_next() || '');
           if (!tok) break;
           full += tok;
@@ -228,6 +298,18 @@ if (!isMainThread || isFastChild) {
             }
           }
           parentPort.postMessage({ type: 'token', id, token: tok });
+        }
+        if (aborted) {
+          clearJobAbort(id);
+          parentPort.postMessage({
+            type: 'result',
+            id,
+            ok: false,
+            aborted: true,
+            text: '',
+            tps: Number((aiMod && aiMod.last_speed_tps && aiMod.last_speed_tps()) || 0)
+          });
+          return;
         }
         if (repeatBreak) {
           full = full.replace(/(.{8,48})\1{1,}[\s\S]*$/, '').trim();
@@ -291,6 +373,11 @@ if (!isMainThread || isFastChild) {
       try {
         if (!aiMod || !aiMod.is_ready()) {
           parentPort.postMessage({ type: 'result', id, ok: false, text: '', tps: 0 });
+          return;
+        }
+        if (isJobAborted(id)) {
+          clearJobAbort(id);
+          parentPort.postMessage({ type: 'result', id, ok: false, aborted: true, text: '', tps: 0 });
           return;
         }
         let text = '';
@@ -382,6 +469,48 @@ if (!isMainThread || isFastChild) {
   let lastUserChatAt = 0;
   let activeUserQuestions = 0;
   const pending = new Map();
+  const abortSab = typeof SharedArrayBuffer === 'function' ? new SharedArrayBuffer(64) : null;
+  const abortView = abortSab ? new Int32Array(abortSab) : null;
+  let fastAbortPath = '';
+  let fastAbortFd = null;
+  const fastAbortWriteBuf = Buffer.allocUnsafe(4);
+
+  function ensureFastAbortFile() {
+    if (fastAbortFd !== null && fastAbortPath) return fastAbortPath;
+    try {
+      fastAbortPath = path.join(os.tmpdir(), `ppl_fast_abort_${process.pid}.bin`);
+      fs.writeFileSync(fastAbortPath, Buffer.alloc(64));
+      fastAbortFd = fs.openSync(fastAbortPath, 'r+');
+      return fastAbortPath;
+    } catch (e) {
+      fastAbortPath = '';
+      fastAbortFd = null;
+      return '';
+    }
+  }
+
+  function signalWorkerAbort(jobId, isFast) {
+    if (!(jobId > 0)) return;
+    if (!isFast && abortView) {
+      Atomics.store(abortView, jobId & 15, jobId);
+    } else if (isFast && fastAbortFd !== null) {
+      try {
+        fastAbortWriteBuf.writeInt32LE(jobId, 0);
+        fs.writeSync(fastAbortFd, fastAbortWriteBuf, 0, 4, (jobId & 15) * 4);
+      } catch (e) {}
+    }
+  }
+
+  function finishPendingEntry(id, entry, resObj) {
+    if (!entry || entry.done) return;
+    entry.done = true;
+    pending.delete(id);
+    if (entry.timer) clearTimeout(entry.timer);
+    if (typeof entry.cleanup === 'function') {
+      try { entry.cleanup(); } catch (e) {}
+    }
+    entry.resolve(resObj);
+  }
 
   function attachWorkerHandlers(w, isFast) {
     w.on('message', (msg) => {
@@ -406,19 +535,20 @@ if (!isMainThread || isFastChild) {
         if (entry) {
           pending.delete(msg.id);
           clearTimeout(entry.timer);
+          if (typeof entry.cleanup === 'function') { try { entry.cleanup(); } catch (e) {} }
           entry.resolve(msg.result || { ok: true, profile: currentComputeMode });
         }
         return;
       }
       if (msg.type === 'token') {
         const entry = pending.get(msg.id);
-        if (entry) {
+        if (entry && !entry.done) {
           entry.partialText = (entry.partialText || '') + String(msg.token || '');
           if (entry.timer) clearTimeout(entry.timer);
           entry.timer = setTimeout(() => {
-            pending.delete(msg.id);
+            signalWorkerAbort(msg.id, isFast);
             const partial = String(entry.partialText || '').split(/<\|im_end\|>|<\|endoftext\|>|<\|im_start\|>/)[0].trim();
-            entry.resolve({ ok: Boolean(partial), text: partial, timeout: true, partial: Boolean(partial), brainUsed: entry.brainUsed || 'deep' });
+            finishPendingEntry(msg.id, entry, { ok: Boolean(partial), text: partial, timeout: true, partial: Boolean(partial), brainUsed: entry.brainUsed || 'deep' });
           }, 25000);
           if (typeof entry.timer.unref === 'function') entry.timer.unref();
           if (typeof entry.onToken === 'function') {
@@ -431,9 +561,7 @@ if (!isMainThread || isFastChild) {
         if (msg.info && !isFast) cachedStatus.info = msg.info;
         const entry = pending.get(msg.id);
         if (entry) {
-          pending.delete(msg.id);
-          clearTimeout(entry.timer);
-          entry.resolve(msg);
+          finishPendingEntry(msg.id, entry, msg);
         }
         return;
       }
@@ -444,44 +572,35 @@ if (!isMainThread || isFastChild) {
         }
         const entry = pending.get(msg.id);
         if (entry) {
-          pending.delete(msg.id);
-          clearTimeout(entry.timer);
-          entry.resolve(Object.assign({}, msg, { brainUsed: entry.brainUsed || (isFast ? 'fast' : 'deep') }));
+          finishPendingEntry(msg.id, entry, Object.assign({}, msg, { brainUsed: entry.brainUsed || (isFast ? 'fast' : 'deep') }));
         }
       }
     });
-    w.on('error', () => {
+    function resetWorkerRuntime(isFast) {
       if (isFast) {
+        const prevFast = fastWorker;
         fastStatus = { moduleLoaded: false, modelLoaded: false, info: { loaded: false } };
         fastWorker = null;
+        if (prevFast && typeof prevFast.kill === 'function') {
+          try { prevFast.kill('SIGTERM'); } catch (e) {}
+        }
       } else {
         cachedStatus = { moduleLoaded: false, modelLoaded: false, info: { loaded: false } };
         worker = null;
       }
       for (const [id, entry] of pending.entries()) {
         if ((isFast && entry.brainUsed === 'fast') || (!isFast && entry.brainUsed !== 'fast')) {
-          clearTimeout(entry.timer);
-          entry.resolve({ ok: false, text: '', brainUsed: entry.brainUsed || 'deep' });
-          pending.delete(id);
+          finishPendingEntry(id, entry, { ok: false, text: '', brainUsed: entry.brainUsed || 'deep' });
         }
       }
-    });
-    w.on('exit', () => {
-      if (isFast) fastWorker = null;
-      else worker = null;
-      for (const [id, entry] of pending.entries()) {
-        if ((isFast && entry.brainUsed === 'fast') || (!isFast && entry.brainUsed !== 'fast')) {
-          clearTimeout(entry.timer);
-          entry.resolve({ ok: false, text: '', brainUsed: entry.brainUsed || 'deep' });
-          pending.delete(id);
-        }
-      }
-    });
+    }
+    w.on('error', () => resetWorkerRuntime(isFast));
+    w.on('exit', () => resetWorkerRuntime(isFast));
   }
 
   function ensureFastWorker() {
-    // O modelo principal 1.5B Q8_4 já atende rápido em PT-BR; 0.5B fica opt-in (PPL_AI_DUAL_BRAIN=1) para poupar ~350 MB RAM
-    if (isLlmDisabled() || process.env.PPL_AI_DUAL_BRAIN !== '1') return null;
+    // Dual-Brain automático quando o cérebro profundo é o 3B (1.5B rápido); desligue com PPL_AI_DUAL_BRAIN=0
+    if (isLlmDisabled() || isFastChild || !DUAL_BRAIN_ENABLED) return null;
     if (fastWorker) return fastWorker;
     try {
       if (!fs.existsSync(FAST_MODEL_FILE)) return null;
@@ -490,9 +609,13 @@ if (!isMainThread || isFastChild) {
         return null;
       }
       // Processo filho isolado (fork): impede colisão do singleton C11 g_ppl_ai entre 0.5B e 3B!
+      const abortFile = ensureFastAbortFile();
       fastWorker = fork(__filename, ['--fast-child'], {
         stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-        env: Object.assign({}, process.env, { PPL_AI_DUAL_BRAIN: '0' })
+        env: Object.assign({}, process.env, {
+          PPL_AI_DUAL_BRAIN: '0',
+          PPL_FAST_ABORT_FILE: abortFile
+        })
       });
       if (typeof fastWorker.unref === 'function') fastWorker.unref();
       attachWorkerHandlers(fastWorker, true);
@@ -504,6 +627,8 @@ if (!isMainThread || isFastChild) {
 
   process.on('exit', () => {
     try { if (fastWorker) fastWorker.kill('SIGTERM'); } catch (e) {}
+    try { if (fastAbortFd !== null) fs.closeSync(fastAbortFd); } catch (e) {}
+    try { if (fastAbortPath) fs.unlinkSync(fastAbortPath); } catch (e) {}
   });
 
   function ensureWorker() {
@@ -519,7 +644,7 @@ if (!isMainThread || isFastChild) {
     if (worker) return worker;
     try {
       worker = new Worker(__filename, {
-        workerData: { modelPath: DEFAULT_MODEL_FILE, computeMode: currentComputeMode }
+        workerData: { modelPath: DEFAULT_MODEL_FILE, computeMode: currentComputeMode, abortSab }
       });
       if (typeof worker.unref === 'function') worker.unref();
       attachWorkerHandlers(worker, false);
@@ -544,10 +669,9 @@ if (!isMainThread || isFastChild) {
     if (!w) return Promise.resolve({ ok: true, profile: valid, pendingModel: true });
     const id = ++reqSeq;
     return new Promise((resolve) => {
-      const entry = { resolve, timer: null };
+      const entry = { resolve, timer: null, done: false, brainUsed: 'deep' };
       entry.timer = setTimeout(() => {
-        pending.delete(id);
-        resolve({ ok: true, profile: valid, queued: true });
+        finishPendingEntry(id, entry, { ok: true, profile: valid, queued: true });
       }, 4000);
       if (typeof entry.timer.unref === 'function') entry.timer.unref();
       pending.set(id, entry);
@@ -614,6 +738,10 @@ if (!isMainThread || isFastChild) {
     if (!w || !isReady) {
       return Promise.resolve({ ok: false, text: '', brainUsed });
     }
+    const signal = options && options.signal;
+    if (signal && signal.aborted) {
+      return Promise.resolve({ ok: false, text: '', aborted: true, brainUsed });
+    }
     if (options.source === 'learner') {
       if (activeUserQuestions > 0 || pending.size > 0 || isUserRecentlyActive(30000)) {
         return Promise.resolve({ ok: false, text: '', busy: true, brainUsed });
@@ -627,11 +755,22 @@ if (!isMainThread || isFastChild) {
     const id = ++reqSeq;
     const timeoutMs = Number(options.timeoutMs) || 60000;
     return new Promise((resolve) => {
-      const entry = { resolve, timer: null, onToken: options.onToken || null, partialText: '', brainUsed };
+      const entry = { resolve, timer: null, onToken: options.onToken || null, partialText: '', brainUsed, done: false, cleanup: null };
+      if (signal && typeof signal.addEventListener === 'function') {
+        const onAbort = () => {
+          signalWorkerAbort(id, useFast);
+          const partial = String(entry.partialText || '').split(/<\|im_end\|>|<\|endoftext\|>|<\|im_start\|>/)[0].trim();
+          finishPendingEntry(id, entry, { ok: false, text: partial, aborted: true, partial: Boolean(partial), brainUsed });
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        entry.cleanup = () => {
+          try { signal.removeEventListener('abort', onAbort); } catch (e) {}
+        };
+      }
       entry.timer = setTimeout(() => {
-        pending.delete(id);
+        signalWorkerAbort(id, useFast);
         const partial = String(entry.partialText || '').split(/<\|im_end\|>|<\|endoftext\|>|<\|im_start\|>/)[0].trim();
-        resolve({ ok: Boolean(partial), text: partial, timeout: true, partial: Boolean(partial), brainUsed });
+        finishPendingEntry(id, entry, { ok: Boolean(partial), text: partial, timeout: true, partial: Boolean(partial), brainUsed });
       }, timeoutMs);
       if (typeof entry.timer.unref === 'function') entry.timer.unref();
       pending.set(id, entry);
@@ -714,6 +853,7 @@ if (!isMainThread || isFastChild) {
       let rounds = 0;
 
       while (Date.now() < deadline) {
+        if (options && options.signal && options.signal.aborted) break;
         let draftsCsv = '';
         let kDrafted = 0;
         if (useDraft) {

@@ -34,19 +34,24 @@ const WINDOW_24H_MS = 24 * 60 * 60 * 1000;    // Janela estrita de 24 horas para
 const CONTINUOUS_GAP_MS = 5 * 60 * 1000;      // 5 min entre ciclos (leve 24/7, sem aquecer CPU nem desperdiçar rede)
 const USER_PRIORITY_PAUSE_MS = 20000;         // Se houver usuário conversando no chat, aguarda 20s para nunca travar o chat
 
-// Foco exclusivo em atualidades e fatos recentes (que o modelo 1.5B não sabe por data de corte).
-// Temas escolares/enciclopédicos fixos foram removidos para não desperdiçar CPU/rede nem poluir a memória.
+// Trilha priorizada de auto-estudo: queries concisas (2-3 palavras) que rendem notícias reais 24h
+// e títulos exatos da Wikipédia PT para evergreen (IA, PLN, Segurança, Privacidade, Ciência e Economia).
 const STUDY_TOPICS = [
-  { topic: 'tecnologia e inteligência artificial hoje', kind: 'news' },
-  { topic: 'economia Brasil dólar inflação selic hoje', kind: 'news' },
-  { topic: 'ciência espaço e descobertas recentes', kind: 'news' },
-  { topic: 'saúde medicina e pesquisas recentes', kind: 'news' },
-  { topic: 'segurança digital cibersegurança e privacidade', kind: 'news' },
-  { topic: 'energia limpa clima e meio ambiente Brasil', kind: 'news' },
-  { topic: 'mercado financeiro bolsa Ibovespa e criptomoedas', kind: 'news' },
-  { topic: 'programação software open source e Linux novidades', kind: 'news' },
-  { topic: 'robótica automação e inovação tecnológica', kind: 'news' },
-  { topic: 'principais notícias do Brasil e do mundo hoje', kind: 'news' }
+  { topic: 'inteligência artificial', kind: 'news' },
+  { topic: 'Processamento de linguagem natural', kind: 'evergreen' },
+  { topic: 'cibersegurança privacidade', kind: 'news' },
+  { topic: 'Aprendizado de máquina', kind: 'evergreen' },
+  { topic: 'Segurança de computadores', kind: 'evergreen' },
+  { topic: 'Linux open source', kind: 'news' },
+  { topic: 'Criptografia', kind: 'evergreen' },
+  { topic: 'ciência tecnologia', kind: 'news' },
+  { topic: 'Rede neural artificial', kind: 'evergreen' },
+  { topic: 'robótica chips', kind: 'news' },
+  { topic: 'Tor (rede de anonimato)', kind: 'evergreen' },
+  { topic: 'economia Brasil inflação', kind: 'news' },
+  { topic: 'saúde medicina pesquisa', kind: 'news' },
+  { topic: 'Computação quântica', kind: 'evergreen' },
+  { topic: 'principais notícias Brasil', kind: 'news' }
 ];
 
 // Domínios de agregadores de PDF/SEO/redes sociais bloqueados antes de entrar na memória .pplmem
@@ -95,10 +100,17 @@ const AUTONOMOUS_WEB_SEEDS = [
   { url: 'https://pt.wikipedia.org/wiki/Wikip%C3%A9dia:Artigos_destacados', topic: 'enciclopédia conhecimento geral' },
   { url: 'https://www.todamateria.com.br/', topic: 'educação ciência e história' },
   { url: 'https://brasilescola.uol.com.br/', topic: 'educação ciência e história' },
-  // Tecnologia, Programação & Saúde confiável PT-BR
+  // Tecnologia, IA, PLN, Segurança Cibernética & Programação confiável
   { url: 'https://tecnoblog.net/', topic: 'tecnologia e inovação' },
   { url: 'https://canaltech.com.br/', topic: 'tecnologia inteligência artificial' },
   { url: 'https://developer.mozilla.org/pt-BR/docs/Web', topic: 'programação e desenvolvimento web' },
+  { url: 'https://www.cert.br/', topic: 'segurança cibernética Brasil CERT' },
+  { url: 'https://pt.wikipedia.org/wiki/Processamento_de_linguagem_natural', topic: 'processamento de linguagem natural PLN' },
+  { url: 'https://pt.wikipedia.org/wiki/Seguran%C3%A7a_de_computadores', topic: 'segurança cibernética defensiva' },
+  { url: 'https://pt.wikipedia.org/wiki/Transformador_(modelo_de_aprendizado_de_m%C3%A1quina)', topic: 'arquitetura transformer e LLMs' },
+  { url: 'https://owasp.org/www-project-top-ten/', topic: 'segurança web OWASP', lang: 'en' },
+  { url: 'https://huggingface.co/blog', topic: 'open source AI and NLP research', lang: 'en' },
+  { url: 'https://www.bleepingcomputer.com/', topic: 'cybersecurity news and defense', lang: 'en' },
   { url: 'https://drauziovarella.uol.com.br/', topic: 'saúde e medicina' },
   // Fontes internacionais abertas para aprendizado multilíngue contínuo (EN, ES, DE, FR, IT)
   // English (US / UK / Global)
@@ -284,7 +296,39 @@ function loadMemory() {
 
 const { Worker } = require('worker_threads');
 
+// Proteção térmica automática 24/7 para o learner leve (RSS/Wikipédia): pausa se CPU >= 80°C
+// e retoma quando esfriar para <= 76°C (histerese), reservando 100% da CPU sob carga crítica.
+const THERMAL_PAUSE_C = Number(process.env.PPL_THERMAL_PAUSE_C) || 80;
+const THERMAL_RESUME_C = THERMAL_PAUSE_C - 4;
+let _thermalCache = { ts: 0, tempC: 0, paused: false };
+
+function readCpuTempC() {
+  const now = Date.now();
+  if ((now - _thermalCache.ts) < 15000) return _thermalCache.tempC;
+  let maxC = 0;
+  try {
+    for (let i = 0; i < 6; i++) {
+      const p = `/sys/class/thermal/thermal_zone${i}/temp`;
+      if (!fs.existsSync(p)) continue;
+      const raw = Number(fs.readFileSync(p, 'utf8').trim());
+      const c = raw > 1000 ? raw / 1000 : raw;
+      if (Number.isFinite(c) && c > 15 && c < 120 && c > maxC) maxC = c;
+    }
+  } catch (e) {}
+  _thermalCache.ts = now;
+  _thermalCache.tempC = Math.round(maxC * 10) / 10;
+  if (_thermalCache.tempC >= THERMAL_PAUSE_C) _thermalCache.paused = true;
+  else if (_thermalCache.tempC > 0 && _thermalCache.tempC <= THERMAL_RESUME_C) _thermalCache.paused = false;
+  return _thermalCache.tempC;
+}
+
+function isThermalThrottleActive() {
+  readCpuTempC();
+  return Boolean(_thermalCache.paused);
+}
+
 function isUserChatPriorityActive() {
+  if (isThermalThrottleActive()) return true;
   if (global.__plLastHttpActivityAt && (Date.now() - global.__plLastHttpActivityAt) < 90000) return true;
   if (!pplAiWorker) return false;
   if (typeof pplAiWorker.hasActiveUserQuestion === 'function' && pplAiWorker.hasActiveUserQuestion()) return true;
@@ -577,9 +621,21 @@ function decodeHtmlEntities(txt) {
     .trim();
 }
 
-const TRUSTED_KNOWLEDGE_HOST_RE = /(?:wikipedia\.org|todamateria\.com|brasilescola\.uol|mundoeducacao\.uol|infoescola\.com|developer\.mozilla\.org|fapesp\.br|drauziovarella\.uol|nasa\.gov|ibge\.gov\.br|agenciabrasil\.ebc|bbc\.com|arxiv\.org|github\.com|scielo\.br|fiocruz\.br|gov\.br)/i;
+const TRUSTED_KNOWLEDGE_HOST_RE = /(?:wikipedia\.org|todamateria\.com|brasilescola\.uol|mundoeducacao\.uol|infoescola\.com|developer\.mozilla\.org|fapesp\.br|drauziovarella\.uol|nasa\.gov|ibge\.gov\.br|agenciabrasil\.ebc|bbc\.com|arxiv\.org|github\.com|scielo\.br|fiocruz\.br|gov\.br|cert\.br|owasp\.org|huggingface\.co|bleepingcomputer\.com|tecnoblog\.net|canaltech\.com\.br|pytorch\.org)/i;
+const PORTAL_BOILERPLATE_RE = /(?:^\s*[uú]ltimas not[ií]cias\s*[-–—]\s*(?:g1|uol|terra|r7|cnn|folha|estad[aã]o|metr[oó]poles|poder360)\b|[uú]ltimas not[ií]cias de hoje do brasil e do mundo,\s*de economia,\s*pol[ií]tica|acompanhe as principais not[ií]cias do brasil e do mundo|portal de not[ií]cias,\s*v[ií]deos,\s*esportes|veja as [uú]ltimas not[ií]cias de hoje|not[ií]cias de hoje no brasil e no mundo em tempo real|tudo sobre tecnologia,\s*ci[eê]ncia e inova[cç][aã]o no\b)/i;
 const LOW_VALUE_NOISE_RE = /(?:window\.[a-zA-Z_$]|dataLayer\.push|oidcSettings|__NEXT_DATA__|__INITIAL_STATE__|"clientId"\s*:|gtag\(|fbq\(|function\s*\(|document\.getElement|addEventListener|@media\s*\(|background-color:|font-family:|pol[ií]tica de privacidade|aceitar cookies|op[cç][aã]o dark mode|poupar at[eé] \d+% de bateria|pegada ecol[oó]gica|todos os direitos reservados|fa[cç]a login|cadastre-se gr[aá]tis|assine j[aá]|inscreva-se na newsletter|adicionar ao carrinho|frete gr[aá]tis|parcele em \d+x|n[aã]o vai acreditar|confira as fotos|saiba como assistir ao vivo|onde assistir ao vivo|hor[oó]scopo do dia|previs[aã]o dos signos|resultado da mega-sena|palpite do jogo|casa de apostas|cassino online|big brother brasil|\bbbb\s*2\d\b|brasileir[aã]o s[eé]rie [ab]|campeonato paulista|campeonato carioca|final da libertadores|tabela do brasileir[aã]o|escala[cç][aã]o prov[aá]vel|goleada d[eo]|cap[ií]tulo da novela|resumo da novela)/i;
 const SYNTHETIC_Q_ECHO_RE = /^(?:\[Regra\/Corre[cç][aã]o Verificada\]\s*)?(?:O que (?:voc[eê] sabe|h[aá] de mais relevante)|Quais s[aã]o os detalhes mais importantes|Resuma as principais informa[cç][oõ]es)/i;
+
+function isPortalHomepageUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    const p = (u.pathname || '/').replace(/\/+$/, '');
+    if (p === '' || /^\/(?:geral|brasil|mundo|economia|tecnologia|ciencia|saude|ultimas-noticias|noticias|news|portuguese)$/i.test(p)) {
+      return /(?:g1\.globo\.com|uol\.com\.br|terra\.com\.br|r7\.com|cnnbrasil\.com\.br|metropoles\.com|folha\.uol\.com\.br|estadao\.com\.br|exame\.com|infomoney\.com\.br|agenciabrasil\.ebc\.com\.br|bbc\.com|poder360\.com\.br|tecnoblog\.net|canaltech\.com\.br)/i.test(u.hostname);
+    }
+  } catch (e) {}
+  return false;
+}
 
 function isNoiseOrAncientEntry(text, url = '') {
   const t = decodeHtmlEntities(text);
@@ -588,6 +644,7 @@ function isNoiseOrAncientEntry(text, url = '') {
   if (low.includes('datalayer') || low.includes('aceitar cookies') || low.includes('window.') || t.trim().length < 20) return true;
   if (hasCodeOrHtmlNoise(t)) return true;
   if (/wgRequestId|wgPageName|RLCONF|RLSTATE|mediawiki\.page|"outubro","novembro","dezembro"/i.test(t)) return true;
+  if (PORTAL_BOILERPLATE_RE.test(t)) return true;
   if (LOW_VALUE_NOISE_RE.test(t)) return true;
   if (SYNTHETIC_Q_ECHO_RE.test(t)) return true;
   if (SEO_JUNK_HOST_RE.test(u) || SEO_JUNK_HOST_RE.test(t) || SEO_PIPE_SPAM_RE.test(t)) return true;
@@ -629,6 +686,10 @@ function assessKnowledgeRelevance(topic, rawText, url = '', kind = 'web') {
 
   if (body.length < 65) return { ok: false, reason: 'too_short', score: 0 };
   if (isNoiseOrAncientEntry(body, u)) return { ok: false, reason: 'noise_or_low_value', score: 0 };
+  // Capas genéricas de portal (ex: g1.globo.com/) servem só para descobrir links de matérias, nunca como fato na memória
+  if (u && isPortalHomepageUrl(u) && body.length < 260) {
+    return { ok: false, reason: 'portal_homepage_boilerplate', score: 0 };
+  }
 
   // Rejeita fragmentos soltos [parte 3..9] ou texto cortado no meio de frase ("in. Entenda...")
   if (/\[parte\s+[3-9]\d*\]/i.test(body)) return { ok: false, reason: 'deep_chunk', score: 0 };
@@ -786,7 +847,12 @@ function learnFromSnippets(topic, snippets, kind = 'web', extraMeta = null) {
     if (bm25 && typeof bm25.clean_search_snippet === 'function') {
       try { cleanBody = String(bm25.clean_search_snippet(cleanBody) || cleanBody); } catch (e) {}
     }
-    cleanBody = decodeHtmlEntities(cleanBody).replace(/\s+/g, ' ').trim();
+    cleanBody = decodeHtmlEntities(cleanBody)
+      .replace(/^\s*(?:Foto|Crédito|Imagem|Divulgação|Reprodução|Por\s+Reda[cç][aã]o|Da\s+Reda[cç][aã]o)\s*[:\-–—]\s*[^.]{0,80}\.?\s*/i, '')
+      .replace(/\b(?:Leia\s+(?:mais|tamb[eé]m)|Continue\s+lendo|Veja\s+tamb[eé]m)\s*:?[\s\S]*$/i, '')
+      .replace(/\b(?:The\s+post|O\s+post)\s+[\s\S]*?(?:appeared\s+first\s+on|apareceu\s+primeiro\s+em)[\s\S]*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (itemUrl) {
       const srcSuffix = ` | Fonte: ${itemUrl}`;
       const maxBodyLen = Math.max(120, 760 - srcSuffix.length);
@@ -1498,7 +1564,7 @@ async function chooseNextTopicAutonomously() {
       const isUsefulTrend = trendPick && trendPick.topic &&
         !LOW_VALUE_NOISE_RE.test(trendPick.topic) &&
         !/\b(vs|x|fc|futebol|gol|placar|campeonato|brasileir[aã]o|libertadores|champions|copa|flamengo|palmeiras|corinthians|vasco|gr[eê]mio|santos|s[aã]o paulo|barcelona|real madrid|neymar|messi|ronaldo|novela|bbb|reality|famosos|celebridade|bet|aposta|lotof[aá]cil|mega-sena|quina|hor[oó]scopo|signo)\b/i.test(trendPick.topic) &&
-        /\b(ia|intelig[eê]ncia|ci[eê]ncia|tecnologia|economia|sa[uú]de|medicina|espa[cç]o|nasa|clima|energia|educa[cç][aã]o|seguran[cç]a|direito|infla[cç][aã]o|selic|d[oó]lar|vacina|f[ií]sica|qu[ií]mica|linux|software|chip|sat[eé]lite)\b/i.test(trendPick.topic);
+        /\b(ia|intelig[eê]ncia|llm|nlp|pln|transformer|ciberseguran[cç]a|cyber|vulnerabilidade|cve|owasp|criptografia|ransomware|privacidade|ci[eê]ncia|tecnologia|economia|sa[uú]de|medicina|espa[cç]o|nasa|clima|energia|educa[cç][aã]o|seguran[cç]a|direito|infla[cç][aã]o|selic|d[oó]lar|vacina|f[ií]sica|qu[ií]mica|linux|software|open source|python|rust|webassembly|chip|sat[eé]lite)\b/i.test(trendPick.topic);
       if (isUsefulTrend) {
         studyIndex += 1;
         return trendPick;
@@ -1510,12 +1576,12 @@ async function chooseNextTopicAutonomously() {
     const item = STUDY_TOPICS[studyIndex % STUDY_TOPICS.length];
     studyIndex += 1;
     if (!recentNormSet.has(normalizeText(item.topic))) {
-      return { topic: item.topic, kind: 'news', chosenByAi: true };
+      return { topic: item.topic, kind: item.kind || 'news', chosenByAi: true };
     }
   }
   const item = STUDY_TOPICS[studyIndex % STUDY_TOPICS.length];
   studyIndex += 1;
-  return { topic: item.topic, kind: 'news', chosenByAi: true };
+  return { topic: item.topic, kind: item.kind || 'news', chosenByAi: true };
 }
 
 async function studyTopicNow(topic, kind = 'evergreen', chosenByAi = false) {
@@ -1830,19 +1896,56 @@ function seedFrontierFromSnippets(topic, snippets = []) {
   return queued;
 }
 
+const ZERO_YIELD_COOLDOWN_MS = 72 * 60 * 60 * 1000; // 72h sem revisitar URL que rendeu 0 fatos novos
+
+function isUrlInZeroYieldCooldown(rawUrl) {
+  const norm = normalizeCrawlUrl(rawUrl);
+  if (!norm) return false;
+  const now = Date.now();
+  if (memory.zeroYieldUrls && typeof memory.zeroYieldUrls === 'object') {
+    const until = Number(memory.zeroYieldUrls[norm] || 0);
+    if (until > now) return true;
+  }
+  const trail = (memory.webNavStats && Array.isArray(memory.webNavStats.recentTrail)) ? memory.webNavStats.recentTrail : [];
+  for (let i = trail.length - 1; i >= 0; i--) {
+    const tr = trail[i];
+    if (!tr || normalizeCrawlUrl(tr.url) !== norm) continue;
+    const ageMs = now - Date.parse(tr.at || 0);
+    if (Number.isFinite(ageMs) && ageMs < ZERO_YIELD_COOLDOWN_MS && Number(tr.added || 0) === 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function recordZeroYieldUrl(rawUrl) {
+  const norm = normalizeCrawlUrl(rawUrl);
+  if (!norm) return;
+  if (!memory.zeroYieldUrls || typeof memory.zeroYieldUrls !== 'object') memory.zeroYieldUrls = {};
+  memory.zeroYieldUrls[norm] = Date.now() + ZERO_YIELD_COOLDOWN_MS;
+  const keys = Object.keys(memory.zeroYieldUrls);
+  if (keys.length > 400) {
+    const now = Date.now();
+    for (const k of keys) {
+      if (Number(memory.zeroYieldUrls[k] || 0) <= now) delete memory.zeroYieldUrls[k];
+    }
+  }
+}
+
 function pickNextFrontierItem() {
   if (!Array.isArray(memory.crawlFrontier)) memory.crawlFrontier = [];
-  // Remove já visitados
-  memory.crawlFrontier = memory.crawlFrontier.filter((x) => x && x.url && !isUrlVisited(x.url));
+  // Remove já visitados e URLs em cooldown por renderem 0 fatos novos
+  memory.crawlFrontier = memory.crawlFrontier.filter((x) => x && x.url && !isUrlVisited(x.url) && !isUrlInZeroYieldCooldown(x.url));
   if (memory.crawlFrontier.length === 0) {
-    // Recarrega sementes editoriais confiáveis em português (reseta visitados se esgotou sementes)
+    // Recarrega sementes editoriais e técnicas confiáveis (IA, PLN, Segurança, Ciência e Notícias)
     let seeded = 0;
     for (const s of AUTONOMOUS_WEB_SEEDS) {
+      if (isUrlInZeroYieldCooldown(s.url)) continue;
       if (enqueueFrontierUrl({ url: s.url, topic: s.topic, depth: 0, score: 50 })) seeded++;
     }
-    if (seeded === 0) {
-      // Todos os seeds já foram visitados antes: re-enfileira um portal de notícias para descobrir novas matérias de hoje
-      const dynamicPortal = AUTONOMOUS_WEB_SEEDS[Math.floor(Date.now() / 60000) % 4];
+    if (seeded === 0 && AUTONOMOUS_WEB_SEEDS.length > 0) {
+      // Rotaciona por TODOS os seeds (não apenas os 4 primeiros do G1) para descobrir novas páginas técnicas e matérias
+      const dynamicPortal = AUTONOMOUS_WEB_SEEDS[Math.floor(Date.now() / 60000) % AUTONOMOUS_WEB_SEEDS.length];
       const norm = normalizeCrawlUrl(dynamicPortal.url);
       memory.visitedUrls = (memory.visitedUrls || []).filter((u) => u !== norm);
       enqueueFrontierUrl({ url: norm, topic: dynamicPortal.topic, depth: 0, score: 55 });
@@ -1851,7 +1954,7 @@ function pickNextFrontierItem() {
   return memory.crawlFrontier.shift() || null;
 }
 
-async function exploreWebAutonomously({ startUrl = '', topicHint = '', maxPages = 2, respectUserPriority = true } = {}) {
+async function exploreWebAutonomously({ startUrl = '', topicHint = '', maxPages = 2, respectUserPriority = true, force = false } = {}) {
   if (!pplSearchWorker || typeof pplSearchWorker.crawlPagePpl !== 'function') {
     return { ok: false, error: 'crawl_worker_unavailable', visited: [], totalAdded: 0 };
   }
@@ -1864,9 +1967,13 @@ async function exploreWebAutonomously({ startUrl = '', topicHint = '', maxPages 
   if (startUrl) {
     const normStart = normalizeCrawlUrl(startUrl);
     if (!normStart) return { ok: false, error: 'invalid_url', visited: [], totalAdded: 0 };
-    // Se o usuário pediu explicitamente uma URL, permite re-visitar mesmo se já passou antes
-    memory.visitedUrls = (memory.visitedUrls || []).filter((u) => u !== normStart);
-    current = { url: normStart, topic: String(topicHint || '').trim(), anchor: '', fromUrl: '', depth: 0 };
+    if (!force && isUrlInZeroYieldCooldown(normStart)) {
+      current = pickNextFrontierItem();
+    } else {
+      // Se o usuário pediu explicitamente uma URL (ou fora de cooldown), permite visitar
+      memory.visitedUrls = (memory.visitedUrls || []).filter((u) => u !== normStart);
+      current = { url: normStart, topic: String(topicHint || '').trim(), anchor: '', fromUrl: '', depth: 0 };
+    }
   } else {
     current = pickNextFrontierItem();
   }
@@ -1903,7 +2010,7 @@ async function exploreWebAutonomously({ startUrl = '', topicHint = '', maxPages 
 
     let addedHere = 0;
     let firstChunkSample = '';
-    if (pageText.length >= 60 && !isNoiseOrAncientEntry(pageText, normUrl)) {
+    if (pageText.length >= 60 && !isPortalHomepageUrl(normUrl) && !isNoiseOrAncientEntry(pageText, normUrl)) {
       const formatted = chunkLongText(pageTitle || effectiveTopic, pageText, normUrl, 620, 3);
       if (formatted.length === 0) {
         const lead = pageTitle ? `${pageTitle} — ` : '';
@@ -1923,6 +2030,9 @@ async function exploreWebAutonomously({ startUrl = '', topicHint = '', maxPages 
           }]);
         } catch (e) {}
       }
+    }
+    if (addedHere === 0 && !isPortalHomepageUrl(normUrl)) {
+      recordZeroYieldUrl(normUrl);
     }
     recordDomainQuality(normUrl, addedHere, (pageText || '').length);
 
@@ -2182,7 +2292,7 @@ async function runAutonomousStudyCycle(force = false) {
   if (!force) {
     try {
       const load1m = (require('os').loadavg && require('os').loadavg()[0]) || 0;
-      if (load1m > 3.0) return;
+      if (load1m > 4.5) return;
     } catch (e) {}
   }
   isStudying = true;
@@ -2196,8 +2306,8 @@ async function runAutonomousStudyCycle(force = false) {
     if ((memory.studyCycles % 3) === 0) {
       tasks.push(runInternationalStudyStep());
     }
-    if (process.env.PPL_AUTO_CRAWL === '1' && !isUserChatPriorityActive()) {
-      tasks.push(exploreWebAutonomously({ maxPages: 2, respectUserPriority: true }));
+    if ((process.env.PPL_AUTO_CRAWL === '1' || ((memory.studyCycles % 2) === 0 && readCpuTempC() > 0 && readCpuTempC() <= 70)) && !isUserChatPriorityActive()) {
+      tasks.push(exploreWebAutonomously({ maxPages: 1, respectUserPriority: true }));
     }
     await Promise.allSettled(tasks);
   } catch (e) {

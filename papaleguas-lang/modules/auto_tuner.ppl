@@ -1,9 +1,9 @@
 @policy(max_loops=100, no_network=true, zero_traces=true)
 
-// Módulo auto-otimizado pelo Agente Papaléguas (perfil: balanced)
-const PROFILE_CODE: u64 = 2;
-const BLOCK_THRESHOLD: u64 = 85;
-const CACHE_LIMIT: u64 = 5000;
+// Módulo auto-otimizado pelo Agente Papaléguas (perfil: turbo)
+const PROFILE_CODE: u64 = 1;
+const BLOCK_THRESHOLD: u64 = 90;
+const CACHE_LIMIT: u64 = 10000;
 
 struct TunerState {
   profile: u64,

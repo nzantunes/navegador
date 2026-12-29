@@ -21,8 +21,8 @@ OUT_APK="$SCRIPT_DIR/dist/Papaleguas-Android.apk"
 echo "=== [1/7] Gerando ícones Android a partir de src/icon-512.png ==="
 python3 "$SCRIPT_DIR/generate-icons.py"
 
-echo "=== [2/7] Compilando e embarcando módulos PPL WebAssembly (.ppl.wasm) + chat-offline.html no APK ==="
-cp "$PROJECT_DIR/src/chat.html" "$SCRIPT_DIR/assets/chat-offline.html"
+echo "=== [2/7] Compilando e embarcando módulos PPL WebAssembly (.ppl.wasm) no APK ==="
+rm -f "$SCRIPT_DIR/assets/chat-offline.html"
 ASSETS_WASM_DIR="$SCRIPT_DIR/assets/ppl-wasm"
 rm -rf "$ASSETS_WASM_DIR"
 mkdir -p "$ASSETS_WASM_DIR"
@@ -116,41 +116,47 @@ done < <(find "$BUILD_DIR/classes" -name "*.class" -print0)
   --output "$BUILD_DIR/dex" \
   "${CLASS_FILES[@]}"
 
-echo "=== [5.5/7] Compilando motor nativo ARM64 NEON (libpapaleguas_ai.so) via Android NDK ==="
-NDK_CLANG=""
-for cand in "$SCRIPT_DIR"/.ndk-sdk/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang \
-            "$ANDROID_HOME"/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang; do
-  if [ -x "$cand" ]; then
-    NDK_CLANG="$cand"
-    break
+if [ "${PPL_APK_INCLUDE_AI:-0}" = "1" ]; then
+  echo "=== [5.5/7] Compilando motor nativo ARM64 NEON (libpapaleguas_ai.so) via Android NDK ==="
+  NDK_CLANG=""
+  for cand in "$SCRIPT_DIR"/.ndk-sdk/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang \
+              "$ANDROID_HOME"/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang; do
+    if [ -x "$cand" ]; then
+      NDK_CLANG="$cand"
+      break
+    fi
+  done
+  if [ -n "$NDK_CLANG" ] && [ -f "$SCRIPT_DIR/jni/ppl_ai_jni.c" ]; then
+    mkdir -p "$BUILD_DIR/jni_libs/lib/arm64-v8a"
+    "$NDK_CLANG" -shared -fPIC -O3 -funroll-loops -fomit-frame-pointer -std=c11 -march=armv8-a -pthread -Wl,-z,max-page-size=16384 \
+      -I "$PROJECT_DIR/papaleguas-lang" \
+      -I "$PROJECT_DIR/niara/ppl" \
+      -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable \
+      "$SCRIPT_DIR/jni/ppl_ai_jni.c" \
+      -o "$BUILD_DIR/jni_libs/lib/arm64-v8a/libpapaleguas_ai.so" \
+      -lm -llog
+    ls -lh "$BUILD_DIR/jni_libs/lib/arm64-v8a/libpapaleguas_ai.so"
+  else
+    echo "⚠️ NDK clang não encontrado — compilando sem libpapaleguas_ai.so"
   fi
-done
-if [ -n "$NDK_CLANG" ] && [ -f "$SCRIPT_DIR/jni/ppl_ai_jni.c" ]; then
-  mkdir -p "$BUILD_DIR/jni_libs/lib/arm64-v8a"
-  "$NDK_CLANG" -shared -fPIC -O3 -funroll-loops -fomit-frame-pointer -std=c11 -march=armv8-a -pthread -Wl,-z,max-page-size=16384 \
-    -I "$PROJECT_DIR/papaleguas-lang" \
-    -I "$PROJECT_DIR/niara/ppl" \
-    -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable \
-    "$SCRIPT_DIR/jni/ppl_ai_jni.c" \
-    -o "$BUILD_DIR/jni_libs/lib/arm64-v8a/libpapaleguas_ai.so" \
-    -lm -llog
-  ls -lh "$BUILD_DIR/jni_libs/lib/arm64-v8a/libpapaleguas_ai.so"
 else
-  echo "⚠️ NDK clang não encontrado — compilando sem libpapaleguas_ai.so"
+  echo "=== [5.5/7] APK leve (sem IA/chat embutido — PPL_APK_INCLUDE_AI=0) ==="
 fi
 
-echo "=== [6/7] Empacotando classes.dex + libpapaleguas_ai.so + IA completa (.pplmodel) e alinhando APK ==="
+echo "=== [6/7] Empacotando classes.dex e alinhando APK ==="
 cp "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/unaligned.apk"
 (cd "$BUILD_DIR/dex" && zip -q -u "$BUILD_DIR/unaligned.apk" classes.dex)
-if [ -f "$BUILD_DIR/jni_libs/lib/arm64-v8a/libpapaleguas_ai.so" ]; then
-  (cd "$BUILD_DIR/jni_libs" && zip -q -u "$BUILD_DIR/unaligned.apk" lib/arm64-v8a/libpapaleguas_ai.so)
-fi
-BUNDLED_MODEL_SRC="${PPL_APK_BUNDLED_MODEL:-$PROJECT_DIR/papaleguas/data/models/papaleguas-lite-0.5b.pplmodel}"
-if [ -f "$BUNDLED_MODEL_SRC" ]; then
-  echo "Embarcando modelo IA completo no APK (sem compressão para carga rápida): $(basename "$BUNDLED_MODEL_SRC")"
-  mkdir -p "$BUILD_DIR/bundled_model/assets/models"
-  ln -sf "$BUNDLED_MODEL_SRC" "$BUILD_DIR/bundled_model/assets/models/papaleguas.pplmodel"
-  (cd "$BUILD_DIR/bundled_model" && zip -q -0 -u "$BUILD_DIR/unaligned.apk" assets/models/papaleguas.pplmodel)
+if [ "${PPL_APK_INCLUDE_AI:-0}" = "1" ]; then
+  if [ -f "$BUILD_DIR/jni_libs/lib/arm64-v8a/libpapaleguas_ai.so" ]; then
+    (cd "$BUILD_DIR/jni_libs" && zip -q -u "$BUILD_DIR/unaligned.apk" lib/arm64-v8a/libpapaleguas_ai.so)
+  fi
+  BUNDLED_MODEL_SRC="${PPL_APK_BUNDLED_MODEL:-$PROJECT_DIR/papaleguas/data/models/papaleguas-lite-0.5b.pplmodel}"
+  if [ -f "$BUNDLED_MODEL_SRC" ]; then
+    echo "Embarcando modelo IA completo no APK (sem compressão para carga rápida): $(basename "$BUNDLED_MODEL_SRC")"
+    mkdir -p "$BUILD_DIR/bundled_model/assets/models"
+    ln -sf "$BUNDLED_MODEL_SRC" "$BUILD_DIR/bundled_model/assets/models/papaleguas.pplmodel"
+    (cd "$BUILD_DIR/bundled_model" && zip -q -0 -u "$BUILD_DIR/unaligned.apk" assets/models/papaleguas.pplmodel)
+  fi
 fi
 "$BUILD_TOOLS/zipalign" -f -p 4 "$BUILD_DIR/unaligned.apk" "$BUILD_DIR/aligned.apk"
 

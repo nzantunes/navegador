@@ -17,6 +17,28 @@ const REC_FRESH_TTL_MS = 5 * 60 * 1000;
 const REC_STALE_TTL_MS = 30 * 60 * 1000;
 const recFastCache = createLruCache({ maxEntries: 120, ttlMs: REC_STALE_TTL_MS });
 const recRefreshing = new Set();
+const recInFlight = new Map();
+
+function runCoalesced(inFlightMap, key, fn) {
+  const existing = inFlightMap.get(key);
+  if (existing) return existing;
+  const promise = Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      inFlightMap.delete(key);
+    });
+  inFlightMap.set(key, promise);
+  return promise;
+}
+
+function sendMusicUpstreamError(res, err, extra = {}) {
+  if (!res || res.headersSent || res.writableEnded || res.destroyed) return;
+  res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(Object.assign({
+    success: false,
+    error: (err && err.message) ? err.message : 'Music upstream error'
+  }, extra)));
+}
 
 function recordPlayedTracks(clientSession, tracks) {
   if (!clientSession || !clientSession.playedTrackTitles || !Array.isArray(tracks)) return;
@@ -38,6 +60,7 @@ function filterUnplayedResults(results, excludeSet) {
 }
 
 function sendCompressedJson(req, res, data, maxAgeSec = 0) {
+  if (!res || res.headersSent || res.writableEnded || res.destroyed) return;
   const jsonBuf = Buffer.isBuffer(data) ? data : Buffer.from(JSON.stringify(data), 'utf8');
   const ae = String((req && req.headers && req.headers['accept-encoding']) || '').toLowerCase();
   const baseHeaders = {
@@ -46,6 +69,11 @@ function sendCompressedJson(req, res, data, maxAgeSec = 0) {
     'Vary': 'Accept-Encoding'
   };
   if (maxAgeSec > 0) baseHeaders['Cache-Control'] = `public, max-age=${maxAgeSec}`;
+  if (req && req.method === 'HEAD') {
+    res.writeHead(200, Object.assign(baseHeaders, { 'Content-Length': jsonBuf.length }));
+    res.end();
+    return;
+  }
   if (jsonBuf.length >= 1024 && ae.includes('br')) {
     try {
       const br = zlib.brotliCompressSync(jsonBuf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } });
@@ -121,7 +149,37 @@ async function resolveMusicLocaleAsync(req, body, reqUrl, ctx) {
   return locale;
 }
 
-const deezerFastCache = createLruCache({ maxEntries: 350, ttlMs: 10 * 60 * 1000 });
+const DEEZER_FRESH_TTL_MS = 10 * 60 * 1000;
+const DEEZER_STALE_TTL_MS = 30 * 60 * 1000;
+const deezerFastCache = createLruCache({ maxEntries: 350, ttlMs: DEEZER_STALE_TTL_MS });
+const deezerInFlight = new Map();
+
+async function resolveDeezerCachedSwr(cacheKey, fetcher, isValidResult) {
+  const cached = deezerFastCache.get(cacheKey);
+  const now = Date.now();
+  if (cached && (now - cached.ts) < DEEZER_STALE_TTL_MS) {
+    if ((now - cached.ts) >= DEEZER_FRESH_TTL_MS && !deezerInFlight.has(cacheKey)) {
+      runCoalesced(deezerInFlight, cacheKey, fetcher)
+        .then((fresh) => {
+          if (isValidResult(fresh)) {
+            deezerFastCache.set(cacheKey, { ts: Date.now(), data: fresh });
+          }
+        })
+        .catch(() => {});
+    }
+    return cached.data;
+  }
+  try {
+    const fresh = await runCoalesced(deezerInFlight, cacheKey, fetcher);
+    if (isValidResult(fresh)) {
+      deezerFastCache.set(cacheKey, { ts: Date.now(), data: fresh });
+    }
+    return fresh;
+  } catch (err) {
+    if (cached && cached.data) return cached.data;
+    throw err;
+  }
+}
 
 const AUDIO_PREWARM_MAX_QUEUE = 12;
 const audioPrewarmQueue = [];
@@ -194,22 +252,22 @@ async function handle(req, res, ctx) {
 
     const musicLocale = await resolveMusicLocaleAsync(req, body, reqUrl, ctx);
     const countryParam = musicLocale.country || 'BR';
+    const langParam = (musicLocale && musicLocale.lang) || 'pt';
     const canUseRecCache = !String(q || '').trim() && inputExclude.length === 0;
-    const recKey = `rec:${countryParam}:${String(cat || 'all').toLowerCase()}`;
-    if (canUseRecCache) {
-      const cachedRec = recFastCache.get(recKey);
-      if (cachedRec) {
+    const recKey = `rec:${countryParam}:${langParam}:${String(cat || 'all').toLowerCase()}`;
+    const cachedRec = canUseRecCache ? recFastCache.get(recKey) : null;
+    if (canUseRecCache && cachedRec) {
         const ageMs = Date.now() - cachedRec.ts;
         if (ageMs < REC_STALE_TTL_MS) {
           if (ageMs >= REC_FRESH_TTL_MS && !recRefreshing.has(recKey)) {
             recRefreshing.add(recKey);
-            Promise.resolve()
-              .then(() => ctx.getAiMusicRecommendations(q, cat, [], countryParam, musicLocale))
+            runCoalesced(recInFlight, recKey, () => ctx.getAiMusicRecommendations(q, cat, [], countryParam, musicLocale))
               .then((fresh) => {
                 if (fresh && fresh.success && Array.isArray(fresh.results) && fresh.results.length > 0) {
+                  const pool = (Array.isArray(fresh._cachePool) && fresh._cachePool.length > 0) ? fresh._cachePool : fresh.results;
                   fresh.detectedCountry = countryParam;
                   fresh.locale = musicLocale;
-                  recFastCache.set(recKey, { ts: Date.now(), data: fresh });
+                  recFastCache.set(recKey, { ts: Date.now(), data: fresh, pool });
                 }
               })
               .catch(() => {})
@@ -217,7 +275,10 @@ async function handle(req, res, ctx) {
           }
           if (clientExclude.length > 0) {
             const clientExcludeSet = new Set(clientExclude);
-            const filtered = filterUnplayedResults(cachedRec.data && cachedRec.data.results, clientExcludeSet);
+            const sourcePool = (Array.isArray(cachedRec.pool) && cachedRec.pool.length > 0)
+              ? cachedRec.pool
+              : (cachedRec.data && cachedRec.data.results);
+            const filtered = filterUnplayedResults(sourcePool, clientExcludeSet).slice(0, 24);
             if (Array.isArray(filtered) && filtered.length >= 6) {
               const personalized = Object.assign({}, cachedRec.data, { results: filtered });
               recordPlayedTracks(clientSession, personalized.results);
@@ -230,15 +291,35 @@ async function handle(req, res, ctx) {
             return true;
           }
         }
+    }
+    let result;
+    try {
+      const fetchRec = () => ctx.getAiMusicRecommendations(q, cat, exclude, countryParam, musicLocale);
+      result = (canUseRecCache && exclude.length === 0)
+        ? await runCoalesced(recInFlight, recKey, fetchRec)
+        : await fetchRec();
+    } catch (err) {
+      if (canUseRecCache && clientExclude.length === 0 && cachedRec && cachedRec.data && Array.isArray(cachedRec.data.results) && cachedRec.data.results.length > 0) {
+        sendCompressedJson(req, res, cachedRec.data, 0);
+        return true;
       }
+      sendMusicUpstreamError(res, err, { results: [] });
+      return true;
     }
-    const result = await ctx.getAiMusicRecommendations(q, cat, exclude, countryParam, musicLocale);
     if (result && typeof result === 'object') {
-      result.detectedCountry = countryParam;
-      result.locale = musicLocale;
-    }
-    if (canUseRecCache && exclude.length === 0 && result && result.success && Array.isArray(result.results) && result.results.length > 0) {
-      recFastCache.set(recKey, { ts: Date.now(), data: result });
+      const hasCleanPool = Array.isArray(result._cachePool) && result._cachePool.length > 0;
+      const pool = hasCleanPool ? result._cachePool : result.results;
+      result = Object.assign({}, result, {
+        detectedCountry: countryParam,
+        locale: musicLocale
+      });
+      if (canUseRecCache && result.success && Array.isArray(pool) && pool.length > 0
+          && (exclude.length === 0 || hasCleanPool)) {
+        const cleanData = exclude.length === 0
+          ? result
+          : Object.assign({}, result, { results: pool.slice(0, 24) });
+        recFastCache.set(recKey, { ts: Date.now(), data: cleanData, pool });
+      }
     }
 
     if (result && result.success) {
@@ -259,13 +340,19 @@ async function handle(req, res, ctx) {
 
     const history = (body.history && body.history.length > 0) ? body.history : (clientSession ? clientSession.djChatHistory : []);
     const clientExclude = clientSession && clientSession.playedTrackTitles ? Array.from(clientSession.playedTrackTitles) : [];
-    const inputExclude = body.excludeTitles || [];
+    const inputExclude = Array.isArray(body.excludeTitles) ? body.excludeTitles : [];
     const exclude = Array.from(new Set([...clientExclude, ...inputExclude]));
 
     const musicLocale = await resolveMusicLocaleAsync(req, body, reqUrl, ctx);
     const countryParam = musicLocale.country || 'BR';
     const mixGenres = Array.isArray(body.mixGenres) ? body.mixGenres.slice(0, 5) : [];
-    const result = await ctx.chatDjPapaleguas(message, history, exclude, body.trackCount, countryParam, musicLocale, mixGenres);
+    let result;
+    try {
+      result = await ctx.chatDjPapaleguas(message, history, exclude, body.trackCount, countryParam, musicLocale, mixGenres);
+    } catch (err) {
+      sendMusicUpstreamError(res, err, { results: [] });
+      return true;
+    }
     if (result && typeof result === 'object') {
       result.detectedCountry = countryParam;
       result.locale = musicLocale;
@@ -371,20 +458,14 @@ async function handle(req, res, ctx) {
     }
     if (typeof ctx.getDeezerPlaylistTracks === 'function') {
       try {
-        const cacheKey = `pltracks:${id}`;
-        const cached = deezerFastCache.get(cacheKey);
-        if (cached && Date.now() - cached.ts < 600000) {
-          sendCompressedJson(req, res, cached.data, 120);
-          return true;
-        }
-        const result = await ctx.getDeezerPlaylistTracks(id, 200);
-        if (result && result.success && Array.isArray(result.tracks) && result.tracks.length > 0) {
-          deezerFastCache.set(cacheKey, { ts: Date.now(), data: result });
-        }
-        sendCompressedJson(req, res, result, 120);
+        const result = await resolveDeezerCachedSwr(
+          `pltracks:${id}`,
+          () => ctx.getDeezerPlaylistTracks(id, 200),
+          (r) => Boolean(r && r.success && Array.isArray(r.tracks) && r.tracks.length > 0)
+        );
+        sendCompressedJson(req, res, result, (result && result.success) ? 120 : 0);
       } catch (e) {
-        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ success: false, error: e.message }));
+        sendMusicUpstreamError(res, e, { tracks: [] });
       }
       return true;
     }
@@ -396,18 +477,22 @@ async function handle(req, res, ctx) {
     const detectedCountry = musicLocale.country || 'BR';
     const q = String(rawQ || '').trim() || COUNTRY_DEFAULT_PLAYLIST_QUERY[detectedCountry] || `top hits ${detectedCountry}`;
     if (typeof ctx.searchDeezerPlaylists === 'function') {
-      const cacheKey = `pls:${detectedCountry}:${q.toLowerCase()}`;
-      const cached = deezerFastCache.get(cacheKey);
-      if (cached && Date.now() - cached.ts < 600000) {
-        sendCompressedJson(req, res, cached.data, 120);
-        return true;
+      try {
+        const result = await resolveDeezerCachedSwr(
+          `pls:${detectedCountry}:${q.toLowerCase()}`,
+          async () => {
+            const r = await ctx.searchDeezerPlaylists(q);
+            if (r && r.success && Array.isArray(r.results) && r.results.length > 0) {
+              return Object.assign({}, r, { detectedCountry });
+            }
+            return r;
+          },
+          (r) => Boolean(r && r.success && Array.isArray(r.results) && r.results.length > 0)
+        );
+        sendCompressedJson(req, res, result, (result && result.success) ? 120 : 0);
+      } catch (e) {
+        sendMusicUpstreamError(res, e, { results: [] });
       }
-      const result = await ctx.searchDeezerPlaylists(q);
-      if (result && result.success && Array.isArray(result.results) && result.results.length > 0) {
-        result.detectedCountry = detectedCountry;
-        deezerFastCache.set(cacheKey, { ts: Date.now(), data: result });
-      }
-      sendCompressedJson(req, res, result, 120);
       return true;
     }
   }
@@ -420,19 +505,45 @@ async function handle(req, res, ctx) {
       const detectedCountry = (musicLocale && musicLocale.country) || 'BR';
       const effectiveQ = trimmedQ || (detectedCountry !== 'BR' ? (COUNTRY_DEFAULT_PLAYLIST_QUERY[detectedCountry] || `top hits ${detectedCountry}`) : '');
       const cacheKey = trimmedQ ? `all:${trimmedQ.toLowerCase()}` : `all:${detectedCountry}:__default__`;
-      const cached = deezerFastCache.get(cacheKey);
-      if (cached && Date.now() - cached.ts < 600000) {
-        sendCompressedJson(req, res, cached.data, 120);
-        return true;
+      try {
+        const result = await resolveDeezerCachedSwr(
+          cacheKey,
+          async () => {
+            const r = await ctx.searchDeezerAll(effectiveQ);
+            if (!trimmedQ && r && r.success && Array.isArray(r.results) && r.results.length > 0) {
+              return Object.assign({}, r, { detectedCountry });
+            }
+            return r;
+          },
+          (r) => Boolean(r && r.success && Array.isArray(r.results) && r.results.length > 0)
+        );
+        sendCompressedJson(req, res, result, (result && result.success) ? 120 : 0);
+      } catch (e) {
+        sendMusicUpstreamError(res, e, { results: [] });
       }
-      const result = await ctx.searchDeezerAll(effectiveQ);
-      if (result && result.success && Array.isArray(result.results) && result.results.length > 0) {
-        if (!trimmedQ) result.detectedCountry = detectedCountry;
-        deezerFastCache.set(cacheKey, { ts: Date.now(), data: result });
-      }
-      sendCompressedJson(req, res, result, 120);
       return true;
     }
+  }
+
+  if (pathname === '/api/search' && typeof ctx.searchDeezer === 'function') {
+    const rawQ = reqUrl.searchParams.get('q') || body.q || '';
+    const q = String(rawQ).trim();
+    const rawLimit = parseInt(reqUrl.searchParams.get('limit') || body.limit || '30', 10);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, rawLimit)) : 30;
+    const rawIndex = parseInt(reqUrl.searchParams.get('index') || reqUrl.searchParams.get('offset') || body.index || body.offset || '0', 10);
+    const index = Number.isFinite(rawIndex) ? Math.max(0, rawIndex) : 0;
+    const cacheKey = `search:${q ? q.toLowerCase() : '__trending__'}:${limit}:${index}`;
+    try {
+      const result = await resolveDeezerCachedSwr(
+        cacheKey,
+        () => ctx.searchDeezer(q, limit, 'RANKING', index),
+        (r) => Boolean(r && r.success && Array.isArray(r.results) && r.results.length > 0)
+      );
+      sendCompressedJson(req, res, result, (result && result.success) ? 120 : 0);
+    } catch (e) {
+      sendMusicUpstreamError(res, e, { results: [] });
+    }
+    return true;
   }
 
   return false;

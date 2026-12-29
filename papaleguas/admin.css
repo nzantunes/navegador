@@ -1472,6 +1472,30 @@ body.force-pc .ip-table td.td-time::before {
   color: #fbbf24;
 }
 
+.ip-type-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+.ip-type-badge.human {
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(16, 185, 129, 0.55);
+  color: #34d399;
+}
+
+.ip-type-badge.bot {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.48);
+  color: #fbbf24;
+}
+
 /* Coluna de URLs Acessadas */
 .urls-cell-wrap {
   display: flex;

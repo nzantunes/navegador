@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { execFileSync } = require('child_process');
 const { compileFile } = require('./compiler');
 
@@ -11,10 +12,12 @@ const DEFAULT_ACTIVE_DIR = path.join(__dirname, 'active');
 const inProcessCache = new Map();
 const activeKeyByPath = new Map();
 const fastLookupCache = new Map();
-const watchedDirs = new Set();
+const dirWatchers = new Map();
 const activeWatchedDirs = new Set();
 const STAT_CHECK_TTL_MS = 15000;
 const STAT_CHECK_TTL_WATCHED_MS = 120000;
+const RECOMPILE_COOLDOWN_MS = 30000;
+const recompileRetryState = new Map();
 const runtimeStats = {
   fastHits: 0,
   statChecks: 0,
@@ -22,28 +25,97 @@ const runtimeStats = {
   napiCalls: 0,
   cliFallbacks: 0,
   dlopenErrors: 0,
+  recompileCooldownSkips: 0,
   evictedCacheEntries: 0,
   warmedModules: []
 };
 
+function closeDirWatch(activeDir) {
+  const watcher = dirWatchers.get(activeDir);
+  if (watcher) {
+    try { watcher.close(); } catch (_) {}
+    dirWatchers.delete(activeDir);
+  }
+  activeWatchedDirs.delete(activeDir);
+}
+
+function invalidateDirCache(activeDir, modName = null) {
+  const prefix = `${activeDir}:`;
+  if (modName) {
+    const key = `${prefix}${modName}`;
+    fastLookupCache.delete(key);
+    recompileRetryState.delete(key);
+    return;
+  }
+  for (const key of fastLookupCache.keys()) {
+    if (key.startsWith(prefix)) fastLookupCache.delete(key);
+  }
+  for (const key of recompileRetryState.keys()) {
+    if (key.startsWith(prefix)) recompileRetryState.delete(key);
+  }
+}
+
 function ensureDirWatch(activeDir) {
-  if (watchedDirs.has(activeDir)) return;
-  watchedDirs.add(activeDir);
+  if (dirWatchers.has(activeDir)) {
+    if (!fs.existsSync(activeDir)) {
+      closeDirWatch(activeDir);
+      invalidateDirCache(activeDir);
+    }
+    return;
+  }
   try {
     if (!fs.existsSync(activeDir)) return;
     const watcher = fs.watch(activeDir, (eventType, filename) => {
-      if (!filename || !filename.endsWith('.ppl.node')) return;
-      const modName = filename.replace(/\.ppl\.node$/, '');
-      fastLookupCache.delete(`${activeDir}:${modName}`);
+      if (!fs.existsSync(activeDir)) {
+        closeDirWatch(activeDir);
+        invalidateDirCache(activeDir);
+        return;
+      }
+      if (!filename) {
+        invalidateDirCache(activeDir);
+        return;
+      }
+      if (filename.includes('.tmp.')) return;
+      if (!/\.(ppl\.node|pplbin|meta\.json)$/.test(filename)) return;
+      const modName = filename.replace(/\.(ppl\.node|pplbin|meta\.json)$/, '');
+      invalidateDirCache(activeDir, modName);
     });
     if (watcher) {
+      dirWatchers.set(activeDir, watcher);
       activeWatchedDirs.add(activeDir);
       if (typeof watcher.on === 'function') {
-        watcher.on('error', () => { activeWatchedDirs.delete(activeDir); });
+        watcher.on('error', () => {
+          closeDirWatch(activeDir);
+        });
       }
       if (typeof watcher.unref === 'function') watcher.unref();
     }
-  } catch (e) {}
+  } catch (e) {
+    closeDirWatch(activeDir);
+  }
+}
+
+function writeFileAtomic(dest, content) {
+  const tmpDest = `${dest}.tmp.${process.pid}`;
+  try {
+    fs.writeFileSync(tmpDest, content, 'utf8');
+    fs.renameSync(tmpDest, dest);
+  } catch (err) {
+    try { if (fs.existsSync(tmpDest)) fs.unlinkSync(tmpDest); } catch (_) {}
+    throw err;
+  }
+}
+
+function promoteArtifactAtomic(src, dest, mode = null) {
+  const tmpDest = `${dest}.tmp.${process.pid}`;
+  try {
+    fs.copyFileSync(src, tmpDest);
+    if (mode !== null) fs.chmodSync(tmpDest, mode);
+    fs.renameSync(tmpDest, dest);
+  } catch (err) {
+    try { if (fs.existsSync(tmpDest)) fs.unlinkSync(tmpDest); } catch (_) {}
+    throw err;
+  }
 }
 
 /**
@@ -78,6 +150,10 @@ function loadNativeModule(moduleName, options = {}) {
   const activeDir = options.activeDir || DEFAULT_ACTIVE_DIR;
   const fastKey = `${activeDir}:${moduleName}`;
   const now = Date.now();
+  if (options.forceReload) {
+    fastLookupCache.delete(fastKey);
+    recompileRetryState.delete(fastKey);
+  }
   const ttlMs = activeWatchedDirs.has(activeDir) ? STAT_CHECK_TTL_WATCHED_MS : STAT_CHECK_TTL_MS;
   const cachedFast = fastLookupCache.get(fastKey);
   if (cachedFast && (now - cachedFast.checkedAt < ttlMs)) {
@@ -89,45 +165,89 @@ function loadNativeModule(moduleName, options = {}) {
   runtimeStats.statChecks++;
   const modulesDir = options.modulesDir || DEFAULT_MODULES_DIR;
   const napiCandidate = path.join(activeDir, `${moduleName}.ppl.node`);
+  const binCandidate = path.join(activeDir, `${moduleName}.pplbin`);
   let napiPath = null;
+  let binPath = null;
   let stat = null;
   try {
     stat = fs.statSync(napiCandidate);
     napiPath = napiCandidate;
+    if (fs.existsSync(binCandidate)) binPath = binCandidate;
   } catch (e) {
     const resolved = resolveModuleBinary(moduleName, activeDir, modulesDir);
     napiPath = resolved.napiPath;
-    if (napiPath) stat = fs.statSync(napiPath);
+    binPath = resolved.binPath;
+    if (napiPath) {
+      try { stat = fs.statSync(napiPath); } catch (_) { stat = null; }
+    }
   }
-  if (!napiPath || !stat) return null;
+  if (!napiPath || !stat) {
+    if (binPath) {
+      fastLookupCache.set(fastKey, { exports: null, binPath, checkedAt: now });
+    }
+    return null;
+  }
 
   const cacheKey = `${napiPath}:${stat.mtimeMs}`;
   if (inProcessCache.has(cacheKey)) {
     const exportsObj = inProcessCache.get(cacheKey);
-    fastLookupCache.set(fastKey, { exports: exportsObj, checkedAt: now });
+    fastLookupCache.set(fastKey, { exports: exportsObj, binPath, checkedAt: now });
     return exportsObj;
   }
   try {
     const mod = { exports: {} };
     process.dlopen(mod, napiPath);
     runtimeStats.dlopenCount++;
+    recompileRetryState.delete(fastKey);
     const prevKey = activeKeyByPath.get(napiPath);
     if (prevKey && prevKey !== cacheKey && inProcessCache.delete(prevKey)) {
       runtimeStats.evictedCacheEntries++;
     }
     activeKeyByPath.set(napiPath, cacheKey);
     inProcessCache.set(cacheKey, mod.exports);
-    fastLookupCache.set(fastKey, { exports: mod.exports, checkedAt: now });
+    fastLookupCache.set(fastKey, { exports: mod.exports, binPath, checkedAt: now });
     return mod.exports;
   } catch (err) {
     runtimeStats.dlopenErrors++;
-    // Se o binário N-API falhou ao abrir, tenta recompilar do fonte .ppl uma vez
+    // Se o binário N-API falhou ao abrir, recompila em diretório isolado com cooldown anti-stall sem sujar activeDir
     const srcPath = path.join(modulesDir, `${moduleName}.ppl`);
     if (!options._retried && fs.existsSync(srcPath)) {
+      const prevRetry = recompileRetryState.get(fastKey);
+      const canRetry = !prevRetry || prevRetry.mtimeMs !== stat.mtimeMs || (now - prevRetry.lastAttemptAt) >= RECOMPILE_COOLDOWN_MS;
+      if (!canRetry) {
+        runtimeStats.recompileCooldownSkips++;
+        if (binPath) fastLookupCache.set(fastKey, { exports: null, binPath, checkedAt: now });
+        return null;
+      }
+      recompileRetryState.set(fastKey, { lastAttemptAt: now, mtimeMs: stat.mtimeMs });
+      let healDir = null;
       try {
-        compileFile(srcPath, { outDir: activeDir, name: moduleName, force: true });
-        return loadNativeModule(moduleName, Object.assign({}, options, { _retried: true }));
-      } catch (e2) {}
+        fs.mkdirSync(activeDir, { recursive: true });
+        healDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppl-heal-'));
+        const healed = compileFile(srcPath, { outDir: healDir, name: moduleName, force: true });
+        if (healed && healed.binPath && fs.existsSync(healed.binPath)) {
+          promoteArtifactAtomic(healed.binPath, binCandidate, 0o755);
+        }
+        if (healed && healed.napiPath && fs.existsSync(healed.napiPath)) {
+          promoteArtifactAtomic(healed.napiPath, napiCandidate, 0o755);
+        }
+        const stagedMeta = path.join(healDir, `${moduleName}.meta.json`);
+        if (fs.existsSync(stagedMeta)) {
+          const metaObj = Object.assign({}, JSON.parse(fs.readFileSync(stagedMeta, 'utf8')), {
+            binPath: binCandidate,
+            napiPath: healed && healed.napiPath ? napiCandidate : null
+          });
+          const activeMetaPath = path.join(activeDir, `${moduleName}.meta.json`);
+          writeFileAtomic(activeMetaPath, JSON.stringify(metaObj, null, 2));
+        }
+        return loadNativeModule(moduleName, Object.assign({}, options, { _retried: true, forceReload: true }));
+      } catch (e2) {
+        if (binPath) fastLookupCache.set(fastKey, { exports: null, binPath, checkedAt: now });
+      } finally {
+        if (healDir) {
+          try { fs.rmSync(healDir, { recursive: true, force: true }); } catch (_) {}
+        }
+      }
     }
     return null;
   }
@@ -155,6 +275,7 @@ function getRuntimeStats() {
     napiCalls: runtimeStats.napiCalls,
     cliFallbacks: runtimeStats.cliFallbacks,
     dlopenErrors: runtimeStats.dlopenErrors,
+    recompileCooldownSkips: runtimeStats.recompileCooldownSkips,
     evictedCacheEntries: runtimeStats.evictedCacheEntries,
     inProcessCacheSize: inProcessCache.size,
     cachedModules: fastLookupCache.size,
@@ -171,7 +292,12 @@ function invokeNative(moduleName, fnName, args = [], options = {}) {
     runtimeStats.napiCalls++;
     return addon[fnName](...args);
   }
-  const { binPath } = resolveModuleBinary(moduleName, activeDir, modulesDir);
+  const cachedFast = fastLookupCache.get(`${activeDir}:${moduleName}`);
+  let binPath = (cachedFast && cachedFast.binPath && fs.existsSync(cachedFast.binPath)) ? cachedFast.binPath : null;
+  if (!binPath) {
+    binPath = resolveModuleBinary(moduleName, activeDir, modulesDir).binPath;
+    if (binPath && cachedFast) cachedFast.binPath = binPath;
+  }
   if (!binPath) {
     throw new Error(`[Papaléguas Runtime] Função '${fnName}' indisponível no módulo '${moduleName}'.`);
   }
@@ -206,5 +332,7 @@ module.exports = {
   warmupNativeModules,
   getRuntimeStats,
   invokeNative,
-  listActiveModules
+  listActiveModules,
+  invalidateDirCache,
+  closeDirWatch
 };

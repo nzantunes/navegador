@@ -1617,17 +1617,6 @@
       white-space: nowrap;
       flex-shrink: 0;
     }
-    .sp-genre-btn.genre-gospel {
-      border-color: rgba(250, 204, 21, 0.45) !important;
-      background: rgba(250, 204, 21, 0.12) !important;
-      color: #fef08a !important;
-      font-weight: 600;
-    }
-    .sp-genre-btn.genre-gospel:hover {
-      border-color: #facc15 !important;
-      background: rgba(250, 204, 21, 0.25) !important;
-      box-shadow: 0 0 14px rgba(250, 204, 21, 0.4) !important;
-    }
 
     /* Container de Rolagem Principal */
     .sp-scroll-body {
@@ -2465,6 +2454,39 @@
       color: #ffffff;
       border-bottom-right-radius: 3px;
       box-shadow: 0 4px 15px rgba(2, 132, 199, 0.35);
+      transition: box-shadow 0.18s ease, outline-color 0.18s ease;
+    }
+    .sp-dj-msg-content {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 3px;
+      min-width: 0;
+    }
+    .sp-dj-msg-edit-btn {
+      align-self: flex-end;
+      border: none;
+      background: transparent;
+      color: rgba(186, 230, 253, 0.72);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: color 0.16s ease, background 0.16s ease;
+    }
+    .sp-dj-msg-edit-btn:hover,
+    .sp-dj-msg-edit-btn:focus-visible {
+      color: #38bdf8;
+      background: rgba(56, 189, 248, 0.14);
+      outline: none;
+    }
+    .sp-dj-msg.user.is-editing .sp-dj-msg-bubble {
+      box-shadow: 0 0 0 2px #38bdf8, 0 4px 18px rgba(56, 189, 248, 0.45);
+    }
+    .sp-dj-msg.user.is-editing .sp-dj-msg-edit-btn {
+      color: #7dd3fc;
+      background: rgba(56, 189, 248, 0.2);
     }
     .sp-dj-msg.dj .sp-dj-msg-bubble {
       background: rgba(30, 41, 59, 0.88);
@@ -2866,10 +2888,108 @@
       }
     }
 
+    /* Tema Bege Escuro Global (sincronizado pelo ícone do menu superior) */
+    html.light-mode,
+    body.light-mode,
+    body.light-mode .spotify-modal,
+    body.light-mode .sp-scroll-body {
+      background: #d8cdb8 !important;
+      color: #1f1a14 !important;
+    }
+    body.light-mode .spotify-header,
+    body.light-mode .sp-bottom-player,
+    body.light-mode .sp-expanded-player,
+    body.light-mode .sp-sidebar {
+      background: rgba(203, 191, 168, 0.96) !important;
+      border-color: rgba(45, 34, 20, 0.2) !important;
+      color: #1f1a14 !important;
+    }
+    body.light-mode .sp-brand-heading,
+    body.light-mode h1, body.light-mode h2, body.light-mode h3, body.light-mode h4 {
+      color: #1f1a14 !important;
+    }
+    body.light-mode input,
+    body.light-mode textarea,
+    body.light-mode select {
+      background: #e8dfd0 !important;
+      color: #1f1a14 !important;
+      border-color: rgba(45, 34, 20, 0.24) !important;
+    }
+    body.light-mode .sp-playlist-item,
+    body.light-mode .sp-track-item,
+    body.light-mode .sp-card,
+    body.light-mode .sp-chip,
+    body.light-mode .sp-genre-chip,
+    body.light-mode .sp-mood-chip,
+    body.light-mode .sp-recent-card,
+    body.light-mode .sp-search-input-wrap,
+    body.light-mode .sp-offline-modal-card,
+    body.light-mode .sp-cover-modal-card {
+      background: #c5b79d !important;
+      color: #1f1a14 !important;
+      border-color: rgba(45, 34, 20, 0.2) !important;
+    }
+    body.light-mode .sp-track-item:hover,
+    body.light-mode .sp-playlist-item:hover {
+      background: #b8a88b !important;
+    }
+    body.light-mode .sp-track-artist,
+    body.light-mode .sp-muted,
+    body.light-mode [style*="color:#94a3b8"],
+    body.light-mode [style*="color: #94a3b8"] {
+      color: #3d3326 !important;
+    }
+    body.light-mode [style*="color:#fff"],
+    body.light-mode [style*="color: #fff"],
+    body.light-mode [style*="color:#f8fafc"],
+    body.light-mode [style*="color:#e2e8f0"] {
+      color: #1f1a14 !important;
+    }
+    body.light-mode .sp-player-progress-bar {
+      background: rgba(45, 34, 20, 0.22) !important;
+    }
+    body.light-mode .sp-bottom-player button:not(.sp-play-btn):not([style*="background:#1ed760"]) {
+      color: #1f1a14 !important;
+    }
+    .pl-standalone-home-btn {
+      display: none;
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      left: max(10px, env(safe-area-inset-left));
+      z-index: 2147483647;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      min-height: 30px;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: 999px;
+      background: rgba(10, 15, 28, 0.82);
+      color: #f8fafc;
+      font-size: 11.5px;
+      font-weight: 700;
+      line-height: 1;
+      text-decoration: none;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+    }
+    .pl-standalone-home-btn:hover {
+      background: rgba(14, 116, 144, 0.92);
+      border-color: #38bdf8;
+    }
+    html.pl-standalone-page .pl-standalone-home-btn {
+      display: inline-flex;
+    }
   </style>
+  <script>try{document.documentElement.classList.add(window.self!==window.top?'pl-in-shell':'pl-standalone-page');}catch(e){}</script>
   <script src="/ppl-i18n.js" defer></script>
 </head>
 <body>
+  <h1 style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">Papaléguas Music — Ouvir Música Online Grátis Sem Propaganda</h1>
+  <a href="/" id="pl-standalone-home-btn" class="pl-standalone-home-btn" title="Voltar para a Home" aria-label="Home">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>
+    <span>Home</span>
+  </a>
   <!-- Player Completo do Papaléguas Music -->
   <div class="circuit-modal spotify-modal" id="spotify-modal">
     <div class="spotify-content sp-layout">
@@ -3534,7 +3654,24 @@
   <script src="/ppl-net-crypto.js?v=4"></script>
   <script defer src="/ppl-client-offload.js?v=2"></script>
   <script src="/cast-hub.js?v=111"></script>
-  <script src="/musica.js?v=126"></script>
+  <script src="/musica.js?v=129"></script>
   <script src="/i18n-ip.js?v=108"></script>
+  <script>
+    (function () {
+      const applyTheme = (isLight) => {
+        document.documentElement.classList.toggle('light-mode', Boolean(isLight));
+        document.body.classList.toggle('light-mode', Boolean(isLight));
+      };
+      try {
+        if (localStorage.getItem('papaleguas_light_mode') === 'true') applyTheme(true);
+      } catch (e) {}
+      window.addEventListener('message', (ev) => {
+        if (ev && ev.data && ev.data.type === 'ppl-theme-change') applyTheme(Boolean(ev.data.isLight));
+      });
+      window.addEventListener('storage', (ev) => {
+        if (ev && ev.key === 'papaleguas_light_mode') applyTheme(ev.newValue === 'true');
+      });
+    })();
+  </script>
 </body>
 </html>

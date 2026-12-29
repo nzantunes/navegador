@@ -8,15 +8,56 @@ try {
   videoStreamPpl = null;
 }
 
+function parseSafeCamUrl(rawUrl) {
+  try {
+    const candidate = new URL(String(rawUrl || '').trim());
+    if (candidate.protocol === 'http:' || candidate.protocol === 'https:') {
+      return candidate;
+    }
+  } catch (e) {}
+  return null;
+}
+
+function buildFreshIpCamFrameUrl(rawUrl, stamp) {
+  const raw = String(rawUrl || '').trim();
+  const safeStamp = String(stamp || Date.now());
+  if (!raw) return '';
+  const replaced = raw.replace(/COUNTER/g, safeStamp);
+  if (replaced !== raw) return replaced;
+
+  const hashIdx = replaced.indexOf('#');
+  const basePart = hashIdx >= 0 ? replaced.slice(0, hashIdx) : replaced;
+  const hashPart = hashIdx >= 0 ? replaced.slice(hashIdx) : '';
+
+  if (basePart.includes('?')) {
+    const sep = (basePart.endsWith('?') || basePart.endsWith('&')) ? '' : '&';
+    return `${basePart}${sep}_ts=${safeStamp}${hashPart}`;
+  }
+  if (/snapshot|oneshot|image\.jpg|image\.cgi/i.test(basePart)) {
+    return `${basePart}?_ts=${safeStamp}${hashPart}`;
+  }
+  return replaced;
+}
+
 function buildIpCamLiveHtml({ camUrl, camTitle, clientId, escapeHtml }) {
   const baseFrameIntervalMs = (videoStreamPpl && typeof videoStreamPpl.optimal_frame_interval_ms === 'function')
     ? Number(videoStreamPpl.optimal_frame_interval_ms(220, 0)) || 220
     : 220;
-  let camOrigin = camUrl;
-  try { camOrigin = new URL(camUrl).origin + '/'; } catch (e) {}
-  const safeCamUrl = escapeHtml(camUrl);
-  const safeCamTitle = escapeHtml(camTitle);
+  const parsedCam = parseSafeCamUrl(camUrl);
+  const hasValidCamUrl = Boolean(parsedCam);
+  const normalizedCamUrl = parsedCam ? parsedCam.href : '';
+  const camOrigin = parsedCam ? (parsedCam.origin + '/') : '';
+  const safeClientId = String(clientId || 'client_default').trim() || 'client_default';
+  const safeCamUrl = escapeHtml(normalizedCamUrl);
+  const safeCamTitle = escapeHtml(camTitle || 'Câmera IP Ao Vivo');
   const safeCamOrigin = escapeHtml(camOrigin);
+  const panelLinkHtml = hasValidCamUrl
+    ? `<a class="cam-btn" href="/proxy?url=${encodeURIComponent(camOrigin)}&clientId=${encodeURIComponent(safeClientId)}">🌐 Painel da Câmera (${safeCamOrigin})</a>`
+    : '';
+  const initialHudText = hasValidCamUrl
+    ? 'Conectando ao stream em tempo real...'
+    : '⚠️ URL de câmera inválida ou ausente (apenas HTTP/HTTPS).';
+  const endpointLabel = hasValidCamUrl ? safeCamUrl : 'URL inválida ou ausente';
 
   return `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -153,7 +194,7 @@ function buildIpCamLiveHtml({ camUrl, camTitle, clientId, escapeHtml }) {
       <button type="button" class="cam-btn" id="btnPauseCam">⏸ Pausar</button>
       <button type="button" class="cam-btn" id="btnSnapCam">📸 Capturar Foto</button>
       <button type="button" class="cam-btn" id="btnFsCam">⛶ Tela Cheia</button>
-      <a class="cam-btn" href="/proxy?url=${encodeURIComponent(camOrigin)}&clientId=${encodeURIComponent(clientId)}">🌐 Painel da Câmera (${safeCamOrigin})</a>
+      ${panelLinkHtml}
     </div>
   </header>
   <main class="cam-stage">
@@ -161,8 +202,8 @@ function buildIpCamLiveHtml({ camUrl, camTitle, clientId, escapeHtml }) {
       <img id="camLiveImg" alt="Streaming Ao Vivo" />
     </div>
     <div class="cam-hud">
-      <span id="camFpsInfo">Conectando ao stream em tempo real...</span>
-      <span>Endpoint: ${safeCamUrl}</span>
+      <span id="camFpsInfo">${initialHudText}</span>
+      <span>Endpoint: ${endpointLabel}</span>
     </div>
   </main>
   <script src="/ppl-net-crypto.js?v=1"></script>
@@ -176,7 +217,8 @@ function buildIpCamLiveHtml({ camUrl, camTitle, clientId, escapeHtml }) {
         if (app) app.postMessage({ type: 'navigate-sync', url: window.location.href, title: document.title }, '*');
       } catch (e) {}
 
-      var rawUrl = ${JSON.stringify(String(camUrl || '')).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')};
+      var hasValidCamUrl = ${JSON.stringify(hasValidCamUrl)};
+      var rawUrl = ${JSON.stringify(normalizedCamUrl).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')};
       var imgEl = document.getElementById('camLiveImg');
       var fpsEl = document.getElementById('camFpsInfo');
       var statusEl = document.getElementById('liveStatusText');
@@ -186,54 +228,141 @@ function buildIpCamLiveHtml({ camUrl, camTitle, clientId, escapeHtml }) {
       var fsBtn = document.getElementById('btnFsCam');
       var wrapEl = document.getElementById('camStageWrap');
 
+      if (!hasValidCamUrl || !rawUrl) {
+        statusEl.textContent = 'INDISPONÍVEL';
+        dotEl.style.background = '#f59e0b';
+        pauseBtn.disabled = true;
+        snapBtn.disabled = true;
+        return;
+      }
+
       var paused = false;
+      var tabHidden = Boolean(document.hidden);
       var frames = 0;
+      var nextTimer = null;
+      var requestSeq = 0;
+      var mjpegErrStreak = 0;
+      var mjpegFrozen = false;
       var isMjpeg = /mjpg|video\\.cgi|nphMotionJpeg/i.test(rawUrl);
+
+      function clearNextTimer() {
+        if (nextTimer !== null) {
+          clearTimeout(nextTimer);
+          nextTimer = null;
+        }
+      }
+
+      function computeBackoffMs(streak) {
+        return (typeof window.__pplAdaptiveBackoffMs === 'function')
+          ? window.__pplAdaptiveBackoffMs(streak, 600, true)
+          : Math.min(2500, 800 + streak * 400);
+      }
 
       function buildFrameSrc() {
         var raw = '/api/ipcam-frame?u=' + encodeURIComponent(rawUrl) + '&_t=' + Date.now() + '_' + frames;
         return (typeof window.__pplEncryptUrl === 'function') ? window.__pplEncryptUrl(raw) : raw;
       }
 
-      if (isMjpeg) {
+      function freezeOrStopMjpeg() {
+        clearNextTimer();
+        mjpegFrozen = true;
+        try {
+          if (imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+            var c = document.createElement('canvas');
+            c.width = imgEl.naturalWidth;
+            c.height = imgEl.naturalHeight;
+            var ctx = c.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(imgEl, 0, 0);
+              imgEl.src = c.toDataURL('image/jpeg', 0.92);
+              return;
+            }
+          }
+        } catch (e) {}
+        imgEl.removeAttribute('src');
+      }
+
+      function startMjpeg() {
+        clearNextTimer();
+        if (paused || tabHidden) return;
+        mjpegFrozen = false;
+        frames += 1;
         imgEl.src = buildFrameSrc();
         fpsEl.textContent = '🟢 Stream MJPEG Contínuo Ativo';
-      } else {
-        var preloader = new Image();
-        var tStart = Date.now();
-        var errStreak = 0;
-        var baseInterval = ${JSON.stringify(baseFrameIntervalMs)};
+      }
 
-        function requestNextFrame() {
-          if (paused) return;
-          tStart = Date.now();
-          preloader.src = buildFrameSrc();
-        }
+      var preloader = null;
+      var tStart = Date.now();
+      var errStreak = 0;
+      var baseInterval = ${JSON.stringify(baseFrameIntervalMs)};
+
+      function scheduleNextFrame(delayMs) {
+        clearNextTimer();
+        if (paused || tabHidden) return;
+        nextTimer = setTimeout(function() {
+          nextTimer = null;
+          requestNextFrame();
+        }, delayMs);
+      }
+
+      function requestNextFrame() {
+        clearNextTimer();
+        if (paused || tabHidden || !preloader) return;
+        var reqToken = ++requestSeq;
+        preloader._reqToken = reqToken;
+        tStart = Date.now();
+        preloader.src = buildFrameSrc();
+      }
+
+      if (isMjpeg) {
+        imgEl.onload = function() {
+          if (mjpegFrozen || paused || tabHidden) return;
+          mjpegErrStreak = 0;
+          fpsEl.textContent = '🟢 Stream MJPEG Contínuo Ativo';
+        };
+        imgEl.onerror = function() {
+          if (mjpegFrozen || paused || tabHidden) return;
+          mjpegErrStreak += 1;
+          fpsEl.textContent = '⏳ Reconectando stream MJPEG...';
+          clearNextTimer();
+          nextTimer = setTimeout(function() {
+            nextTimer = null;
+            startMjpeg();
+          }, computeBackoffMs(mjpegErrStreak));
+        };
+        startMjpeg();
+      } else {
+        preloader = new Image();
 
         preloader.onload = function() {
+          if (paused || tabHidden || preloader._reqToken !== requestSeq) return;
           frames += 1;
           errStreak = 0;
           var latency = Date.now() - tStart;
           imgEl.src = preloader.src;
           fpsEl.textContent = '🟢 Quadros ao vivo: ' + frames + ' • Atualização: ' + latency + 'ms';
           var nextDelay = Math.max(60, Math.min(1200, Math.round(Math.max(baseInterval, latency) * 0.45)));
-          if (!paused) {
-            setTimeout(requestNextFrame, nextDelay);
-          }
+          scheduleNextFrame(nextDelay);
         };
 
         preloader.onerror = function() {
+          if (paused || tabHidden || preloader._reqToken !== requestSeq) return;
           errStreak += 1;
           fpsEl.textContent = '⏳ Reconectando frame da câmera...';
-          var retryDelay = (typeof window.__pplAdaptiveBackoffMs === 'function')
-            ? window.__pplAdaptiveBackoffMs(errStreak, 600, true)
-            : Math.min(2500, 800 + errStreak * 400);
-          if (!paused) {
-            setTimeout(requestNextFrame, retryDelay);
-          }
+          scheduleNextFrame(computeBackoffMs(errStreak));
         };
 
         requestNextFrame();
+      }
+
+      function resumeLiveStream() {
+        mjpegErrStreak = 0;
+        errStreak = 0;
+        if (isMjpeg) {
+          startMjpeg();
+        } else {
+          requestNextFrame();
+        }
       }
 
       pauseBtn.addEventListener('click', function() {
@@ -241,20 +370,48 @@ function buildIpCamLiveHtml({ camUrl, camTitle, clientId, escapeHtml }) {
         pauseBtn.textContent = paused ? '▶ Retomar Ao Vivo' : '⏸ Pausar';
         statusEl.textContent = paused ? 'PAUSADO' : 'STREAMING AO VIVO';
         dotEl.style.background = paused ? '#f59e0b' : '#ef4444';
-        if (!paused) {
-          if (isMjpeg) {
-            imgEl.src = buildFrameSrc();
-          } else if (typeof requestNextFrame === 'function') {
-            requestNextFrame();
-          }
+        if (paused) {
+          clearNextTimer();
+          requestSeq += 1;
+          if (isMjpeg) freezeOrStopMjpeg();
+        } else if (!tabHidden) {
+          resumeLiveStream();
+        }
+      });
+
+      document.addEventListener('visibilitychange', function() {
+        tabHidden = Boolean(document.hidden);
+        if (tabHidden) {
+          clearNextTimer();
+          requestSeq += 1;
+          if (isMjpeg && !paused) freezeOrStopMjpeg();
+          if (!paused) fpsEl.textContent = '⏸ Pausado em segundo plano';
+        } else if (!paused) {
+          resumeLiveStream();
+        }
+      });
+
+      window.addEventListener('pagehide', function() {
+        clearNextTimer();
+        requestSeq += 1;
+        if (isMjpeg) freezeOrStopMjpeg();
+      });
+
+      window.addEventListener('pageshow', function(ev) {
+        if (ev && ev.persisted && !paused && !tabHidden) {
+          resumeLiveStream();
         }
       });
 
       snapBtn.addEventListener('click', function() {
+        if (!imgEl.naturalWidth || !imgEl.naturalHeight) {
+          fpsEl.textContent = '⚠️ Aguardando quadro válido para capturar.';
+          return;
+        }
         try {
           var c = document.createElement('canvas');
-          c.width = imgEl.naturalWidth || 640;
-          c.height = imgEl.naturalHeight || 480;
+          c.width = imgEl.naturalWidth;
+          c.height = imgEl.naturalHeight;
           c.getContext('2d').drawImage(imgEl, 0, 0);
           var a = document.createElement('a');
           a.download = 'camera-ip-' + Date.now() + '.jpg';
@@ -276,4 +433,4 @@ function buildIpCamLiveHtml({ camUrl, camTitle, clientId, escapeHtml }) {
 </html>`;
 }
 
-module.exports = { buildIpCamLiveHtml };
+module.exports = { buildIpCamLiveHtml, parseSafeCamUrl, buildFreshIpCamFrameUrl };

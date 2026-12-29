@@ -12,6 +12,28 @@ const { generateC } = require('./codegen-c');
 const { generateWat, selectWasmEligibleFunctions } = require('./codegen-wasm');
 const { generateNativeX64Elf, selectX64EligibleFunctions } = require('./codegen-x64');
 
+function safeUnlink(filePath) {
+  try {
+    if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch (_) {}
+}
+
+function atomicWriteFile(dest, content, encoding = 'utf8') {
+  const tmpDest = `${dest}.tmp.${process.pid}`;
+  try {
+    fs.writeFileSync(tmpDest, content, encoding);
+    fs.renameSync(tmpDest, dest);
+  } catch (err) {
+    safeUnlink(tmpDest);
+    throw err;
+  }
+}
+
+function atomicPromoteTemp(tmpPath, dest, mode = null) {
+  if (mode !== null) fs.chmodSync(tmpPath, mode);
+  fs.renameSync(tmpPath, dest);
+}
+
 function formatSourceContext(source, message) {
   const m = String(message || '').match(/(\d+):(\d+)/);
   if (!m) return '';
@@ -47,7 +69,7 @@ function resolvePplImports(source, filePath = '<memory>', visited = new Set()) {
       continue;
     }
     const rawMod = (m[1] || m[2] || m[3] || '').trim();
-    if (!rawMod || rawMod.includes('..')) {
+    if (!rawMod || rawMod.includes('..') || path.isAbsolute(rawMod)) {
       throw new Error(`[Papaléguas Import] Caminho de import inválido: '${rawMod}'`);
     }
     const cleanName = rawMod.replace(/\.ppl$/i, '');
@@ -73,9 +95,9 @@ function resolvePplImports(source, filePath = '<memory>', visited = new Set()) {
   }
 
   if (importedChunks.length === 0) return source;
-  // Mantém @policy do arquivo principal no topo absoluto, seguido dos módulos importados e depois o código principal
+  // Mantém comentários iniciais + @policy do arquivo principal no topo absoluto, seguido dos módulos importados e depois o código principal
   const mainBody = keptLines.join('\n');
-  const polMatch = mainBody.match(/^\s*(@policy\([^)]*\)\s*;?)/);
+  const polMatch = mainBody.match(/^((?:[ \t]*(?:\/\/[^\n]*)?\r?\n)*[ \t]*@policy\([^)]*\)\s*;?)/);
   if (polMatch) {
     const rest = mainBody.slice(polMatch[0].length);
     return `${polMatch[1]}\n\n${importedChunks.join('\n')}\n${rest}`;
@@ -172,7 +194,7 @@ function compileSource(source, options = {}) {
   const metaPath = path.join(outDir, `${moduleName}.meta.json`);
   const binPath = path.join(outDir, `${moduleName}.pplbin`);
   const napiCandidate = path.join(outDir, `${moduleName}.ppl.node`);
-  if (!options.force && fs.existsSync(metaPath) && fs.existsSync(binPath)) {
+  if (!options.force && options.backend !== 'x64-direct' && fs.existsSync(metaPath) && fs.existsSync(binPath)) {
     try {
       const prevMeta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
       const nodeIncPresent = Boolean(findNodeIncludeDir());
@@ -193,9 +215,18 @@ function compileSource(source, options = {}) {
   // Modo Binário Direto PPL -> x86-64 ELF64 (ZERO C11 / ZERO GCC!)
   if (options.backend === 'x64-direct') {
     const x64Path = path.join(outDir, `${moduleName}.pplx64`);
-    const directRes = generateNativeX64Elf(ast, { outPath: x64Path });
-    if (!directRes.ok) {
-      throw new Error(`[Papaléguas x86-64 Direct] Não elegível para ELF direto: ${directRes.reason}`);
+    const tmpX64Path = `${x64Path}.tmp.${process.pid}`;
+    let directRes;
+    try {
+      directRes = generateNativeX64Elf(ast, { outPath: tmpX64Path });
+      if (!directRes.ok) {
+        safeUnlink(tmpX64Path);
+        throw new Error(`[Papaléguas x86-64 Direct] Não elegível para ELF direto: ${directRes.reason}`);
+      }
+      atomicPromoteTemp(tmpX64Path, x64Path, 0o755);
+    } catch (err) {
+      safeUnlink(tmpX64Path);
+      throw err;
     }
     return {
       ok: true,
@@ -215,7 +246,7 @@ function compileSource(source, options = {}) {
   const cCode = generateC(ast, verification, { mode: 'cli' });
   const cPath = path.join(outDir, `${moduleName}.c`);
 
-  fs.writeFileSync(cPath, cCode, 'utf8');
+  atomicWriteFile(cPath, cCode, 'utf8');
 
   const commonFlags = [
     '-std=c11',
@@ -242,53 +273,82 @@ function compileSource(source, options = {}) {
     ? ['-lm']
     : [];
 
-  execFileSync('gcc', [...commonFlags, cPath, '-o', binPath, ...sslFlags, ...mathFlags], { encoding: 'utf8', timeout: 60000 });
-
+  const tmpBinPath = `${binPath}.tmp.${process.pid}`;
+  let tmpNapiPath = null;
   let napiPath = null;
-  const nodeInc = findNodeIncludeDir();
-  if (nodeInc) {
-    const napiCPath = path.join(outDir, `${moduleName}.napi.c`);
-    napiPath = path.join(outDir, `${moduleName}.ppl.node`);
-    const napiCode = generateC(ast, verification, { mode: 'napi' });
-    fs.writeFileSync(napiCPath, napiCode, 'utf8');
-    execFileSync(
-      'gcc',
-      [...commonFlags, '-shared', '-fPIC', `-I${nodeInc}`, napiCPath, '-o', napiPath, ...sslFlags, ...mathFlags],
-      { encoding: 'utf8', timeout: 60000 }
-    );
-  }
-
+  let tmpWasmPath = null;
   let wasmPath = null;
   let wasmFunctions = [];
-  if (options.wasm !== false && fs.existsSync('/usr/bin/wat2wasm')) {
-    try {
-      const eligible = selectWasmEligibleFunctions(ast);
-      const watCode = generateWat(ast);
-      if (watCode) {
-        const watPath = path.join(outDir, `${moduleName}.wat`);
-        const outWasm = path.join(outDir, `${moduleName}.ppl.wasm`);
-        fs.writeFileSync(watPath, watCode, 'utf8');
-        execFileSync('/usr/bin/wat2wasm', [watPath, '-o', outWasm], { encoding: 'utf8', timeout: 10000 });
-        wasmPath = outWasm;
-        wasmFunctions = eligible.filter((f) => f.isExport || f.name === 'main').map((f) => f.name);
-      }
-    } catch (e) {
-      wasmPath = null;
-      wasmFunctions = [];
-    }
-  }
-
+  let tmpX64Out = null;
   let x64DirectPath = null;
   let x64DirectBytes = 0;
+
   try {
-    const x64Out = path.join(outDir, `${moduleName}.pplx64`);
-    const x64Res = generateNativeX64Elf(ast, { outPath: x64Out });
-    if (x64Res && x64Res.ok) {
-      x64DirectPath = x64Out;
-      x64DirectBytes = x64Res.bytes;
+    execFileSync('gcc', [...commonFlags, cPath, '-o', tmpBinPath, ...sslFlags, ...mathFlags], { encoding: 'utf8', timeout: 60000 });
+
+    const nodeInc = findNodeIncludeDir();
+    if (nodeInc) {
+      const napiCPath = path.join(outDir, `${moduleName}.napi.c`);
+      napiPath = path.join(outDir, `${moduleName}.ppl.node`);
+      tmpNapiPath = `${napiPath}.tmp.${process.pid}`;
+      const napiCode = generateC(ast, verification, { mode: 'napi' });
+      atomicWriteFile(napiCPath, napiCode, 'utf8');
+      execFileSync(
+        'gcc',
+        [...commonFlags, '-shared', '-fPIC', `-I${nodeInc}`, napiCPath, '-o', tmpNapiPath, ...sslFlags, ...mathFlags],
+        { encoding: 'utf8', timeout: 60000 }
+      );
     }
-  } catch (e) {
-    x64DirectPath = null;
+
+    if (options.wasm !== false && fs.existsSync('/usr/bin/wat2wasm')) {
+      try {
+        const eligible = selectWasmEligibleFunctions(ast);
+        const watCode = generateWat(ast);
+        if (watCode) {
+          const watPath = path.join(outDir, `${moduleName}.wat`);
+          const outWasm = path.join(outDir, `${moduleName}.ppl.wasm`);
+          const candidateTmpWasm = `${outWasm}.tmp.${process.pid}`;
+          atomicWriteFile(watPath, watCode, 'utf8');
+          execFileSync('/usr/bin/wat2wasm', [watPath, '-o', candidateTmpWasm], { encoding: 'utf8', timeout: 10000 });
+          tmpWasmPath = candidateTmpWasm;
+          wasmPath = outWasm;
+          wasmFunctions = eligible.filter((f) => f.isExport || f.name === 'main').map((f) => f.name);
+        }
+      } catch (e) {
+        safeUnlink(tmpWasmPath);
+        tmpWasmPath = null;
+        wasmPath = null;
+        wasmFunctions = [];
+      }
+    }
+
+    try {
+      const x64Out = path.join(outDir, `${moduleName}.pplx64`);
+      const candidateTmpX64 = `${x64Out}.tmp.${process.pid}`;
+      const x64Res = generateNativeX64Elf(ast, { outPath: candidateTmpX64 });
+      if (x64Res && x64Res.ok) {
+        tmpX64Out = candidateTmpX64;
+        x64DirectPath = x64Out;
+        x64DirectBytes = x64Res.bytes;
+      } else {
+        safeUnlink(candidateTmpX64);
+      }
+    } catch (e) {
+      safeUnlink(tmpX64Out);
+      tmpX64Out = null;
+      x64DirectPath = null;
+    }
+
+    // Promoção atômica em lote só ocorre após compilação completa sem falhas
+    atomicPromoteTemp(tmpBinPath, binPath, 0o755);
+    if (tmpNapiPath && napiPath) atomicPromoteTemp(tmpNapiPath, napiPath, 0o755);
+    if (tmpWasmPath && wasmPath) atomicPromoteTemp(tmpWasmPath, wasmPath);
+    if (tmpX64Out && x64DirectPath) atomicPromoteTemp(tmpX64Out, x64DirectPath, 0o755);
+  } finally {
+    safeUnlink(tmpBinPath);
+    safeUnlink(tmpNapiPath);
+    safeUnlink(tmpWasmPath);
+    safeUnlink(tmpX64Out);
   }
 
   const exportedFunctions = (ast.functions || [])
@@ -320,7 +380,7 @@ function compileSource(source, options = {}) {
     compileMs: Date.now() - startMs,
     cached: false
   };
-  fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), 'utf8');
+  atomicWriteFile(metaPath, JSON.stringify(meta, null, 2), 'utf8');
 
   return meta;
 }
@@ -477,8 +537,14 @@ function compileTarget(source, target, options = {}) {
     }
     const watPath = path.join(outDir, `${moduleName}.wat`);
     const wasmPath = path.join(outDir, `${moduleName}.ppl.wasm`);
-    fs.writeFileSync(watPath, watCode, 'utf8');
-    execFileSync(toolchains.wasm.compiler, [watPath, '-o', wasmPath], { encoding: 'utf8', timeout: 10000 });
+    const tmpWasmPath = `${wasmPath}.tmp.${process.pid}`;
+    atomicWriteFile(watPath, watCode, 'utf8');
+    try {
+      execFileSync(toolchains.wasm.compiler, [watPath, '-o', tmpWasmPath], { encoding: 'utf8', timeout: 10000 });
+      atomicPromoteTemp(tmpWasmPath, wasmPath);
+    } finally {
+      safeUnlink(tmpWasmPath);
+    }
     return {
       ok: true,
       target: t,
@@ -556,5 +622,6 @@ module.exports = {
   runPplTests,
   getReferencedEngineHeaders,
   computeModuleHeadersFingerprint,
+  findNodeIncludeDir,
   COMPILER_ABI_VERSION
 };

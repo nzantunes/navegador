@@ -29,6 +29,10 @@ export fn str_byte_len(s: str) -> u64 {
   return str.len(s);
 }
 
+export fn has_ci(h: str, n: str) -> bool {
+  return str.contains_ci(h, n);
+}
+
 @test fn test_import_ai_module() {
   assert_eq_u64(clamp_percent(42), 42);
   assert_eq_u64(clamp_percent(250), 100);

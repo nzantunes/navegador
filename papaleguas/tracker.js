@@ -90,14 +90,18 @@ function queueSaveCapturedRequests() {
 // ---------------------------------------------------------------------------
 const blockedIpsMap = new Map();
 let lastBlockedIpsMtime = 0;
+let blockedIpsWriteSeq = 0;
+let blockedIpsSyncSeq = 0;
+let isSavingBlockedIps = false;
+let pendingBlockedIpsSave = false;
 
 function loadBlockedIps() {
   if (!fs.existsSync(BLOCKED_IPS_FILE)) return;
   try {
     const stat = fs.statSync(BLOCKED_IPS_FILE);
     if (stat.mtimeMs <= lastBlockedIpsMtime) return;
-    lastBlockedIpsMtime = stat.mtimeMs;
     const raw = fs.readFileSync(BLOCKED_IPS_FILE, 'utf8');
+    if (!raw || !raw.trim()) return;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
       blockedIpsMap.clear();
@@ -113,6 +117,7 @@ function loadBlockedIps() {
           });
         }
       });
+      lastBlockedIpsMtime = stat.mtimeMs;
     }
   } catch (e) {
     console.warn('[TRACKER BLOCKED IPS LOAD ERR]', e.message);
@@ -121,27 +126,56 @@ function loadBlockedIps() {
 loadBlockedIps();
 
 let saveBlockedIpsTimer = null;
+async function flushBlockedIpsAsync() {
+  if (isSavingBlockedIps) {
+    pendingBlockedIpsSave = true;
+    return;
+  }
+  isSavingBlockedIps = true;
+  const syncSeqBefore = blockedIpsSyncSeq;
+  const tmpFile = `${BLOCKED_IPS_FILE}.tmp.${process.pid}.${++blockedIpsWriteSeq}`;
+  try {
+    const arr = Array.from(blockedIpsMap.values());
+    await fs.promises.writeFile(tmpFile, JSON.stringify(arr, null, 2), 'utf8');
+    if (blockedIpsSyncSeq !== syncSeqBefore) {
+      await fs.promises.unlink(tmpFile).catch(() => {});
+      return;
+    }
+    await fs.promises.rename(tmpFile, BLOCKED_IPS_FILE);
+    try { lastBlockedIpsMtime = fs.statSync(BLOCKED_IPS_FILE).mtimeMs; } catch (e) {}
+  } catch (e) {
+    try { await fs.promises.unlink(tmpFile); } catch (_) {}
+    console.warn('[TRACKER BLOCKED IPS SAVE ERR]', e.message);
+  } finally {
+    isSavingBlockedIps = false;
+    if (pendingBlockedIpsSave) {
+      pendingBlockedIpsSave = false;
+      queueSaveBlockedIps();
+    }
+  }
+}
+
 function queueSaveBlockedIps() {
   if (saveBlockedIpsTimer) return;
   saveBlockedIpsTimer = setTimeout(() => {
     saveBlockedIpsTimer = null;
-    try {
-      const arr = Array.from(blockedIpsMap.values());
-      fs.promises.writeFile(BLOCKED_IPS_FILE, JSON.stringify(arr, null, 2), 'utf8')
-        .then(() => {
-          try { lastBlockedIpsMtime = fs.statSync(BLOCKED_IPS_FILE).mtimeMs; } catch (e) {}
-        })
-        .catch((e) => console.warn('[TRACKER BLOCKED IPS SAVE ERR]', e.message));
-    } catch (e) {}
+    flushBlockedIpsAsync();
   }, 1000);
+  if (typeof saveBlockedIpsTimer.unref === 'function') {
+    saveBlockedIpsTimer.unref();
+  }
 }
 
 function saveBlockedIpsSync() {
+  blockedIpsSyncSeq++;
+  const tmpFile = `${BLOCKED_IPS_FILE}.tmp.${process.pid}.${++blockedIpsWriteSeq}`;
   try {
     const arr = Array.from(blockedIpsMap.values());
-    fs.writeFileSync(BLOCKED_IPS_FILE, JSON.stringify(arr, null, 2), 'utf8');
+    fs.writeFileSync(tmpFile, JSON.stringify(arr, null, 2), 'utf8');
+    fs.renameSync(tmpFile, BLOCKED_IPS_FILE);
     try { lastBlockedIpsMtime = fs.statSync(BLOCKED_IPS_FILE).mtimeMs; } catch (e) {}
   } catch (e) {
+    try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch (_) {}
     console.warn('[TRACKER BLOCKED IPS SYNC ERR]', e.message);
   }
 }
@@ -161,7 +195,11 @@ function isCloudflareInfraIp(ip) {
 
 function cleanIpForCheck(ip) {
   if (!ip) return '';
-  return String(ip).trim().replace(/^::ffff:/i, '').toLowerCase();
+  let s = String(ip).trim();
+  if (s.startsWith('[') && s.includes(']')) s = s.slice(1, s.indexOf(']'));
+  const zone = s.indexOf('%');
+  if (zone !== -1) s = s.slice(0, zone);
+  return s.trim().replace(/^::ffff:/i, '').toLowerCase();
 }
 
 function expandIpv6ToBigInt(ip) {
@@ -311,6 +349,73 @@ function isOwnerProtectedIp(ip) {
   const rules = getOwnerProtectedRules();
   for (let i = 0; i < rules.length; i++) {
     if (ipMatchesBlockedRule(clean, rules[i])) return true;
+  }
+  return false;
+}
+
+// IPs da própria máquina / administrador que nunca devem aparecer no painel de visitantes nem nas requisições
+const HIDDEN_STATIC_IPS = new Set([
+  '127.0.0.1',
+  '::1',
+  '0.0.0.0',
+  '192.168.1.35'
+]);
+const LOCAL_HOST_NAME_LOWER = String(os.hostname() || '').trim().toLowerCase();
+let _cachedHostLocalIps = null;
+let _cachedHostLocalIpsAt = 0;
+
+function getHostLocalIps() {
+  const now = Date.now();
+  if (_cachedHostLocalIps && (now - _cachedHostLocalIpsAt) < 30000) {
+    return _cachedHostLocalIps;
+  }
+  const strings = new Set();
+  const v6BigInts = new Set();
+  const addAddr = (raw) => {
+    const clean = cleanIpForCheck(raw);
+    if (!clean) return;
+    strings.add(clean);
+    if (clean.includes(':')) {
+      const bi = expandIpv6ToBigInt(clean);
+      if (bi !== null) v6BigInts.add(bi);
+    }
+  };
+  try {
+    const envHidden = String(process.env.PAPALEGUAS_HIDDEN_IPS || '').split(',').map((s) => s.trim()).filter(Boolean);
+    envHidden.forEach(addAddr);
+    const ifaces = os.networkInterfaces();
+    for (const list of Object.values(ifaces || {})) {
+      if (!Array.isArray(list)) continue;
+      for (const info of list) {
+        if (!info || !info.address) continue;
+        addAddr(info.address);
+      }
+    }
+  } catch (e) {}
+  _cachedHostLocalIps = { strings, v6BigInts };
+  _cachedHostLocalIpsAt = now;
+  return _cachedHostLocalIps;
+}
+
+function isHiddenPanelIp(ip, stat = null) {
+  const clean = cleanIpForCheck(ip);
+  if (clean) {
+    if (HIDDEN_STATIC_IPS.has(clean)) return true;
+    if (clean.startsWith('127.')) return true;
+    if (isPrivateIp(clean)) return true;
+    if (isOwnerProtectedIp(clean)) return true;
+    const hostIps = getHostLocalIps();
+    if (hostIps.strings.has(clean)) return true;
+    if (clean.includes(':')) {
+      const bi = expandIpv6ToBigInt(clean);
+      if (bi !== null && hostIps.v6BigInts.has(bi)) return true;
+    }
+  }
+  if (stat && typeof stat === 'object') {
+    if (LOCAL_HOST_NAME_LOWER && String(stat.clientHostname || '').trim().toLowerCase() === LOCAL_HOST_NAME_LOWER) {
+      return true;
+    }
+    if (stat.deviceIpv4 && isHiddenPanelIp(stat.deviceIpv4)) return true;
   }
   return false;
 }
@@ -497,7 +602,9 @@ function clearCapturedRequests() {
 }
 
 function getCapturedRequests(limit = 100) {
-  return capturedRequests.slice(0, Math.min(MAX_CAPTURED_REQUESTS, Math.max(1, limit)));
+  return capturedRequests
+    .filter((r) => r && !r.isLocal && !isHiddenPanelIp(r.ip))
+    .slice(0, Math.min(MAX_CAPTURED_REQUESTS, Math.max(1, limit)));
 }
 
 // Memória de sessões ativas
@@ -585,31 +692,59 @@ function stripQueryTraces(raw) {
 }
 
 function isSearchTracePath(lowerPath) {
+  const p = String(lowerPath || '').toLowerCase();
+  // Privacidade total: NUNCA captura nem guarda dados de dispositivos que pesquisam
+  // na Web, no BaixaTube ou no Chat da Niara.
+  if (
+    p.startsWith('/search') ||
+    p.startsWith('/proxy') ||
+    p.startsWith('/baixatube') ||
+    p.startsWith('/youtube') ||
+    p.startsWith('/watch') ||
+    p === '/v' ||
+    p.startsWith('/v/') ||
+    p.startsWith('/baixar-video-youtube') ||
+    p.startsWith('/chat') ||
+    p.startsWith('/api/search') ||
+    p.startsWith('/api/site-agent') ||
+    p.startsWith('/api/ai-answer') ||
+    p.startsWith('/api/youtube-') ||
+    p.startsWith('/api/yt-') ||
+    p.startsWith('/api/curator-recommendations') ||
+    p.startsWith('/api/video-') ||
+    p.startsWith('/api/url-suggest') ||
+    p.startsWith('/api/suggest') ||
+    p.startsWith('/api/music-search') ||
+    p.startsWith('/api/dj-chat') ||
+    p.startsWith('/api/query-ai') ||
+    p.startsWith('/api/extract') ||
+    p.startsWith('/api/stream-') ||
+    p.startsWith('/api/audio-stream') ||
+    p.startsWith('/api/media/') ||
+    p.startsWith('/api/market-analysis')
+  ) {
+    return true;
+  }
   const botMod = getBotTrackerPpl();
   if (botMod && typeof botMod.is_search_trace_path === 'function') {
-    try { return Boolean(botMod.is_search_trace_path(String(lowerPath || ''))); } catch (e) {}
+    try { return Boolean(botMod.is_search_trace_path(p)); } catch (e) {}
   }
-  return (
-    lowerPath.startsWith('/search') ||
-    lowerPath.startsWith('/proxy') ||
-    lowerPath.startsWith('/api/youtube-search') ||
-    lowerPath.startsWith('/api/url-suggest') ||
-    lowerPath.startsWith('/api/suggest') ||
-    lowerPath.startsWith('/api/music-search') ||
-    lowerPath.startsWith('/api/dj-chat') ||
-    lowerPath.startsWith('/api/query-ai') ||
-    lowerPath.startsWith('/api/extract') ||
-    lowerPath.startsWith('/api/stream-video') ||
-    lowerPath.startsWith('/api/stream-audio')
-  );
+  return false;
 }
 
 function sanitizeAnalyticsData() {
   if (!analyticsData) return;
   // Remove quaisquer parâmetros de pesquisa/vídeo (?q=, ?v=, ?title=, ?ppl=) gravados em analytics
+  if (Array.isArray(capturedRequests) && capturedRequests.length > 0) {
+    capturedRequests = capturedRequests.filter((r) => r && !isHiddenPanelIp(r.ip));
+  }
   if (analyticsData.ipStats) {
     for (const ip of Object.keys(analyticsData.ipStats)) {
       const stat = analyticsData.ipStats[ip];
+      if (isHiddenPanelIp(ip, stat)) {
+        delete analyticsData.ipStats[ip];
+        continue;
+      }
       if (stat) {
         if (!stat.pages) stat.pages = {};
         const cleanPages = {};
@@ -859,33 +994,32 @@ function headerIpCandidates(req) {
 }
 
 function extractClientIp(req) {
-  const candidates = headerIpCandidates(req);
-  const ipv4 = candidates.find((ip) => isPublicIpv4(ip));
-  if (ipv4) return ipv4;
-  const ipv6 = candidates.find((ip) => isPublicIpv6(ip));
-  if (ipv6) return ipv6;
-  const remote = req.socket ? req.socket.remoteAddress : (req.connection ? req.connection.remoteAddress : '');
-  if (remote) {
-    let clean = remote.trim();
-    if (clean.startsWith('::ffff:')) clean = clean.replace('::ffff:', '');
-    return clean || '127.0.0.1';
+  const remote = req && req.socket ? req.socket.remoteAddress : (req && req.connection ? req.connection.remoteAddress : '');
+  const socketIp = cleanIpForCheck(remote);
+  const trustedProxy = !socketIp || isPrivateIp(socketIp) || isCloudflareInfraIp(socketIp);
+  if (trustedProxy && req && req.headers) {
+    const candidates = headerIpCandidates(req);
+    const ipv4 = candidates.find((ip) => isPublicIpv4(ip));
+    if (ipv4) return ipv4;
+    const ipv6 = candidates.find((ip) => isPublicIpv6(ip));
+    if (ipv6) return ipv6;
   }
-  return '127.0.0.1';
+  return socketIp || '127.0.0.1';
 }
 
 function isPrivateIp(ip) {
+  if (!ip) return false;
+  const clean = cleanIpForCheck(ip);
+  if (!clean) return false;
+  if (clean === '::' || clean === '0.0.0.0' || clean.startsWith('0.')) return true;
+  if (/^fe[89ab][0-9a-f]:/.test(clean)) return true;
+
   const sg = getShieldGuardPpl();
-  if (sg && typeof sg.is_private_ip === 'function' && ip) {
-    try { return Boolean(sg.is_private_ip(String(ip))); } catch (e) {}
+  if (sg && typeof sg.is_private_ip === 'function') {
+    try { return Boolean(sg.is_private_ip(clean)); } catch (e) {}
   }
   if (nativeCore && typeof nativeCore.isPrivateIp === 'function') {
-    return nativeCore.isPrivateIp(ip);
-  }
-  if (!ip) return false;
-  let clean = String(ip).trim();
-
-  if (clean.startsWith('::ffff:')) {
-    clean = clean.replace('::ffff:', '');
+    return nativeCore.isPrivateIp(clean);
   }
 
   if (clean === '127.0.0.1' || clean === '::1' || clean === 'localhost' || clean.startsWith('127.')) {
@@ -909,9 +1043,7 @@ function isPrivateIp(ip) {
   if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(clean)) return true;
 
   // IPv6 ULA e Link-Local
-  const lower = clean.toLowerCase();
-  if (lower.startsWith('fc') || lower.startsWith('fd')) return true;
-  if (/^fe[89ab][0-9a-f]:/i.test(lower) || lower.startsWith('fe80:')) return true;
+  if (clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80:')) return true;
 
   return false;
 }
@@ -1206,6 +1338,203 @@ function extractServerHost(req) {
   return localAddr ? `${localAddr}${localPort}` : '';
 }
 
+const dailyHumanSeenRam = Object.create(null); // { 'YYYY-MM-DD': Set<ip> } apenas em RAM (Zero Traces no disco)
+
+function hasRealBrowserHeaders(req) {
+  if (!req || !req.headers) return false;
+  const h = req.headers;
+  const hasLang = Boolean(h['accept-language'] && String(h['accept-language']).trim().length >= 2);
+  const hasSec = Boolean(h['sec-fetch-mode'] || h['sec-fetch-site'] || h['sec-ch-ua'] || h['upgrade-insecure-requests']);
+  return hasLang && hasSec;
+}
+
+function isInteractiveProductPath(pathname) {
+  const p = String(pathname || '').toLowerCase();
+  return (
+    p.includes('musica') ||
+    p.includes('filmes') ||
+    p.includes('baixatube') ||
+    p.includes('/youtube') ||
+    p.includes('/chat') ||
+    p.includes('newtab') ||
+    p.includes('site-agent') ||
+    p.includes('query-ai') ||
+    p.includes('favorite-playlists') ||
+    p.includes('prewarm-playlist') ||
+    p.includes('stream-video') ||
+    p.includes('stream-audio') ||
+    p.includes('audio-') ||
+    p.includes('recommendations') ||
+    p.includes('download-app') ||
+    p.includes('papaleguas.apk') ||
+    p.includes('curator') ||
+    p.includes('device-telemetry') ||
+    p.includes('tor-ip-info') ||
+    p.includes('/search') ||
+    p === '/sw.js' ||
+    p === '/manifest.json' ||
+    p.includes('/renderer.js')
+  );
+}
+
+const KNOWN_DATACENTER_ORG_RE = /(amazon|aws|google\s*cloud|google\s*llc|digitalocean|hetzner|ovh|linode|akamai|vultr|alibaba|aliyun|tencent|oracle|microsoft|azure|cloudflare|fastly|meta\s*platforms|facebook|bytedance|contabo|choopa|leaseweb|scaleway|datapacket|m247|datacamp|hostinger\s*international|serverius|zenlayer)/i;
+
+function isRealBrowserUserAgent(uaRaw) {
+  const ua = String(uaRaw || '').toLowerCase();
+  if (!ua || ua === 'desconhecido') return false;
+  if (/(headless|puppeteer|playwright|selenium|phantomjs|bot|crawler|spider|scraper|curl\/|wget|python|axios|node-fetch|undici|go-http-client|okhttp|java\/|libwww|scrapy|postman|insomnia)/i.test(ua)) {
+    return false;
+  }
+  return ua.includes('mozilla/5.0') && /(chrome\/|firefox\/|safari\/|edg\/|opr\/|android|iphone|ipad|mobile)/i.test(ua);
+}
+
+function classifyVisitorClient(ip, stat) {
+  if (!stat) return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano' };
+
+  const preUa = (stat.userAgent || '').toLowerCase();
+  const preDev = (stat.device || '').toLowerCase();
+  const preIp = String(ip || '').toLowerCase();
+  const pages = Object.keys(stat.pages || {});
+  const geoOrg = String((stat.geo && (stat.geo.org || stat.geo.isp)) || '').toLowerCase();
+
+  // 1. Bots / Crawlers explícitos (sempre classificados como Bot)
+  if (
+    preUa.includes('meta-externalagent') ||
+    preUa.includes('meta-externalfetcher') ||
+    preUa.includes('meta-webindexer') ||
+    preUa.includes('facebookbot') ||
+    preDev.includes('meta ai scraper')
+  ) {
+    return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Meta AI Scraper' };
+  }
+  if (
+    preUa.includes('facebookexternalhit') ||
+    preUa.includes('facebot') ||
+    preUa.includes('whatsapp') ||
+    preIp.startsWith('2a03:2880:')
+  ) {
+    return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Meta / Facebook Crawler' };
+  }
+  if (
+    preDev.includes('crawler') ||
+    preDev.includes('robô') ||
+    preDev.includes('terminal / curl') ||
+    preDev.includes('postman') ||
+    preUa.includes('googlebot') ||
+    preUa.includes('bingbot') ||
+    preUa.includes('claudebot') ||
+    preUa.includes('gptbot') ||
+    preUa.includes('chatgpt-user') ||
+    preUa.includes('oai-searchbot') ||
+    preUa.includes('bytespider') ||
+    preUa.includes('petalbot') ||
+    preUa.includes('semrush') ||
+    preUa.includes('ahrefs') ||
+    preUa.includes('mj12bot') ||
+    preUa.includes('dotbot') ||
+    preUa.includes('yandex') ||
+    preUa.includes('duckduckbot') ||
+    preUa.includes('baiduspider') ||
+    preUa.includes('google-display-ads') ||
+    preUa.includes('applebot') ||
+    preUa.includes('sitewatch') ||
+    preUa.includes('headlesschrome') ||
+    preUa.includes('puppeteer') ||
+    preUa.includes('playwright') ||
+    preUa.includes('selenium') ||
+    preUa.includes('curl/') ||
+    preUa.includes('postman') ||
+    preUa.includes('python') ||
+    preUa.includes('axios') ||
+    preUa.includes('go-http-client') ||
+    preUa.includes('wget') ||
+    preUa.includes('scrapy') ||
+    preUa.includes('aiman') ||
+    preUa.includes('crawler') ||
+    preUa.includes('spider') ||
+    preUa.includes('bot') ||
+    preUa.includes('scan') ||
+    preUa.startsWith('http://') ||
+    preUa.startsWith('https://')
+  ) {
+    let lbl = '🤖 Robô / Crawler';
+    if (preUa.includes('google') || preDev.includes('google')) lbl = '🤖 Googlebot';
+    else if (preUa.includes('claude')) lbl = '🤖 ClaudeBot (IA)';
+    else if (preUa.includes('gptbot') || preUa.includes('chatgpt') || preUa.includes('oai-searchbot')) lbl = '🤖 OpenAI Bot';
+    else if (preUa.includes('bingbot')) lbl = '🤖 Bingbot';
+    else if (preUa.includes('bytespider')) lbl = '🤖 ByteSpider';
+    else if (preUa.includes('sitewatch')) lbl = '📡 SiteWatch (Monitor)';
+    else if (preUa.includes('curl')) lbl = '⚡ Terminal / cURL';
+    return { isBot: true, isHuman: false, type: 'bot', label: lbl };
+  }
+
+  // 2. Scanners de vulnerabilidade
+  const hasExploitPages = pages.some((p) =>
+    p.includes('wp-') ||
+    p.includes('xmlrpc') ||
+    p.includes('.env') ||
+    p.includes('.git') ||
+    p.includes('phpmyadmin') ||
+    p.includes('actuator') ||
+    p.includes('.aws') ||
+    p.includes('config.json') ||
+    p.endsWith('.php')
+  );
+  if (hasExploitPages) {
+    return { isBot: true, isHuman: false, type: 'bot', label: '🛡️ Scanner de Falhas' };
+  }
+
+  // 3. Usuário no Wi-Fi / Rede Local Privada
+  const isLocal = isPrivateIp(ip);
+  if (isLocal) {
+    return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano (Wi-Fi Local)' };
+  }
+
+  // 4. Telemetria de aparelho real
+  if (stat.deviceLanIpv4 || stat.screen || (Array.isArray(stat.discoveredDevices) && stat.discoveredDevices.length > 0)) {
+    return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano (Dispositivo Confirmado)' };
+  }
+
+  const realBrowserUa = isRealBrowserUserAgent(stat.userAgent);
+  const isDatacenter = Boolean(geoOrg && KNOWN_DATACENTER_ORG_RE.test(geoOrg));
+  const hasInteractiveActivity = Boolean(stat.usedInteractiveRoute) || pages.some((p) => isInteractiveProductPath(p));
+  const isResidentialIpv6 = preIp.startsWith('2804:') || preIp.startsWith('2800:');
+
+  // 5. Navegação ativa no produto com navegador real (inclui BaixaTube, Niara, Música, Filmes, Busca)
+  if (hasInteractiveActivity && realBrowserUa && (!isDatacenter || stat.hasBrowserHeaders)) {
+    return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano (Navegação Ativa)' };
+  }
+
+  // 6. Navegador real com cabeçalhos Sec-Fetch / Accept-Language fora de datacenter
+  if (realBrowserUa && stat.hasBrowserHeaders && !isDatacenter) {
+    return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano (Navegador)' };
+  }
+
+  // 7. IPv6 residencial BR com múltiplas páginas e navegador real
+  if (isResidentialIpv6 && realBrowserUa && pages.length >= 2) {
+    return { isBot: false, isHuman: true, type: 'human', label: '👤 Humano (Residencial)' };
+  }
+
+  if (nativeCore && typeof nativeCore.classifyClient === 'function') {
+    const nativeClassification = nativeCore.classifyClient(ip, stat);
+    if (nativeClassification) {
+      return nativeClassification;
+    }
+  }
+
+  // 8. Varredura simples / ping raso
+  if (pages.length <= 2 && (pages.includes('/') || pages.includes('/robots.txt') || pages.includes('/favicon.ico') || pages.includes('/ads.txt'))) {
+    return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Varredura Web (Scanner)' };
+  }
+
+  // 9. Datacenter ou downloads repetidos sem sinais de navegador real
+  if (isDatacenter || (pages.length >= 3 && !isResidentialIpv6)) {
+    return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Scraper / Bot Automático' };
+  }
+
+  return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Robô Automático' };
+}
+
 function logAccess(req, pathname, fullUrl) {
   if (!isTrackingEnabled()) {
     return;
@@ -1215,7 +1544,7 @@ function logAccess(req, pathname, fullUrl) {
   }
 
   const ip = extractClientIp(req);
-  if (!ip) {
+  if (!ip || isHiddenPanelIp(ip)) {
     return;
   }
   const userAgent = req.headers['user-agent'] || 'Desconhecido';
@@ -1226,13 +1555,16 @@ function logAccess(req, pathname, fullUrl) {
   const targetUrl = fullUrl || (req.url || pathname);
   const ipVer = getIpVersion(ip);
   const serverHost = extractServerHost(req);
+  const browserHdr = hasRealBrowserHeaders(req);
+  const interactiveHit = isInteractiveProductPath(pathname || targetUrl);
 
   analyticsData.totalVisits++;
 
   if (!analyticsData.dailyStats[dateKey]) {
-    analyticsData.dailyStats[dateKey] = { visits: 0, conversions: 0 };
+    analyticsData.dailyStats[dateKey] = { visits: 0, conversions: 0, humanVisits: 0, humanUnique: 0, botVisits: 0 };
   }
-  analyticsData.dailyStats[dateKey].visits++;
+  const dayBucket = analyticsData.dailyStats[dateKey];
+  dayBucket.visits++;
 
   if (!analyticsData.ipStats[ip]) {
     analyticsData.ipStats[ip] = {
@@ -1243,7 +1575,9 @@ function logAccess(req, pathname, fullUrl) {
       lastSeen: now.toISOString(),
       visitsCount: 0,
       device,
-      userAgent: userAgent.slice(0, 80),
+      userAgent: userAgent.slice(0, 220),
+      hasBrowserHeaders: browserHdr,
+      usedInteractiveRoute: interactiveHit,
       conversions: 0,
       geo: null
     };
@@ -1261,7 +1595,28 @@ function logAccess(req, pathname, fullUrl) {
   stat.lastSeen = now.toISOString();
   stat.device = device;
   stat.serverHost = serverHost;
+  if (userAgent && userAgent !== 'Desconhecido') stat.userAgent = userAgent.slice(0, 220);
+  if (browserHdr) stat.hasBrowserHeaders = true;
+  if (interactiveHit) stat.usedInteractiveRoute = true;
   if (!stat.ipVersion) stat.ipVersion = ipVer;
+
+  // Contadores diários anônimos (apenas inteiros no disco; Set de deduplicação fica só em RAM)
+  const cls = classifyVisitorClient(ip, stat);
+  if (cls.isHuman) {
+    dayBucket.humanVisits = (dayBucket.humanVisits || 0) + 1;
+    if (!dailyHumanSeenRam[dateKey]) {
+      for (const oldDay of Object.keys(dailyHumanSeenRam)) {
+        if (oldDay !== dateKey) delete dailyHumanSeenRam[oldDay];
+      }
+      dailyHumanSeenRam[dateKey] = new Set();
+    }
+    if (!dailyHumanSeenRam[dateKey].has(ip)) {
+      dailyHumanSeenRam[dateKey].add(ip);
+      dayBucket.humanUnique = (dayBucket.humanUnique || 0) + 1;
+    }
+  } else {
+    dayBucket.botVisits = (dayBucket.botVisits || 0) + 1;
+  }
 
   queueSaveAnalytics();
 }
@@ -1291,7 +1646,7 @@ function captureHttpRequest({ req, res, statusCode, durationMs, pathname, fullUr
   }
 
   const clientIp = extractClientIp(req);
-  if (!clientIp) return;
+  if (!clientIp || isHiddenPanelIp(clientIp)) return;
 
   const userAgent = req.headers['user-agent'] || 'Navegador Web';
   const referer = req.headers['referer'] || req.headers['referrer'] || '';
@@ -1358,6 +1713,9 @@ function captureHttpRequest({ req, res, statusCode, durationMs, pathname, fullUr
     capturedRequests = capturedRequests.slice(0, MAX_CAPTURED_REQUESTS);
   }
 
+  const browserHdr = hasRealBrowserHeaders(req);
+  const interactiveHit = isInteractiveProductPath(sanitizedPath);
+
   // Registra a requisição diretamente no histórico específico deste IP
   if (!analyticsData.ipStats[clientIp]) {
     analyticsData.ipStats[clientIp] = {
@@ -1369,6 +1727,8 @@ function captureHttpRequest({ req, res, statusCode, durationMs, pathname, fullUr
       visitsCount: 0,
       device,
       userAgent: userAgent.slice(0, 220),
+      hasBrowserHeaders: browserHdr,
+      usedInteractiveRoute: interactiveHit,
       conversions: 0,
       geo,
       pages: {},
@@ -1381,6 +1741,9 @@ function captureHttpRequest({ req, res, statusCode, durationMs, pathname, fullUr
   stat.lastSeen = now.toISOString();
   stat.device = device;
   stat.serverHost = serverHost;
+  if (userAgent && userAgent !== 'Navegador Web') stat.userAgent = userAgent.slice(0, 220);
+  if (browserHdr) stat.hasBrowserHeaders = true;
+  if (interactiveHit) stat.usedInteractiveRoute = true;
   if (!stat.ipVersion) stat.ipVersion = ipVer;
   if (!stat.pages) stat.pages = {};
   if (!Array.isArray(stat.recentRequests)) stat.recentRequests = [];
@@ -1412,7 +1775,7 @@ function captureHttpRequest({ req, res, statusCode, durationMs, pathname, fullUr
 
 function logConversion(ip, type = 'download', details = {}) {
   if (!isTrackingEnabled()) return;
-  if (!ip) return;
+  if (!ip || isHiddenPanelIp(ip)) return;
   analyticsData.totalConversions++;
   const dateKey = new Date().toISOString().slice(0, 10);
   if (!analyticsData.dailyStats) analyticsData.dailyStats = {};
@@ -1430,7 +1793,7 @@ function updateClientTelemetry(ip, data = {}) {
   if (!isTrackingEnabled()) return;
   const reportedIpv4 = data.deviceIpv4 && isPublicIpv4(data.deviceIpv4) ? String(data.deviceIpv4).trim() : '';
   if (reportedIpv4) ip = reportedIpv4;
-  if (!ip) return;
+  if (!ip || isHiddenPanelIp(ip) || (data && isHiddenPanelIp(data.deviceIpv4))) return;
   const isLocal = isPrivateIp(ip);
   const netTag = isLocal ? ' [Rede Local Wi-Fi]' : ' [Rede Externa]';
 
@@ -1460,16 +1823,6 @@ function updateClientTelemetry(ip, data = {}) {
     }
     stat.device = dev;
   }
-  if (data.discoveredDevices && Array.isArray(data.discoveredDevices)) {
-    const existing = new Set(stat.discoveredDevices || []);
-    data.discoveredDevices.forEach(d => {
-      if (d && typeof d === 'string' && d.trim()) existing.add(d.trim());
-    });
-    stat.discoveredDevices = Array.from(existing);
-  }
-  if (data.localSubnet) {
-    stat.localSubnet = String(data.localSubnet).trim();
-  }
   if (data.screen) {
     stat.screen = String(data.screen).trim();
   }
@@ -1489,9 +1842,6 @@ function updateClientTelemetry(ip, data = {}) {
         }
       });
     }
-  }
-  if (data.deviceLanIpv4 && isPrivateIp(data.deviceLanIpv4) && String(data.deviceLanIpv4).includes('.')) {
-    stat.deviceLanIpv4 = String(data.deviceLanIpv4).trim();
   }
 
   // Atualiza strings de dispositivos recentes deste IP
@@ -1513,7 +1863,7 @@ function updateClientTelemetry(ip, data = {}) {
 
 function calculateAcceptanceAndEvolutionMetrics() {
   sanitizeAnalyticsData();
-  const ips = Object.keys(analyticsData.ipStats);
+  const ips = Object.keys(analyticsData.ipStats).filter((ip) => !isHiddenPanelIp(ip, analyticsData.ipStats[ip]));
   const totalUniqueIps = ips.length;
   const totalVisits = analyticsData.totalVisits || 0;
   const totalConversions = analyticsData.totalConversions || 0;
@@ -1582,132 +1932,7 @@ function calculateAcceptanceAndEvolutionMetrics() {
   });
 
   function classifyClient(ip, stat) {
-    if (!stat) return { isBot: false, isHuman: true, type: 'human', label: '👤 Usuário Real' };
-
-    const preUa = (stat.userAgent || '').toLowerCase();
-    const preDev = (stat.device || '').toLowerCase();
-    const preIp = String(ip || '').toLowerCase();
-    if (
-      preUa.includes('meta-externalagent') ||
-      preUa.includes('meta-externalfetcher') ||
-      preUa.includes('meta-webindexer') ||
-      preUa.includes('facebookbot') ||
-      preDev.includes('meta ai scraper')
-    ) {
-      return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Meta AI Scraper' };
-    }
-    if (
-      preUa.includes('facebookexternalhit') ||
-      preUa.includes('facebot') ||
-      preUa.includes('whatsapp') ||
-      preIp.startsWith('2a03:2880:')
-    ) {
-      return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Meta / Facebook Crawler' };
-    }
-
-    if (nativeCore && typeof nativeCore.classifyClient === 'function') {
-      const nativeClassification = nativeCore.classifyClient(ip, stat);
-      if (nativeClassification) {
-        return nativeClassification;
-      }
-    }
-
-    const ua = (stat.userAgent || '').toLowerCase();
-    const dev = (stat.device || '').toLowerCase();
-    const pages = Object.keys(stat.pages || {});
-    const isLocal = ip === '127.0.0.1' || ip.startsWith('192.168.') || ip.startsWith('10.') || ip.startsWith('172.16.');
-
-    // 1. Robôs, rastreadores e crawlers conhecidos explicitamente
-    if (
-      dev.includes('crawler') ||
-      dev.includes('robô') ||
-      dev.includes('terminal / curl') ||
-      dev.includes('postman') ||
-      ua.includes('googlebot') ||
-      ua.includes('bingbot') ||
-      ua.includes('claudebot') ||
-      ua.includes('yandex') ||
-      ua.includes('duckduckbot') ||
-      ua.includes('baiduspider') ||
-      ua.includes('google-display-ads') ||
-      ua.includes('applebot') ||
-      ua.includes('sitewatch') ||
-      ua.includes('curl/') ||
-      ua.includes('postman') ||
-      ua.includes('python') ||
-      ua.includes('axios') ||
-      ua.includes('go-http-client') ||
-      ua.includes('wget') ||
-      ua.includes('aiman') ||
-      ua.includes('crawler') ||
-      ua.includes('spider') ||
-      ua.includes('bot') ||
-      ua.includes('scan') ||
-      ua.startsWith('http://') ||
-      ua.startsWith('https://')
-    ) {
-      let lbl = '🤖 Robô / Crawler';
-      if (ua.includes('google') || dev.includes('google')) lbl = '🤖 Googlebot';
-      else if (ua.includes('claude')) lbl = '🤖 ClaudeBot (IA)';
-      else if (ua.includes('sitewatch')) lbl = '📡 SiteWatch (Monitor)';
-      else if (ua.includes('curl')) lbl = '⚡ Terminal / cURL';
-      return { isBot: true, isHuman: false, type: 'bot', label: lbl };
-    }
-
-    // 2. Scanners de vulnerabilidade (procurando falhas de WordPress, PHP, .env, .git)
-    const hasExploitPages = pages.some(p => 
-      p.includes('wp-') || 
-      p.includes('xmlrpc') || 
-      p.includes('.env') || 
-      p.includes('.git') || 
-      p.includes('phpmyadmin') ||
-      p.includes('actuator') ||
-      p.includes('.aws') ||
-      p.includes('config.json')
-    );
-    if (hasExploitPages) {
-      return { isBot: true, isHuman: false, type: 'bot', label: '🛡️ Scanner de Falhas' };
-    }
-
-    // 3. Usuário no Wi-Fi / Rede Local Privada
-    if (isLocal) {
-      return { isBot: false, isHuman: true, type: 'human', label: '👤 Usuário Real (Wi-Fi Local)' };
-    }
-
-    // 4. Se tem telemetria de tela, resolução ou LAN de aparelho real
-    if (stat.deviceLanIpv4 || stat.screen || (Array.isArray(stat.discoveredDevices) && stat.discoveredDevices.length > 0)) {
-      return { isBot: false, isHuman: true, type: 'human', label: '👤 Usuário Real (Dispositivo Confirmado)' };
-    }
-
-    // 5. Usuário que navegou interativamente pelo app (tocou música, abriu filmes, fez buscas, etc.)
-    const hasInteractiveActivity = pages.some(p => 
-      p.includes('musica') || 
-      p.includes('filmes') || 
-      p.includes('query-ai') || 
-      p.includes('favorite-playlists') ||
-      p.includes('prewarm-playlist') ||
-      p.includes('stream-video') ||
-      p.includes('curator') ||
-      p.includes('device-telemetry')
-    );
-
-    const isResidentialIpv6 = ip.startsWith('2804:') || ip.startsWith('2800:');
-
-    if (hasInteractiveActivity || (isResidentialIpv6 && pages.length >= 2)) {
-      return { isBot: false, isHuman: true, type: 'human', label: '👤 Usuário Real (Navegação Ativa)' };
-    }
-
-    // 6. Varredura simples de porta / ping raso
-    if (pages.length <= 2 && (pages.includes('/') || pages.includes('/robots.txt') || pages.includes('/favicon.ico') || pages.includes('/ads.txt'))) {
-      return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Varredura Web (Scanner)' };
-    }
-
-    // 7. Qualquer outro que só baixa bundles JS repetidos de datacenters sem interação
-    if (pages.length >= 3 && !isResidentialIpv6) {
-      return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Scraper / Bot Automático' };
-    }
-
-    return { isBot: true, isHuman: false, type: 'bot', label: '🤖 Robô Automático' };
+    return classifyVisitorClient(ip, stat);
   }
 
   const ipList = ips.map(ip => {
@@ -1716,9 +1941,8 @@ function calculateAcceptanceAndEvolutionMetrics() {
     const isLocal = isPrivateIp(ip);
 
     const deviceIpv4 = stat.deviceIpv4 && isPublicIpv4(stat.deviceIpv4) ? stat.deviceIpv4 : '';
-    const deviceLanIpv4 = stat.deviceLanIpv4 && isPrivateIp(stat.deviceLanIpv4) ? stat.deviceLanIpv4 : '';
-    const shownIp = deviceIpv4 || deviceLanIpv4 || ip;
-    const shownVersion = deviceIpv4 || deviceLanIpv4 ? 'IPv4' : ipVer;
+    const shownIp = deviceIpv4 || ip;
+    const shownVersion = deviceIpv4 ? 'IPv4' : ipVer;
 
     const lastSeenMs = stat.lastSeen ? new Date(stat.lastSeen).getTime() : 0;
     const isOnline = (Date.now() - lastSeenMs) <= (5 * 60 * 1000); // Visto nos últimos 5 minutos
@@ -1731,16 +1955,18 @@ function calculateAcceptanceAndEvolutionMetrics() {
 
     const clientOrg = (resolvedGeo && (resolvedGeo.org || resolvedGeo.isp)) || '';
     const clientName = isLocal
-      ? (stat.device || 'Rede Local')
+      ? 'Cliente Externo'
       : (stat.clientHostname || (resolvedGeo && (resolvedGeo.reverse || resolvedGeo.org || resolvedGeo.isp)) || stat.device || 'Cliente Externo');
+    const safeServerName = stat.serverHost && !isPrivateIp(String(stat.serverHost).split(':')[0])
+      ? stat.serverHost
+      : 'papaleguas.app';
 
     return {
       ip: shownIp,
       connectionIp: ip,
       deviceIpv4,
-      deviceLanIpv4,
       ipVersion: shownVersion,
-      serverName: stat.serverHost || (isLocal ? 'localhost' : 'papaleguas.app'),
+      serverName: safeServerName,
       clientName,
       clientOrg,
       isLocal,
@@ -1754,21 +1980,19 @@ function calculateAcceptanceAndEvolutionMetrics() {
       firstSeen: stat.firstSeen,
       lastSeen: stat.lastSeen,
       device: stat.device,
-      discoveredDevices: stat.discoveredDevices || [],
-      localSubnet: stat.localSubnet || '',
       screen: stat.screen || '',
       networkType: stat.networkType || '',
       conversions: stat.conversions || 0,
       pages: stat.pages || {},
       recentRequests: Array.isArray(stat.recentRequests) ? stat.recentRequests.slice(0, 60) : [],
       geo: stat.geo || geoCache[ip] || {
-        country: isLocal ? 'Brasil (Local)' : 'Desconhecido',
-        city: isLocal ? 'Rede Local / Túnel' : 'Internet',
-        flag: isLocal ? '🏠' : '🌐',
-        isp: isLocal ? 'Provedor Local' : 'Provedor Web'
+        country: 'Desconhecido',
+        city: 'Internet',
+        flag: '🌐',
+        isp: 'Provedor Web'
       }
     };
-  }).sort((a, b) => new Date(b.lastSeen) - new Date(a.lastSeen));
+  }).filter((item) => !item.isLocal && !isHiddenPanelIp(item.ip) && !isHiddenPanelIp(item.connectionIp)).sort((a, b) => new Date(b.lastSeen) - new Date(a.lastSeen));
 
   const onlineIpsCount = ipList.filter(item => item.isOnline).length;
   const humanIpsCount = ipList.filter(item => item.isHuman).length;
@@ -1817,6 +2041,7 @@ module.exports = {
   isPrivateIp,
   isCloudflareInfraIp,
   isOwnerProtectedIp,
+  isHiddenPanelIp,
   getOwnerProtectedRules,
   ipMatchesBlockedRule,
   detectDevice,
@@ -1842,5 +2067,8 @@ module.exports = {
   unblockIp,
   getBlockedIps,
   recordBlockedHit,
+  classifyVisitorClient,
+  hasRealBrowserHeaders,
+  isInteractiveProductPath,
   nativeCore
 };

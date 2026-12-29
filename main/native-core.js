@@ -20,7 +20,7 @@ function getPplMod(name) {
 
 const OS_META_TABLE = {
   ios: { osId: 'ios', osName: 'iPhone / iPad (iOS)', shortLabel: 'Baixar App iOS', icon: '🍎', downloadUrl: '/download/app?os=ios', fileName: 'Papaleguas-iOS.mobileconfig', badge: 'WebClip Nativo iOS • Tela Cheia', isMobile: true },
-  android: { osId: 'android', osName: 'Android (Smartphone / Tablet / TV)', shortLabel: 'Baixar App Android', icon: '🤖', downloadUrl: '/download/app?os=android', fileName: 'Papaleguas-Android-Installer.html', badge: 'App Nativo Android • Sem Anúncios', isMobile: true },
+  android: { osId: 'android', osName: 'Android (Smartphone / Tablet / TV)', shortLabel: 'Baixar APK Android', icon: '🤖', downloadUrl: '/api/download-app?os=android', fileName: 'Papaleguas-Android.apk', badge: 'APK Nativo Android • Sem Anúncios', isMobile: true },
   linux: { osId: 'linux', osName: 'Linux (Ubuntu / Debian / Mint / 64-bit)', shortLabel: 'Baixar p/ Linux', icon: '🐧', downloadUrl: '/download/app?os=linux', fileName: 'instalar-papaleguas-linux.sh', badge: 'Instalador Nativo Linux', isMobile: false },
   macos: { osId: 'macos', osName: 'macOS (Apple Silicon / Intel)', shortLabel: 'Baixar p/ macOS', icon: '🍏', downloadUrl: '/download/app?os=macos', fileName: 'Instalar-Papaleguas-Mac.command', badge: 'Instalador Nativo macOS', isMobile: false },
   windows: { osId: 'windows', osName: 'Windows 10 / 11 (64-bit)', shortLabel: 'Baixar p/ Windows', icon: '🪟', downloadUrl: '/download/app?os=windows', fileName: 'Instalar-Papaleguas-Windows.cmd', badge: 'Instalador Desktop Windows', isMobile: false }

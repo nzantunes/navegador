@@ -12,7 +12,7 @@
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=4">
   <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png?v=4">
-  <link rel="stylesheet" href="/papaleguas/admin.css">
+  <link rel="stylesheet" href="/papaleguas/admin.css?v=edge4">
 </head>
 <body>
 
@@ -539,10 +539,6 @@
             <span>⚡ Rede Externa</span>
             <span class="filter-count" id="count-external">0</span>
           </button>
-          <button type="button" class="ip-filter-btn" data-filter="local">
-            <span>🏠 Wi-Fi / Local</span>
-            <span class="filter-count" id="count-local">0</span>
-          </button>
           <button type="button" class="ip-filter-btn" data-filter="ipv4">
             <span>🌐 Somente IPv4</span>
             <span class="filter-count" id="count-ipv4">0</span>
@@ -620,7 +616,7 @@
           <h2 class="box-title">⚡ Central da Papaléguas IA — Chat Direto &amp; Auto-Aprendizado Autônomo</h2>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span class="ip-filter-btn" id="niara-adm-engine-badge" style="cursor:default;">⚡ Motor PPL-AI Q4_0</span>
+          <span class="ip-filter-btn" id="niara-adm-engine-badge" style="cursor:default;">⚡ Motor PPL-AI</span>
           <button type="button" class="ip-filter-btn" id="niara-adm-auto-btn" onclick="window.triggerPapaleguasAutoStudy()" title="Deixar a Papaléguas IA escolher sozinha um novo tema e pesquisar agora">🎲 Escolher Tema Agora</button>
           <button type="button" class="ip-filter-btn" onclick="window.runAdminAiTrain()" id="niara-btn-run-train" title="Higienizar memória e destilar dataset limpo">🧠 Treinar &amp; Higienizar</button>
           <button type="button" class="ip-filter-btn" onclick="window.loadNiaraAdminKnowledge()" title="Atualizar aprendizado">🔄 Atualizar Memória</button>
@@ -629,7 +625,7 @@
 
       <div id="niara-smart-params-bar" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:10px 0 6px;padding:9px 12px;border-radius:11px;background:rgba(15,23,42,0.72);border:1px solid rgba(56,189,248,0.22);font-size:12px;color:#cbd5e1;">
         <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
-          <span>⚡ <strong>Motor:</strong> <span style="color:#38bdf8;">0.5B Q8_0 (Q8_ACTIVE)</span></span>
+          <span>⚡ <strong>Motor:</strong> <span id="niara-sp-engine" style="color:#38bdf8;">Carregando motor...</span></span>
           <span>🚀 <strong>Velocidade:</strong> <strong id="niara-sp-tps" style="color:#4ade80;">-- tok/s</strong></span>
           <span>🧮 <strong>Simbólico Exato:</strong> <strong id="niara-sp-sym" style="color:#fbbf24;">0</strong></span>
           <span>🛡️ <strong>Loops bloqueados:</strong> <strong id="niara-sp-loops" style="color:#c084fc;">0</strong></span>
@@ -644,12 +640,11 @@
           <div class="niara-adm-head">
             <span class="niara-adm-sub">💬 Conversar com a Papaléguas IA</span>
             <div style="display:flex;gap:6px;">
-              <button type="button" class="ip-filter-btn" id="niara-adm-btn-bots" style="padding:3px 9px;font-size:11.5px;" title="Pedir relatório dos robôs que acessam o site">🤖 Ver Robôs</button>
               <button type="button" class="ip-filter-btn" id="niara-adm-clear" style="padding:3px 9px;font-size:11.5px;">🗑️ Limpar</button>
             </div>
           </div>
           <div class="niara-adm-msgs" id="niara-adm-msgs">
-            <div class="niara-adm-msg agent">Olá, Admin! ⚡ Sou a <strong>Papaléguas IA</strong> rodando nativamente na linguagem PPL (<strong>0.5B Q8_0 • Q8_ACTIVE</strong>) com raciocínio simbólico exato e memória <code>.pplmem</code>. Converse comigo ou acompanhe minha telemetria ao lado!</div>
+            <div class="niara-adm-msg agent">Olá, Admin! ⚡ Sou a <strong>Papaléguas IA</strong> rodando nativamente na linguagem PPL (<strong id="niara-adm-welcome-engine">Motor PPL-AI</strong>) com raciocínio simbólico exato e memória <code>.pplmem</code>. Converse comigo ou acompanhe minha telemetria ao lado!</div>
           </div>
           <form class="niara-adm-form" id="niara-adm-chat-form" autocomplete="off">
             <input type="text" class="niara-adm-input" id="niara-adm-chat-input" placeholder="Converse com a Papaléguas IA aqui no painel..." maxlength="600" />
@@ -698,57 +693,8 @@
 
     </section>
 
-    <!-- HD Externo Plug & Play + Compactador Nativo PPLZ (RAM, Cache L3 & Disco) -->
-    <section class="dashboard-box" id="external-storage-section" style="margin-top: 20px;">
-      <div class="box-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <h2 class="box-title">💾 HD Externo (Plug &amp; Play) + Compactador PPLZ</h2>
-          <span id="ext-hd-status-badge" style="font-size:11.5px;padding:3px 10px;border-radius:999px;background:rgba(148,163,184,0.16);border:1px solid rgba(148,163,184,0.35);color:#cbd5e1;font-weight:600;">Verificando discos...</span>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="ip-filter-btn" id="btn-ext-hd-scan" onclick="window.scanExternalHd()">🔍 Detectar HD</button>
-          <button type="button" class="ip-filter-btn active" id="btn-ext-hd-sync" onclick="window.syncExternalHdNow()">⚡ Compactar &amp; Sincronizar (PPLZ)</button>
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-top:12px;">
-        <div style="background:rgba(15,23,42,0.62);border:1px solid rgba(56,189,248,0.22);border-radius:12px;padding:12px 14px;">
-          <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.4px;">💿 Armazenamento Ativo</div>
-          <div id="ext-hd-space-val" style="font-size:19px;font-weight:700;color:#38bdf8;margin-top:4px;">--</div>
-          <div id="ext-hd-space-sub" style="font-size:11.5px;color:#cbd5e1;margin-top:3px;">SSD interno + pronto para HD USB</div>
-        </div>
-        <div style="background:rgba(15,23,42,0.62);border:1px solid rgba(16,185,129,0.22);border-radius:12px;padding:12px 14px;">
-          <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.4px;">⚡ Cache RAM PPLZ (C11)</div>
-          <div id="ext-hd-ram-val" style="font-size:19px;font-weight:700;color:#34d399;margin-top:4px;">--</div>
-          <div id="ext-hd-ram-sub" style="font-size:11.5px;color:#cbd5e1;margin-top:3px;">Compactação off-heap em tempo real</div>
-        </div>
-        <div style="background:rgba(15,23,42,0.62);border:1px solid rgba(168,85,247,0.24);border-radius:12px;padding:12px 14px;">
-          <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.4px;">🗄️ Cache L3 Disco (.pplz)</div>
-          <div id="ext-hd-l3-val" style="font-size:19px;font-weight:700;color:#c084fc;margin-top:4px;">--</div>
-          <div id="ext-hd-l3-sub" style="font-size:11.5px;color:#cbd5e1;margin-top:3px;">Aguardando entradas pesadas (&gt;= 16 KB)</div>
-        </div>
-        <div style="background:rgba(15,23,42,0.62);border:1px solid rgba(251,191,36,0.24);border-radius:12px;padding:12px 14px;">
-          <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.4px;">📦 Economia PPLZ em Disco</div>
-          <div id="ext-hd-sync-val" style="font-size:19px;font-weight:700;color:#fbbf24;margin-top:4px;">--</div>
-          <div id="ext-hd-sync-sub" style="font-size:11.5px;color:#cbd5e1;margin-top:3px;">Memória IA, Índice Rust &amp; Backups</div>
-        </div>
-      </div>
-
-      <div id="ext-hd-paths-info" style="margin-top:12px;padding:10px 12px;border-radius:10px;background:rgba(2,6,23,0.55);border:1px solid rgba(148,163,184,0.18);font-size:12px;color:#cbd5e1;line-height:1.55;">
-        Carregando caminhos ativos de armazenamento...
-      </div>
-
-      <div id="ext-hd-drives-list" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;"></div>
-
-      <form id="ext-hd-select-form" onsubmit="event.preventDefault(); window.selectExternalHdPath();" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;">
-        <input type="text" id="ext-hd-custom-path" class="niara-adm-input" style="flex:1;min-width:240px;" placeholder="Caminho manual do HD Externo (ex: /media/usuario/HD_2TB) ou clique em Automático" maxlength="300" />
-        <button type="submit" class="niara-adm-btn">💾 Usar Pasta / HD</button>
-        <button type="button" class="ip-filter-btn" onclick="window.selectExternalHdPath('auto')">🔄 Plug &amp; Play Automático</button>
-      </form>
-    </section>
-
     <!-- Monitor da Rede de Mini Neurônios Multiplataforma (Zero Coleta Privada / Zero Background) -->
-    <section class="dashboard-box" id="apk-ai-telemetry-section" style="margin-top: 20px; border: 1px solid rgba(56, 189, 248, 0.28);">
+    <section class="dashboard-box" id="apk-ai-telemetry-section" style="display: none; margin-top: 20px; border: 1px solid rgba(56, 189, 248, 0.28);">
       <div class="box-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
         <div>
           <h2 class="box-title">🧠 Rede de Mini Neurônios (Linux, Windows, Android &amp; iOS) → Niara</h2>
@@ -885,6 +831,6 @@
     Papaléguas Inteligência e Mídia • Monitoramento Ativo com Geolocalização
   </footer>
 
-  <script src="/papaleguas/admin.js?v=edge3"></script>
+  <script src="/papaleguas/admin.js?v=edge8"></script>
 </body>
 </html>

@@ -11,6 +11,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const urlModule = require('url');
 const nativeCore = require('./native-core');
+const { createLruCache } = require('./lru-cache');
 
 let SocksProxyAgent = null;
 try {
@@ -18,7 +19,38 @@ try {
 } catch (e) {}
 
 const TOR_SOCKS_PROXY = 'socks5h://127.0.0.1:9050';
-const crawlCache = new Map();
+let sharedTorAgent = null;
+
+/**
+ * Reutiliza um único SocksProxyAgent com keepAlive para evitar alocações repetidas em buscas Tor.
+ */
+function getTorSocksAgent() {
+  if (!SocksProxyAgent) return undefined;
+  if (!sharedTorAgent) {
+    sharedTorAgent = new SocksProxyAgent(TOR_SOCKS_PROXY, {
+      keepAlive: true,
+      keepAliveMsecs: 15000,
+      timeout: 25000
+    });
+  }
+  return sharedTorAgent;
+}
+
+/**
+ * Valida se uma URL pertence estritamente a um serviço oculto .onion via HTTP/HTTPS (previne bypass por path/query e SSRF em redirects).
+ */
+function isSafeOnionUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = String(parsed.hostname || '').toLowerCase();
+    return host.endsWith('.onion') && host.length > 6;
+  } catch (e) {
+    return false;
+  }
+}
+
+const crawlCache = createLruCache({ maxEntries: 250, ttlMs: 10 * 60 * 1000, compress: false });
 
 const COUNTRY_LANGUAGE_MAP = {
   'DE': 'de-DE,de;q=0.9,en;q=0.8',
@@ -479,21 +511,38 @@ function buildTorSearchQueries(query) {
   return [q];
 }
 
-function fetchAhmiaToken(useOnion = false, timeoutMs = 3000) {
+function fetchAhmiaToken(useOnion = false, timeoutMs = 3000, options = {}) {
+  const bypassCache = options.bypassCache === true;
   const cacheObj = useOnion ? cachedAhmiaOnionToken : cachedAhmiaToken;
-  if (cacheObj.name && cacheObj.value && (Date.now() - cacheObj.ts < 10 * 60 * 1000)) {
+  if (!bypassCache && cacheObj.name && cacheObj.value && (Date.now() - cacheObj.ts < 10 * 60 * 1000)) {
     return Promise.resolve(cacheObj);
   }
   return new Promise((resolve) => {
     let resolved = false;
+    let hardTimer = null;
     const done = (val) => {
       if (resolved) return;
       resolved = true;
+      if (hardTimer) clearTimeout(hardTimer);
       resolve(val);
     };
     const targetUrl = useOnion ? `${AHMIA_ONION_HOST}/` : 'https://ahmia.fi/';
-    const client = useOnion ? http : https;
-    const agent = SocksProxyAgent ? new SocksProxyAgent(TOR_SOCKS_PROXY) : undefined;
+    const client = options.client || (useOnion ? http : https);
+    const agent = options.agent !== undefined ? options.agent : getTorSocksAgent();
+    // Privacidade estrita: nunca dispara consulta clearnet/onion sem proxy Tor ativo
+    if (!agent) return done(null);
+
+    const tryExtractToken = (htmlText) => {
+      const m = String(htmlText || '').match(/<input\s+type="hidden"\s+name="([^"]+)"\s+value="([^"]+)"/i);
+      if (m && m[1] && m[2]) {
+        cacheObj.name = m[1];
+        cacheObj.value = m[2];
+        cacheObj.ts = Date.now();
+        return cacheObj;
+      }
+      return null;
+    };
+
     const req = client.get(targetUrl, {
       agent,
       family: useOnion ? undefined : 4,
@@ -509,86 +558,135 @@ function fetchAhmiaToken(useOnion = false, timeoutMs = 3000) {
         return done(null);
       }
       let html = '';
-      res.setEncoding('utf-8');
+      if (typeof res.setEncoding === 'function') res.setEncoding('utf-8');
+      res.on('error', () => done(tryExtractToken(html)));
       res.on('data', chunk => {
         if (resolved) return;
         html += chunk;
+        const earlyToken = tryExtractToken(html);
+        if (earlyToken) {
+          done(earlyToken);
+          try { req.destroy(); } catch (e) {}
+          return;
+        }
         if (html.length > 60000) {
+          done(tryExtractToken(html));
           try { req.destroy(); } catch (e) {}
         }
       });
-      res.on('end', () => {
-        const m = html.match(/<input\s+type="hidden"\s+name="([^"]+)"\s+value="([^"]+)"/i);
-        if (m && m[1] && m[2]) {
-          cacheObj.name = m[1];
-          cacheObj.value = m[2];
-          cacheObj.ts = Date.now();
-          done(cacheObj);
-        } else {
-          done(null);
-        }
-      });
+      res.on('end', () => done(tryExtractToken(html)));
+      res.on('close', () => done(tryExtractToken(html)));
     });
+    hardTimer = setTimeout(() => {
+      try { req.destroy(); } catch (e) {}
+      done(null);
+    }, Math.max(500, timeoutMs + 400));
+    if (hardTimer.unref) hardTimer.unref();
     req.on('error', () => done(null));
     req.on('timeout', () => { try { req.destroy(); } catch (e) {} done(null); });
   });
 }
 
-function queryAhmiaEndpoint(q, token, useOnion = false, timeoutMs = 3500) {
+/**
+ * Busca HTML estritamente via proxy Tor SOCKS5 com deadline total (hardTimer),
+ * limite de bytes e tratamento de fechamento abrupto do stream ('close').
+ */
+function fetchTorHtmlText(targetUrl, {
+  agent = getTorSocksAgent(),
+  client = null,
+  timeoutMs = 3500,
+  maxBytes = 200000,
+  maxStatus = 200,
+  headers = {},
+  family = undefined,
+  snapshotOnError = false
+} = {}) {
   return new Promise((resolve) => {
-    const base = useOnion ? AHMIA_ONION_HOST : 'https://ahmia.fi';
-    const tokenParam = (token && token.name && token.value)
-      ? `&${encodeURIComponent(token.name)}=${encodeURIComponent(token.value)}`
-      : '';
-    const url = `${base}/search/?q=${encodeURIComponent(q)}${tokenParam}`;
-    const client = useOnion ? http : https;
-    const agent = SocksProxyAgent ? new SocksProxyAgent(TOR_SOCKS_PROXY) : undefined;
+    if (!agent) return resolve('');
+    let parsed;
+    try {
+      parsed = new URL(targetUrl);
+    } catch (e) {
+      return resolve('');
+    }
+    const httpMod = client || (parsed.protocol === 'https:' ? https : http);
+    const deadlineMs = Math.max(300, Number(timeoutMs) || 3500);
+    let settled = false;
+    let hardTimer = null;
+    let html = '';
+    let req = null;
 
-    let resolved = false;
     const done = (val) => {
-      if (resolved) return;
-      resolved = true;
+      if (settled) return;
+      settled = true;
+      if (hardTimer) clearTimeout(hardTimer);
       resolve(val);
     };
 
-    const req = client.get(url, {
-      agent,
-      family: useOnion ? undefined : 4,
-      headers: {
-        'User-Agent': TOR_BROWSER_UA,
-        'Accept': 'text/html,application/xhtml+xml',
-        'Accept-Language': getTorLanguage()
-      },
-      timeout: timeoutMs
-    }, (res) => {
-      if (res.statusCode !== 200) {
-        res.resume();
-        return done([]);
-      }
-
-      let html = '';
-      res.setEncoding('utf-8');
-      res.on('data', chunk => {
-        if (resolved) return;
-        html += chunk;
-        if (html.length > 85000) {
-          done(parseAhmiaHtml(html));
-          try { req.destroy(); } catch (e) {}
+    try {
+      req = httpMod.get(targetUrl, {
+        agent,
+        family,
+        headers: {
+          'User-Agent': TOR_BROWSER_UA,
+          'Accept': 'text/html,application/xhtml+xml',
+          'Accept-Language': getTorLanguage(),
+          ...headers
+        },
+        timeout: deadlineMs
+      }, (res) => {
+        const code = Number(res.statusCode) || 0;
+        if (code < 200 || code > maxStatus) {
+          if (typeof res.resume === 'function') res.resume();
+          return done('');
         }
+        if (typeof res.setEncoding === 'function') res.setEncoding('utf-8');
+        res.on('error', () => done(snapshotOnError ? html : ''));
+        res.on('data', (chunk) => {
+          if (settled) return;
+          html += chunk;
+          if (html.length > maxBytes) {
+            done(html);
+            try { if (req && typeof req.destroy === 'function') req.destroy(); } catch (e) {}
+          }
+        });
+        res.on('end', () => done(html));
+        res.on('close', () => done(html));
       });
-      res.on('end', () => done(parseAhmiaHtml(html)));
-    });
+    } catch (e) {
+      return done('');
+    }
 
-    req.on('error', () => {
-      if (!resolved && htmlSnapshot) done(parseAhmiaHtml(htmlSnapshot));
-      else done([]);
-    });
-    let htmlSnapshot = '';
+    hardTimer = setTimeout(() => {
+      try { if (req && typeof req.destroy === 'function') req.destroy(); } catch (e) {}
+      done('');
+    }, Math.max(400, deadlineMs + 250));
+    if (hardTimer.unref) hardTimer.unref();
+
+    req.on('error', () => done(snapshotOnError && html ? html : ''));
     req.on('timeout', () => {
-      try { req.destroy(); } catch (e) {}
-      done([]);
+      try { if (req && typeof req.destroy === 'function') req.destroy(); } catch (e) {}
+      done('');
     });
   });
+}
+
+async function queryAhmiaEndpoint(q, token, useOnion = false, timeoutMs = 3500, options = {}) {
+  const base = useOnion ? AHMIA_ONION_HOST : 'https://ahmia.fi';
+  const tokenParam = (token && token.name && token.value)
+    ? `&${encodeURIComponent(token.name)}=${encodeURIComponent(token.value)}`
+    : '';
+  const url = `${base}/search/?q=${encodeURIComponent(q)}${tokenParam}`;
+  const html = await fetchTorHtmlText(url, {
+    agent: options.agent !== undefined ? options.agent : getTorSocksAgent(),
+    client: options.client || (useOnion ? http : https),
+    family: useOnion ? undefined : 4,
+    timeoutMs,
+    maxBytes: 85000,
+    maxStatus: 200,
+    snapshotOnError: true
+  });
+  return html ? parseAhmiaHtml(html) : [];
 }
 
 /**
@@ -712,7 +810,7 @@ function parseAhmiaHtml(html) {
   return Array.from(hostGroups.values());
 }
 
-const webHarvestCache = new Map();
+const webHarvestCache = createLruCache({ maxEntries: 250, ttlMs: 15 * 60 * 1000, compress: false });
 
 let torTaxiCache = { ts: 0, items: [] };
 
@@ -721,21 +819,13 @@ async function getTorTaxiHarvestedLinks(query, timeoutMs = 3500) {
 
   if (Date.now() - torTaxiCache.ts > 30 * 60 * 1000 || torTaxiCache.items.length === 0) {
     try {
-      const fetchHtml = (targetUrl) => new Promise((resolve) => {
-        const agent = SocksProxyAgent ? new SocksProxyAgent(TOR_SOCKS_PROXY) : undefined;
-        const req = https.get(targetUrl, {
-          agent,
-          family: 4,
-          headers: { 'User-Agent': TOR_BROWSER_UA },
-          timeout: timeoutMs
-        }, res => {
-          if (res.statusCode !== 200) { res.resume(); return resolve(''); }
-          let str = '';
-          res.on('data', c => { str += c; if (str.length > 300000) { req.destroy(); resolve(str); } });
-          res.on('end', () => resolve(str));
-        });
-        req.on('error', () => resolve(''));
-        req.on('timeout', () => { req.destroy(); resolve(''); });
+      const fetchHtml = (targetUrl) => fetchTorHtmlText(targetUrl, {
+        client: https,
+        family: 4,
+        timeoutMs,
+        maxBytes: 300000,
+        maxStatus: 200,
+        snapshotOnError: true
       });
 
       const [taxiHtml, darkFailHtml] = await Promise.all([
@@ -844,44 +934,17 @@ async function crawlWebForOnionLinks(query, timeoutMs = 2800) {
     }
   }
 
-  const fetchWebEngineOnions = (targetSearchUrl, limitBytes = 200000, waitMs = 2200) => new Promise((resolve) => {
-    let doneFlag = false;
-    const finish = (val) => {
-      if (doneFlag) return;
-      doneFlag = true;
-      resolve(val);
-    };
-    const agent = SocksProxyAgent ? new SocksProxyAgent(TOR_SOCKS_PROXY) : undefined;
-    const req = https.get(targetSearchUrl, {
-      agent,
+  const fetchWebEngineOnions = async (targetSearchUrl, limitBytes = 200000, waitMs = 2200) => {
+    const html = await fetchTorHtmlText(targetSearchUrl, {
+      client: https,
       family: 4,
-      headers: {
-        'User-Agent': TOR_BROWSER_UA,
-        'Accept': 'text/html,application/xhtml+xml',
-        'Accept-Language': getTorLanguage(),
-        'Cache-Control': 'no-cache'
-      },
-      timeout: waitMs
-    }, (res) => {
-      if (res.statusCode !== 200) {
-        res.resume();
-        return finish([]);
-      }
-      let html = '';
-      res.setEncoding('utf-8');
-      res.on('data', chunk => {
-        if (doneFlag) return;
-        html += chunk;
-        if (html.length > limitBytes) {
-          finish(extractOnionLinksFromWebHtml(html, q));
-          try { req.destroy(); } catch (e) {}
-        }
-      });
-      res.on('end', () => finish(extractOnionLinksFromWebHtml(html, q)));
+      timeoutMs: waitMs,
+      maxBytes: limitBytes,
+      maxStatus: 200,
+      headers: { 'Cache-Control': 'no-cache' }
     });
-    req.on('error', () => finish([]));
-    req.on('timeout', () => { try { req.destroy(); } catch (e) {} finish([]); });
-  });
+    return html ? extractOnionLinksFromWebHtml(html, q) : [];
+  };
 
   const [taxiItems, ddgItems, yandexItems, yahooItems] = await Promise.all([
     getTorTaxiHarvestedLinks(q, 1800).catch(() => []),
@@ -993,12 +1056,12 @@ indexOnionItemsInRustEngine(CURATED_ONION_DIRECTORY, 'tor onion deep web');
  * Rastreia tags <a> dentro de qualquer página .onion usando Tor SOCKS5
  */
 async function crawlOnionSublinks(targetOnionUrl, timeoutMs = 6000) {
-  if (!targetOnionUrl || !targetOnionUrl.includes('.onion')) return [];
+  if (!isSafeOnionUrl(targetOnionUrl)) return [];
 
   // Cache para respostas instantâneas
   if (crawlCache.has(targetOnionUrl)) {
     const cached = crawlCache.get(targetOnionUrl);
-    if (Date.now() - cached.ts < 10 * 60 * 1000) {
+    if (cached && Date.now() - cached.ts < 10 * 60 * 1000) {
       return cached.sublinks;
     }
   }
@@ -1017,55 +1080,26 @@ async function crawlOnionSublinks(targetOnionUrl, timeoutMs = 6000) {
     }
   }
 
-  return new Promise((resolve) => {
-    let parsed;
-    try {
-      parsed = new URL(targetOnionUrl);
-    } catch (e) {
-      return resolve([]);
-    }
+  const agent = getTorSocksAgent();
+  if (!agent) return [];
 
-    const agent = SocksProxyAgent ? new SocksProxyAgent(TOR_SOCKS_PROXY) : undefined;
-    const client = parsed.protocol === 'https:' ? https : http;
+  let parsed;
+  try {
+    parsed = new URL(targetOnionUrl);
+  } catch (e) {
+    return [];
+  }
 
-    const req = client.get(targetOnionUrl, {
-      agent,
-      headers: {
-        'User-Agent': TOR_BROWSER_UA,
-        'Accept': 'text/html,application/xhtml+xml',
-        'Accept-Language': getTorLanguage()
-      },
-      timeout: timeoutMs
-    }, (res) => {
-      if (res.statusCode >= 400) {
-        res.resume();
-        return resolve([]);
-      }
-
-      let html = '';
-      res.setEncoding('utf-8');
-      res.on('data', chunk => {
-        html += chunk;
-        if (html.length > 200000) {
-          req.destroy();
-          const found = extractLinksFromHtml(html, parsed);
-          crawlCache.set(targetOnionUrl, { ts: Date.now(), sublinks: found });
-          resolve(found);
-        }
-      });
-      res.on('end', () => {
-        const found = extractLinksFromHtml(html, parsed);
-        crawlCache.set(targetOnionUrl, { ts: Date.now(), sublinks: found });
-        resolve(found);
-      });
-    });
-
-    req.on('error', () => resolve([]));
-    req.on('timeout', () => {
-      req.destroy();
-      resolve([]);
-    });
+  const html = await fetchTorHtmlText(targetOnionUrl, {
+    agent,
+    timeoutMs,
+    maxBytes: 200000,
+    maxStatus: 399
   });
+  if (!html) return [];
+  const found = extractLinksFromHtml(html, parsed);
+  crawlCache.set(targetOnionUrl, { ts: Date.now(), sublinks: found });
+  return found;
 }
 
 /**
@@ -1119,7 +1153,7 @@ function extractLinksFromHtml(html, baseParsed) {
   return sublinks;
 }
 
-const onionUptimeCache = new Map();
+const onionUptimeCache = createLruCache({ maxEntries: 500, ttlMs: 10 * 60 * 1000, compress: false });
 
 /**
  * Testa em tempo real se um serviço .onion está online e respondendo HTTP 200
@@ -1168,22 +1202,20 @@ function probeOnionViaPplTor(parsedUrl, timeoutMs = 3500) {
   });
 }
 
-async function checkOnionAlive(targetUrl, timeoutMs = 4000) {
-  if (!targetUrl || !targetUrl.includes('.onion')) {
-    return { online: false, statusCode: 0, latencyMs: 0, badge: 'Desconhecido' };
+async function checkOnionAlive(targetUrl, timeoutMs = 4000, options = {}) {
+  if (!isSafeOnionUrl(targetUrl)) {
+    return { online: false, statusCode: 0, latencyMs: 0, badge: 'URL Inválida' };
   }
 
   // Resposta rápida do cache (TTL 10 min)
-  if (onionUptimeCache.has(targetUrl)) {
-    const cached = onionUptimeCache.get(targetUrl);
-    if (Date.now() - cached.ts < 10 * 60 * 1000) {
-      return cached.status;
-    }
+  const cached = onionUptimeCache.get(targetUrl);
+  if (cached && cached.status && (Date.now() - cached.ts < 10 * 60 * 1000)) {
+    return cached.status;
   }
 
   let parsedInit = null;
   try { parsedInit = new URL(targetUrl); } catch (e) { parsedInit = null; }
-  if (parsedInit) {
+  if (parsedInit && !options.skipPplProbe) {
     const pplProbe = await probeOnionViaPplTor(parsedInit, Math.min(timeoutMs, 3000));
     if (pplProbe && pplProbe.online) {
       onionUptimeCache.set(targetUrl, { ts: Date.now(), status: pplProbe });
@@ -1191,23 +1223,51 @@ async function checkOnionAlive(targetUrl, timeoutMs = 4000) {
     }
   }
 
+  const agent = options.agent !== undefined ? options.agent : getTorSocksAgent();
+  // Privacidade estrita: nunca sonda serviços .onion diretamente em clearnet sem proxy Tor
+  if (!agent && !options.allowDirectWithoutAgent) {
+    return { online: false, statusCode: 0, latencyMs: 0, lastChecked: Date.now(), badge: 'Proxy Tor Indisponível' };
+  }
+
   const startTime = Date.now();
+  const httpClient = options.httpClient || http;
+  const httpsClient = options.httpsClient || https;
+  const allowTor2WebFallback = options.allowTor2WebFallback === true;
 
   return new Promise((resolve) => {
-    let parsed;
-    try {
-      parsed = new URL(targetUrl);
-    } catch (e) {
-      return resolve({ online: false, statusCode: 0, latencyMs: 0, badge: 'URL Inválida' });
-    }
+    let settled = false;
+    let hardTimer = null;
+    let activeReq = null;
+    const finish = (status, cacheResult = true) => {
+      if (settled) return;
+      settled = true;
+      if (hardTimer) clearTimeout(hardTimer);
+      if (cacheResult) onionUptimeCache.set(targetUrl, { ts: Date.now(), status });
+      resolve(status);
+    };
 
-    const agent = SocksProxyAgent ? new SocksProxyAgent(TOR_SOCKS_PROXY) : undefined;
-    const client = parsed.protocol === 'https:' ? https : http;
+    hardTimer = setTimeout(() => {
+      try { if (activeReq && typeof activeReq.destroy === 'function') activeReq.destroy(); } catch (e) {}
+      finish({ online: false, statusCode: 504, latencyMs: Date.now() - startTime, lastChecked: Date.now(), badge: 'Timeout' });
+    }, Math.max(500, Number(timeoutMs || 4000) + 300));
+    if (hardTimer.unref) hardTimer.unref();
 
     function doRequest(reqUrl, redirectCount = 0) {
+      if (settled) return;
+      if (!isSafeOnionUrl(reqUrl)) {
+        return finish({
+          online: false,
+          statusCode: 0,
+          latencyMs: Date.now() - startTime,
+          lastChecked: Date.now(),
+          badge: redirectCount > 0 ? 'Redirect Bloqueado' : 'URL Inválida'
+        });
+      }
       let currentParsed;
-      try { currentParsed = new URL(reqUrl); } catch (e) { return resolve({ online: false, statusCode: 0, latencyMs: 0, badge: 'URL Inválida' }); }
-      const currentClient = currentParsed.protocol === 'https:' ? https : http;
+      try { currentParsed = new URL(reqUrl); } catch (e) {
+        return finish({ online: false, statusCode: 0, latencyMs: 0, badge: 'URL Inválida' });
+      }
+      const currentClient = currentParsed.protocol === 'https:' ? httpsClient : httpClient;
 
       const req = currentClient.request(currentParsed, {
         method: 'GET',
@@ -1220,11 +1280,23 @@ async function checkOnionAlive(targetUrl, timeoutMs = 4000) {
         },
         timeout: timeoutMs
       }, (res) => {
-        // Segue redirects automáticos (ex: http -> https no Dread)
+        res.on('error', () => {
+          finish({ online: false, statusCode: 0, latencyMs: Date.now() - startTime, lastChecked: Date.now(), badge: 'Offline' });
+        });
+        // Segue redirects automáticos apenas dentro da rede .onion
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectCount < 2) {
           res.resume();
           try {
             const nextTarget = new URL(res.headers.location, reqUrl).href;
+            if (!isSafeOnionUrl(nextTarget)) {
+              return finish({
+                online: false,
+                statusCode: res.statusCode || 0,
+                latencyMs: Date.now() - startTime,
+                lastChecked: Date.now(),
+                badge: 'Redirect Bloqueado'
+              });
+            }
             return doRequest(nextTarget, redirectCount + 1);
           } catch (e) {}
         }
@@ -1242,29 +1314,28 @@ async function checkOnionAlive(targetUrl, timeoutMs = 4000) {
         };
 
         res.resume();
-        onionUptimeCache.set(targetUrl, { ts: Date.now(), status });
-        resolve(status);
+        finish(status);
       });
 
       req.on('error', () => {
-        // Se a conexão Tor direta demorar, tenta a verificação pelo espelho público Tor2Web
-        const petUrl = targetUrl.replace(/\.onion(\/|$)/i, '.onion.pet$1');
-        checkViaTor2Web(petUrl, startTime, 2000).then((st) => {
-          onionUptimeCache.set(targetUrl, { ts: Date.now(), status: st });
-          resolve(st);
-        }).catch(() => {
-          const fail = { online: false, statusCode: 0, latencyMs: Date.now() - startTime, lastChecked: Date.now(), badge: 'Offline' };
-          onionUptimeCache.set(targetUrl, { ts: Date.now(), status: fail });
-          resolve(fail);
-        });
+        if (settled) return;
+        if (allowTor2WebFallback) {
+          const petUrl = targetUrl.replace(/\.onion(\/|$)/i, '.onion.pet$1');
+          checkViaTor2Web(petUrl, startTime, 2000).then((st) => {
+            finish(st);
+          }).catch(() => {
+            finish({ online: false, statusCode: 0, latencyMs: Date.now() - startTime, lastChecked: Date.now(), badge: 'Offline' });
+          });
+          return;
+        }
+        finish({ online: false, statusCode: 0, latencyMs: Date.now() - startTime, lastChecked: Date.now(), badge: 'Offline' });
       });
 
       req.on('timeout', () => {
-        req.destroy();
-        const timeoutStatus = { online: false, statusCode: 504, latencyMs: Date.now() - startTime, lastChecked: Date.now(), badge: 'Timeout' };
-        onionUptimeCache.set(targetUrl, { ts: Date.now(), status: timeoutStatus });
-        resolve(timeoutStatus);
+        try { req.destroy(); } catch (e) {}
+        finish({ online: false, statusCode: 504, latencyMs: Date.now() - startTime, lastChecked: Date.now(), badge: 'Timeout' });
       });
+      activeReq = req;
 
       req.end();
     }
@@ -1274,12 +1345,13 @@ async function checkOnionAlive(targetUrl, timeoutMs = 4000) {
 }
 
 /**
- * Checagem leve de contingência via gateway Tor2Web
+ * Checagem leve de contingência via gateway Tor2Web (apenas quando explicitamente habilitada)
  */
 function checkViaTor2Web(gatewayUrl, startTime, timeoutMs = 2000) {
   return new Promise((resolve, reject) => {
     let parsed;
     try { parsed = new URL(gatewayUrl); } catch (e) { return reject(e); }
+    let settled = false;
     const client = parsed.protocol === 'https:' ? https : http;
     const req = client.request(gatewayUrl, {
       method: 'HEAD',
@@ -1289,6 +1361,10 @@ function checkViaTor2Web(gatewayUrl, startTime, timeoutMs = 2000) {
     }, (res) => {
       const code = res.statusCode || 0;
       const ok = (code >= 200 && code < 400);
+      res.on('error', () => {});
+      res.resume();
+      if (settled) return;
+      settled = true;
       resolve({
         online: ok,
         statusCode: code,
@@ -1297,18 +1373,28 @@ function checkViaTor2Web(gatewayUrl, startTime, timeoutMs = 2000) {
         badge: ok ? `HTTP ${code} Online (Espelho)` : `HTTP ${code}`
       });
     });
-    req.on('error', reject);
-    req.on('timeout', () => { req.destroy(); reject(new Error('Timeout')); });
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+    req.on('timeout', () => {
+      try { req.destroy(); } catch (e) {}
+      if (settled) return;
+      settled = true;
+      reject(new Error('Timeout'));
+    });
     req.end();
   });
 }
 
 /**
- * Retorna status real do cache. Se ainda não testado, retorna ativo/detectado para não descartar links do tema
+ * Retorna status real do cache. Se ainda não testado ou expirado, retorna ativo/detectado para não descartar links do tema
  */
 function getOnionStatusSync(targetUrl) {
-  if (onionUptimeCache.has(targetUrl)) {
-    return onionUptimeCache.get(targetUrl).status;
+  const cached = onionUptimeCache.get(targetUrl);
+  if (cached && cached.status) {
+    return cached.status;
   }
   return {
     online: true,
@@ -1475,5 +1561,10 @@ module.exports = {
   indexOnionItemsInRustEngine,
   CURATED_ONION_DIRECTORY,
   setTorCountry,
-  getTorLanguage
+  getTorLanguage,
+  isSafeOnionUrl,
+  getTorSocksAgent,
+  fetchAhmiaToken,
+  queryAhmiaEndpoint,
+  fetchTorHtmlText
 };

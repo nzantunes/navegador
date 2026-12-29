@@ -17,6 +17,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { decodePathForGuard, cleanIpToken, extractIpv6Prefix64 } = require('./security/request-guard');
 
 const DATA_DIR = path.join(__dirname, '..', 'papaleguas', 'data');
 const AGENT_STATE_FILE = path.join(DATA_DIR, 'scanner_agent.json');
@@ -32,14 +33,33 @@ function getShieldGuardPpl() {
   }
 }
 
-// Bots legítimos que NUNCA devem ser bloqueados automaticamente (SEO + prévias de links sociais)
-const GOOD_BOT_UA_REGEX = /googlebot|google-inspectiontool|googleother|adsbot-google|mediapartners-google|storebot-google|bingbot|duckduckbot|applebot|gptbot|chatgpt-user|perplexitybot|claudebot|google-extended|facebookexternalhit|whatsapp|telegrambot|twitterbot|discordbot|slackbot|linkedinbot|sitewatch|uptimerobot/i;
+// Bots legítimos que NUNCA devem ser bloqueados automaticamente (SEO + Busca por IA + prévias de links sociais)
+const GOOD_BOT_UA_REGEX = /googlebot|google-extended|google-inspectiontool|googleother|adsbot-google|mediapartners-google|storebot-google|oai-searchbot|chatgpt-user|perplexitybot|bingbot|duckduckbot|applebot|facebookexternalhit|whatsapp|telegrambot|twitterbot|discordbot|slackbot|linkedinbot|sitewatch|uptimerobot/i;
+
+// Scrapers pesados de treinamento de IA (bloqueados em fast-path 403 sem inflar blocked_ips.json)
+const AI_SCRAPER_UA_REGEX = /gptbot|claudebot|anthropic-ai|amazonbot|ccbot|omgili|diffbot|cohere-ai|youbot|ai2bot|friendlycrawler|imagesiftbot|timpibot|turnitin|webz\.io/i;
+
+// Blocos IPv4 conhecidos da Oracle Cloud (AS31898 — muito usados por scrapers distribuídos com UA falsificado)
+const ORACLE_CLOUD_PREFIX_RE = /^(?:129\.146\.|129\.148\.|129\.151\.|129\.153\.|129\.158\.|129\.159\.|129\.213\.|130\.61\.|130\.162\.|132\.145\.|132\.226\.|138\.2\.|140\.238\.|141\.147\.|141\.148\.|144\.22\.|144\.24\.|146\.235\.|147\.154\.|150\.136\.|150\.230\.|152\.67\.|152\.70\.|155\.248\.|158\.101\.|161\.153\.|163\.192\.|168\.138\.|192\.9\.|193\.122\.|193\.123\.|207\.211\.)/;
+const SCRAPER_HTML_PAGE_RE = /^\/(?:$|baixatube(?:\/|$)|youtube(?:\/|$)|baixar-video-youtube(?:\/|$)|youtube-sem-propaganda(?:\/|$)|musica(?:\/|$)|filmes(?:\/|$))/i;
+const BROWSER_ASSET_OR_API_RE = /(?:\.(?:js|css|png|jpg|jpeg|webp|svg|ico|woff2?|wasm|json)$|^\/(?:sw\.js|manifest\.json|api\/))/i;
 
 // Ferramentas ofensivas, scanners de rede/web e scrapers abusivos de IA/SEO
 const MALICIOUS_SCANNER_UA_REGEX = /sqlmap|nikto|nmap|masscan|zgrab|zmap|nuclei|wpscan|gobuster|dirbuster|dirb|ffuf|feroxbuster|wfuzz|burpsuite|acunetix|nessus|openvas|qualys|censys|shodan|netcraft|internetmeasurement|palo alto networks|expanse|l9explore|l9tcpid|leakix|python-scrapy|scrapy\/|ahrefsbot|semrushbot|mj12bot|dotbot|blexbot|petalbot|bytespider|barkrowler|dataforseobot|meta-externalagent|meta-externalfetcher|meta-webindexer|facebookbot|headlesschrome.*bot/i;
 
-// Paths clássicos de scanners de falhas, exploits, shells, backups e injection na URL
-const EXTENDED_SCANNER_PATH_REGEX = /(?:^|\/)(?:\.env(?:\.|$)|\.git(?:\/|$)|\.svn(?:\/|$)|\.hg(?:\/|$)|\.aws(?:\/|$)|\.ssh(?:\/|$)|\.ds_store|wp-admin|wp-login|wp-content|wp-includes|xmlrpc\.php|phpmyadmin|pma|myadmin|adminer|actuator|vendor\/phpunit|eval-stdin\.php|boaform|cgi-bin|config\.php|configuration\.php|setup\.php|install\.php|shell\.php|cmd\.php|alfa\.php|wso\.php|backup\.(?:zip|sql|tar|gz)|dump\.sql|db\.sql|server-status|server-info|manager\/html|host-manager|solr\/admin|jenkins|autodiscover|owa\/|ecp\/|telescope\/requests|debug\/default\/view|_ignition\/execute-solution|console\/login)|(?:\.\.[\/\\]|%2e%2e|%252e|\$\{jndi:|union(?:\+|%20|\s)+select|<script|%3cscript)/i;
+// Paths clássicos de scanners de falhas, exploits, shells e backups (inspecionados apenas no pathname, nunca em query strings)
+const SCANNER_PATH_TARGET_REGEX = /(?:^|\/)(?:\.env(?:\.|$)|\.git(?:\/|$)|\.svn(?:\/|$)|\.hg(?:\/|$)|\.aws(?:\/|$)|\.ssh(?:\/|$)|\.ds_store|wp-admin|wp-login|wp-content|wp-includes|xmlrpc\.php|phpmyadmin|pma|myadmin|adminer|actuator|vendor\/phpunit|eval-stdin\.php|boaform|cgi-bin|config\.php|configuration\.php|setup\.php|install\.php|shell\.php|cmd\.php|alfa\.php|wso\.php|backup\.(?:zip|sql|tar|gz)|dump\.sql|db\.sql|server-status|server-info|manager\/html|host-manager|solr\/admin|jenkins|autodiscover|owa\/|ecp\/|telescope\/requests|debug\/default\/view|_ignition\/execute-solution|console\/login)/i;
+
+// Payloads de traversal / Log4Shell / SQLi / XSS
+const URL_INJECTION_PAYLOAD_REGEX = /(?:\.\.[\/\\]|%2e%2e|%252e|\$\{jndi:|union(?:\+|%20|\s)+select|<script|%3cscript)/i;
+const JNDI_PAYLOAD_REGEX = /\$\{jndi:|%24%7bjndi:/i;
+
+// Rotas legítimas que recebem URLs externas ou consultas de busca/IA em query string
+const SAFE_QUERY_ROUTES_REGEX = /^\/(?:proxy(?:\/|$)|search(?:\/|$)|baixatube(?:\/|$)|youtube(?:\/|$)|video-watch(?:\/|$)|musica(?:\/|$)|chat(?:\/|$)|api\/(?:search|site-agent|niara\/|preview-img|yt-thumb|cover|external-video-stream|media\/|translate|stream-|audio-))/i;
+
+function decodePathForInspection(rawPath) {
+  return decodePathForGuard(rawPath);
+}
 
 // Paths estáticos, proxy ou APIs de mídia onde 404/403 de sites terceiros NÃO contam como dirbusting
 const BENIGN_MISSING_PATH_REGEX = /^\/(?:favicon\.ico|apple-touch-icon|robots\.txt|sitemap\.xml|manifest\.json|sw\.js|\.well-known\/|proxy(?:\/|$)|api\/(?:preview-img|yt-thumb|cover|external-video-stream|niara\/|site-agent|stream-|audio-))/i;
@@ -101,7 +121,7 @@ class ScannerShieldAgent {
   }
 
   normalizeIp(ip) {
-    return String(ip || '').trim().replace(/^::ffff:/i, '').toLowerCase();
+    return cleanIpToken(ip).toLowerCase();
   }
 
   getIpv6Prefix48(ip) {
@@ -115,7 +135,7 @@ class ScannerShieldAgent {
     const missing = 8 - (left.length + right.length);
     if (missing < 0 || (parts.length === 1 && missing !== 0)) return '';
     const groups = [...left, ...Array(missing).fill('0'), ...right];
-    if (groups.length !== 8) return '';
+    if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/i.test(g))) return '';
     const g0 = parseInt(groups[0], 16).toString(16);
     const g1 = parseInt(groups[1], 16).toString(16);
     const g2 = parseInt(groups[2], 16).toString(16);
@@ -199,8 +219,10 @@ class ScannerShieldAgent {
       if (entry === cleanIp) return true;
       if (this.tracker && typeof this.tracker.ipMatchesBlockedRule === 'function') {
         if (this.tracker.ipMatchesBlockedRule(cleanIp, entry)) return true;
-      } else if (entry.endsWith('::/64') && cleanIp.startsWith(entry.slice(0, -4))) {
-        return true;
+      } else if (entry.endsWith('/64') && typeof extractIpv6Prefix64 === 'function') {
+        const cleanP64 = extractIpv6Prefix64(cleanIp);
+        const entryP64 = extractIpv6Prefix64(entry);
+        if (cleanP64 && entryP64 && cleanP64 === entryP64) return true;
       }
     }
     return false;
@@ -216,9 +238,9 @@ class ScannerShieldAgent {
     if (this.isWhitelistedIp(clean)) return true;
     const graceUntil = this.manualUnblockGrace.get(clean) || 0;
     if (graceUntil > Date.now()) return true;
-    if (ua && GOOD_BOT_UA_REGEX.test(ua) && !MALICIOUS_SCANNER_UA_REGEX.test(ua)) return true;
-    // Se o usuário já possui sessão válida do navegador Papaléguas, não aplica heurística comportamental
-    if (req && req.headers && req.headers.cookie && String(req.headers.cookie).includes('papaleguas_session=')) {
+    if (ua && GOOD_BOT_UA_REGEX.test(ua) && !MALICIOUS_SCANNER_UA_REGEX.test(ua)) return 'good_bot';
+    // Se o usuário já possui cookie de sessão pl_sid assinado (HMAC válido), não aplica heurística comportamental
+    if (req && this.requestGuard && typeof this.requestGuard.hasValidSession === 'function' && this.requestGuard.hasValidSession(req)) {
       return 'has_session';
     }
     return false;
@@ -226,14 +248,22 @@ class ScannerShieldAgent {
 
   isScannerPath(pathname, rawUrl = '') {
     const p = String(pathname || '');
+    const decodedP = decodePathForInspection(p);
     const full = String(rawUrl || p);
     const sg = getShieldGuardPpl();
     if (sg && typeof sg.is_scanner_path === 'function') {
       try {
-        if (sg.is_scanner_path(p.toLowerCase())) return true;
+        if (sg.is_scanner_path(p.toLowerCase()) || (decodedP !== p && sg.is_scanner_path(decodedP.toLowerCase()))) {
+          return true;
+        }
       } catch (e) {}
     }
-    return EXTENDED_SCANNER_PATH_REGEX.test(p) || EXTENDED_SCANNER_PATH_REGEX.test(full);
+    if (SCANNER_PATH_TARGET_REGEX.test(p) || SCANNER_PATH_TARGET_REGEX.test(decodedP)) return true;
+    if (URL_INJECTION_PAYLOAD_REGEX.test(p) || URL_INJECTION_PAYLOAD_REGEX.test(decodedP)) return true;
+    if (JNDI_PAYLOAD_REGEX.test(full)) return true;
+    const isSafeQueryRoute = SAFE_QUERY_ROUTES_REGEX.test(decodedP) || (decodedP === '/' && /[?&](?:q|url)=/i.test(full));
+    if (!isSafeQueryRoute && URL_INJECTION_PAYLOAD_REGEX.test(full)) return true;
+    return false;
   }
 
   isMaliciousScannerUa(ua) {
@@ -256,6 +286,8 @@ class ScannerShieldAgent {
         reqs: 0,
         err4xx: 0,
         pathHits: 0,
+        htmlPageHits: 0,
+        assetHits: 0,
         paths404: new Set(),
         ua: ''
       };
@@ -369,7 +401,7 @@ class ScannerShieldAgent {
 
     const prot = this.isProtectedIp(cleanIp, ua, req);
     if (prot === true) return { blocked: false };
-    const hasSession = prot === 'has_session';
+    const hasSession = prot === 'has_session' || prot === 'good_bot';
 
     const now = Date.now();
     const win = this.getOrCreateWindow(cleanIp, now);
@@ -399,6 +431,38 @@ class ScannerShieldAgent {
         threatLevel: 3
       });
       return { blocked: true, rule: 'scanner_ua', reason: 'Robô scanner/scraper não autorizado.', threatLevel: 3 };
+    }
+
+    // 2b. Scrapers pesados de treinamento de IA (fast-path 403 leve, sem gastar CPU/banda nem inflar blocked_ips.json)
+    if (ua && AI_SCRAPER_UA_REGEX.test(ua)) {
+      this.stats.totalRequestsStopped += 1;
+      this.queueSaveState();
+      return { blocked: true, rule: 'ai_scraper_ua', reason: 'Crawler de treinamento de IA bloqueado.', threatLevel: 2 };
+    }
+
+    // 2c. Contagem de páginas HTML vs assets reais de navegador (detecta scrapers de cloud/headless com UA falsificado)
+    const pStr = String(pathname || '/');
+    if (BROWSER_ASSET_OR_API_RE.test(pStr)) {
+      win.assetHits = (win.assetHits || 0) + 1;
+    } else if (SCRAPER_HTML_PAGE_RE.test(pStr)) {
+      win.htmlPageHits = (win.htmlPageHits || 0) + 1;
+    }
+
+    if (!hasSession && (win.assetHits || 0) === 0 && SCRAPER_HTML_PAGE_RE.test(pStr)) {
+      const isOracleCloud = ORACLE_CLOUD_PREFIX_RE.test(cleanIp);
+      if (isOracleCloud || win.htmlPageHits >= 10) {
+        const ruleName = isOracleCloud ? 'datacenter_html_scraper' : 'headless_html_scraper';
+        this.autoBlockIp(cleanIp, {
+          rule: ruleName,
+          reason: isOracleCloud
+            ? `Scraper Oracle Cloud (AS31898) bloqueado na 1ª requisição em ${pStr.slice(0, 60)}`
+            : `Scraping HTML repetitivo sem sessão/assets (${win.htmlPageHits}x em ${pStr.slice(0, 60)})`,
+          path: pStr,
+          ua,
+          threatLevel: 3
+        });
+        return { blocked: true, rule: ruleName, reason: 'Scraper automatizado de datacenter bloqueado.', threatLevel: 3 };
+      }
     }
 
     // 3. Avaliação comportamental via motor C11 `shield_guard.ppl` (somente por erros 4xx/404 ou scanner paths,
@@ -438,7 +502,7 @@ class ScannerShieldAgent {
     const cleanIp = this.normalizeIp(rawIp);
     const ua = String((req && req.headers && req.headers['user-agent']) || '');
     const prot = this.isProtectedIp(cleanIp, ua, req);
-    if (prot === true || prot === 'has_session') return;
+    if (prot === true || prot === 'has_session' || prot === 'good_bot') return;
 
     const now = Date.now();
     const win = this.getOrCreateWindow(cleanIp, now);
@@ -493,11 +557,12 @@ class ScannerShieldAgent {
           if (!item || !item.ip) continue;
           const cleanIp = this.normalizeIp(item.ip);
           const ua = String(item.userAgent || '');
-          if (this.isProtectedIp(cleanIp, ua, null) === true) continue;
+          const prot = this.isProtectedIp(cleanIp, ua, null);
+          if (prot === true) continue;
 
           const pages = Object.keys(item.pages || {});
           const scannerPage = pages.find((p) => this.isScannerPath(p));
-          const badUa = this.isMaliciousScannerUa(ua);
+          const badUa = prot !== 'good_bot' && this.isMaliciousScannerUa(ua);
 
           if (scannerPage || badUa) {
             const already = typeof this.tracker.isIpBlocked === 'function' && this.tracker.isIpBlocked(cleanIp);

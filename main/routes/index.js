@@ -14,6 +14,7 @@ let curatorRoutes = require('./curator');
 let youtubeRoutes = require('./youtube');
 let musicaRoutes = require('./musica');
 let seoFeedsRoutes = require('./seo-feeds');
+let seoGuidesRoutes = require('./seo-guides');
 let adminRoutes = require('./admin');
 
 const HOT_RELOAD_CHECK_INTERVAL_MS = 4000;
@@ -22,6 +23,7 @@ const routeFiles = {
   youtube: { path: path.join(__dirname, 'youtube.js'), mtime: 0, lastCheck: 0 },
   musica: { path: path.join(__dirname, 'musica.js'), mtime: 0, lastCheck: 0 },
   seoFeeds: { path: path.join(__dirname, 'seo-feeds.js'), mtime: 0, lastCheck: 0 },
+  seoGuides: { path: path.join(__dirname, 'seo-guides.js'), mtime: 0, lastCheck: 0 },
   admin: { path: path.join(__dirname, 'admin.js'), mtime: 0, lastCheck: 0 }
 };
 
@@ -107,6 +109,10 @@ async function handle(req, res, ctx) {
 }
 
 async function handlePublicMeta(req, res, ctx) {
+  seoGuidesRoutes = getFreshModule('seoGuides', seoGuidesRoutes);
+  if (seoGuidesRoutes && typeof seoGuidesRoutes.handleSeoGuides === 'function') {
+    if (await seoGuidesRoutes.handleSeoGuides(req, res, ctx.pathname)) return true;
+  }
   seoFeedsRoutes = getFreshModule('seoFeeds', seoFeedsRoutes);
   return seoFeedsRoutes.handlePublicMeta(req, res, ctx);
 }
@@ -118,5 +124,6 @@ module.exports = {
   youtube: youtubeRoutes,
   musica: musicaRoutes,
   seoFeeds: seoFeedsRoutes,
+  seoGuides: seoGuidesRoutes,
   admin: adminRoutes
 };

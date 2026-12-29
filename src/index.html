@@ -13,8 +13,8 @@
       } catch (e) {}
     })();
   </script>
-  <title>Papaléguas — Baixar Vídeo do YouTube, Assistir Sem Propaganda, Filmes Online e Música Online</title>
-  <meta name="description" content="Baixar vídeo do YouTube em MP4 e MP3 grátis, assistir vídeo no YouTube sem propaganda em segundo plano, assistir filmes online completos dublados HD e ouvir música online sem anúncios no Papaléguas.">
+  <title>Papaléguas — Notícias, Vídeos Sem Propaganda, Música e Filmes</title>
+  <meta name="description" content="Leia as últimas notícias do Brasil e do mundo com resumo por IA, assista vídeos sem propaganda em 2º plano, ouça música online grátis e veja filmes em HD.">
   <meta name="keywords" content="baixar video no youtube, baixar video do youtube, assistir video youtube sem propaganda, youtube sem propaganda, assistir filmes online, filmes online gratis, musica online, ouvir musica online gratis, google trends brasil, papaleguas, baixatube">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
   <link rel="canonical" href="https://papaleguas.app/">
@@ -144,7 +144,7 @@
     .hidden,[hidden]{display:none!important}
     html.portal-media-clean .quick-shortcuts-bar,body.portal-media-clean .quick-shortcuts-bar{display:none!important}
   </style>
-  <link rel="stylesheet" href="/styles.css?v=66" fetchpriority="high">
+  <link rel="stylesheet" href="/styles.css?v=69" fetchpriority="high">
   <link rel="dns-prefetch" href="https://fonts.googleapis.com">
   <link rel="dns-prefetch" href="https://fonts.gstatic.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
@@ -254,7 +254,7 @@
         </div>
         <input type="text" id="url-input" class="url-input"
           placeholder="Pesquise com privacidade ou acesse um site..."
-          spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" aria-autocomplete="none" data-form-type="other" data-lpignore="true" data-1p-ignore="true" />
+          lang="pt-BR" spellcheck="true" autocomplete="off" autocorrect="on" autocapitalize="off" aria-autocomplete="none" data-form-type="other" data-lpignore="true" data-1p-ignore="true" />
         <span class="url-loading-chip" id="url-loading-chip" hidden>
           <span class="url-loading-spin"></span>
           <span class="url-loading-bars" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -294,9 +294,10 @@
       </div>
 
       <div class="toolbar-actions">
-        <button class="icon-action-btn chat-ia-btn" id="btn-chat-ia" title="Chat Papaléguas IA (Offline no Celular)">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
-          <span>IA</span>
+        <button class="icon-action-btn theme-toggle-toolbar-btn" id="btn-theme-toggle" title="Alternar Modo Claro / Escuro" aria-label="Alternar Modo Claro / Escuro" aria-pressed="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="theme-toggle-icon">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
         </button>
         <button class="icon-action-btn spotify-btn" id="btn-spotify" title="Músicas">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="music-btn-icon">
@@ -392,11 +393,12 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span id="btn-trigger-pwa-install-label">Baixar e Instalar Automaticamente</span>
           </button>
+          <button type="button" id="btn-fallback-file-install" style="display:none;margin-top:8px;width:100%;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(148,163,184,0.28);color:#cbd5e1;font-size:12px;font-weight:700;cursor:pointer;">Ou baixar instalador completo</button>
         </div>
 
-        <div style="margin-bottom:12px;">
-          <span style="font-size:11px;color:#94a3b8;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;display:block;margin-bottom:8px;">Escolha ou baixe para qualquer sistema operacional:</span>
-          <div id="os-download-grid" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">
+        <details id="other-os-details" style="margin-bottom:12px;">
+          <summary style="cursor:pointer;font-size:11.5px;color:#94a3b8;font-weight:700;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.1);list-style:none;">💻 Instalar em outro aparelho / sistema (Windows, Android, iOS, Linux) ▾</summary>
+          <div id="os-download-grid" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px;">
             <a href="/api/download-app?os=windows" rel="nofollow noopener" download="Instalar-Papaleguas-Windows.cmd" data-os="windows" class="os-download-card" style="display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);color:#f8fafc;text-decoration:none;font-size:12px;font-weight:700;transition:all 0.2s;">
               <span style="font-size:18px;">🪟</span>
               <span style="display:flex;flex-direction:column;line-height:1.2;">
@@ -404,14 +406,14 @@
                 <small style="font-size:10px;color:#94a3b8;font-weight:500;">Win 10 / 11 (64-bit)</small>
               </span>
             </a>
-            <a href="/api/download-app?os=android" rel="nofollow noopener" download="Papaleguas-Android-App.html" data-os="android" class="os-download-card" style="display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);color:#f8fafc;text-decoration:none;font-size:12px;font-weight:700;transition:all 0.2s;">
+            <a href="/api/download-app?os=android" rel="nofollow noopener" download="Papaleguas-Android.apk" data-os="android" class="os-download-card" style="display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);color:#f8fafc;text-decoration:none;font-size:12px;font-weight:700;transition:all 0.2s;">
               <span style="font-size:18px;">🤖</span>
               <span style="display:flex;flex-direction:column;line-height:1.2;">
-                <span>Android</span>
-                <small style="font-size:10px;color:#94a3b8;font-weight:500;">Celular / Tablet / TV</small>
+                <span>Android (.apk)</span>
+                <small style="font-size:10px;color:#94a3b8;font-weight:500;">APK Oficial • Celular / TV</small>
               </span>
             </a>
-            <a href="/api/download-app?os=ios" rel="nofollow noopener" download="Papaleguas-iOS.mobileconfig" data-os="ios" class="os-download-card" style="display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);color:#f8fafc;text-decoration:none;font-size:12px;font-weight:700;transition:all 0.2s;">
+            <a href="/api/download-app?os=ios" rel="nofollow noopener" data-os="ios" class="os-download-card" style="display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);color:#f8fafc;text-decoration:none;font-size:12px;font-weight:700;transition:all 0.2s;">
               <span style="font-size:18px;">🍎</span>
               <span style="display:flex;flex-direction:column;line-height:1.2;">
                 <span>iOS (iPhone/iPad)</span>
@@ -426,7 +428,7 @@
               </span>
             </a>
           </div>
-        </div>
+        </details>
 
         <div id="install-update-card" style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.25);">
           <div style="display:flex;align-items:center;gap:8px;">
@@ -557,26 +559,34 @@
       <!-- Portal SSR Semântico (indexado por motores de busca, oculto visualmente para ir direto para a Home sem flash) -->
       <section id="pl-ssr-home-portal" aria-hidden="true" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0;pointer-events:none;opacity:0;z-index:-1;">
         <div style="max-width:960px;margin:0 auto;">
-          <h1 style="font-size:22px;line-height:1.3;margin:0 0 10px;color:#38bdf8;">Papaléguas — Baixar Vídeo do YouTube, Assistir Sem Propaganda, Filmes Online e Música Online</h1>
+          <h1 style="font-size:22px;line-height:1.3;margin:0 0 10px;color:#38bdf8;">Papaléguas — Notícias, Vídeos Sem Propaganda, Música e Filmes</h1>
           <p style="font-size:14px;line-height:1.6;color:#cbd5e1;margin:0 0 18px;">
-            Acesse tudo grátis, sem cadastro e sem anúncios: baixe vídeos do YouTube em MP4 e MP3, assista vídeos do YouTube sem propaganda com a tela apagada, veja filmes completos dublados online em HD e ouça música online com playlists ilimitadas.
+            Leia as últimas notícias do Brasil e do mundo com resumo instantâneo pela Niara IA, assista vídeos do YouTube sem propaganda em 2º plano, baixe em MP4/MP3, ouça música online grátis e assista filmes em HD sem cadastro.
           </p>
           <nav aria-label="Principais ferramentas do Papaléguas" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:22px;">
+            <a href="/baixatube" style="display:block;padding:14px;border-radius:12px;background:rgba(14,165,233,0.12);border:1px solid rgba(56,189,248,0.35);color:#f8fafc;text-decoration:none;">
+              <strong style="display:block;font-size:14.5px;color:#38bdf8;margin-bottom:4px;">📺 BaixaTube Sem Propaganda</strong>
+              <span style="font-size:12.5px;color:#cbd5e1;">Assista vídeos sem anúncios e baixe em MP4 ou MP3 grátis.</span>
+            </a>
             <a href="/baixar-video-youtube" style="display:block;padding:14px;border-radius:12px;background:rgba(14,165,233,0.12);border:1px solid rgba(56,189,248,0.35);color:#f8fafc;text-decoration:none;">
               <strong style="display:block;font-size:14.5px;color:#38bdf8;margin-bottom:4px;">⬇️ Baixar Vídeo do YouTube</strong>
               <span style="font-size:12.5px;color:#cbd5e1;">Download grátis em MP4 (1080p/720p) e áudio MP3 em alta velocidade.</span>
             </a>
             <a href="/youtube-sem-propaganda" style="display:block;padding:14px;border-radius:12px;background:rgba(239,68,68,0.12);border:1px solid rgba(248,113,113,0.35);color:#f8fafc;text-decoration:none;">
-              <strong style="display:block;font-size:14.5px;color:#fca5a5;margin-bottom:4px;">📺 YouTube Sem Propaganda</strong>
-              <span style="font-size:12.5px;color:#cbd5e1;">Assista vídeos do YouTube sem anúncios, em 2º plano e na Smart TV.</span>
+              <strong style="display:block;font-size:14.5px;color:#fca5a5;margin-bottom:4px;">🎧 YouTube em 2º Plano</strong>
+              <span style="font-size:12.5px;color:#cbd5e1;">Ouça com a tela apagada, sem anúncios e com envio para Smart TV.</span>
             </a>
-            <a href="/assistir-filmes-online" style="display:block;padding:14px;border-radius:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(251,191,36,0.35);color:#f8fafc;text-decoration:none;">
-              <strong style="display:block;font-size:14.5px;color:#fcd34d;margin-bottom:4px;">🎬 Assistir Filmes Online</strong>
+            <a href="/filmes" style="display:block;padding:14px;border-radius:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(251,191,36,0.35);color:#f8fafc;text-decoration:none;">
+              <strong style="display:block;font-size:14.5px;color:#fcd34d;margin-bottom:4px;">🎬 Filmes Online Grátis</strong>
               <span style="font-size:12.5px;color:#cbd5e1;">Filmes completos dublados em HD sem propaganda e sem cadastro.</span>
             </a>
-            <a href="/musica-online" style="display:block;padding:14px;border-radius:12px;background:rgba(16,185,129,0.12);border:1px solid rgba(52,211,153,0.35);color:#f8fafc;text-decoration:none;">
-              <strong style="display:block;font-size:14.5px;color:#6ee7b7;margin-bottom:4px;">🎵 Música Online Grátis</strong>
+            <a href="/musica" style="display:block;padding:14px;border-radius:12px;background:rgba(16,185,129,0.12);border:1px solid rgba(52,211,153,0.35);color:#f8fafc;text-decoration:none;">
+              <strong style="display:block;font-size:14.5px;color:#6ee7b7;margin-bottom:4px;">🎵 Papaléguas Music</strong>
               <span style="font-size:12.5px;color:#cbd5e1;">Ouça música online sem propaganda, crie playlists e baixe em MP3.</span>
+            </a>
+            <a href="/chat" style="display:block;padding:14px;border-radius:12px;background:rgba(99,102,241,0.12);border:1px solid rgba(129,140,248,0.35);color:#f8fafc;text-decoration:none;">
+              <strong style="display:block;font-size:14.5px;color:#a5b4fc;margin-bottom:4px;">⚡ Niara IA Local</strong>
+              <span style="font-size:12.5px;color:#cbd5e1;">Inteligência artificial própria do Papaléguas para resumos e pesquisas.</span>
             </a>
           </nav>
           <div style="padding:14px 16px;border-radius:12px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.09);">
@@ -833,7 +843,7 @@
       </button>
       <div class="search-fs-field">
         <svg class="search-fs-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input type="text" id="search-fs-input" class="search-fs-input" placeholder="Pesquise na web ou digite um endereço" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" aria-autocomplete="none" data-form-type="other" data-lpignore="true" data-1p-ignore="true" />
+        <input type="text" id="search-fs-input" class="search-fs-input" placeholder="Pesquise na web ou digite um endereço" lang="pt-BR" spellcheck="true" autocomplete="off" autocorrect="on" autocapitalize="off" aria-autocomplete="none" data-form-type="other" data-lpignore="true" data-1p-ignore="true" />
         <button type="button" class="search-fs-clear" id="search-fs-clear" title="Limpar" hidden>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
@@ -879,7 +889,7 @@
           return { osId: 'ios', osName: 'iPhone / iPad (iOS)', icon: '🍎', btn: '🍎 Baixar e Instalar no iPhone / iPad (iOS)', topLabel: 'Baixar App iOS' };
         }
         if (/android/.test(ua)) {
-          return { osId: 'android', osName: 'Android (Smartphone / Tablet / TV)', icon: '🤖', btn: '🤖 Baixar e Instalar no Android Agora', topLabel: 'Baixar App Android' };
+          return { osId: 'android', osName: 'Android (Smartphone / Tablet / TV)', icon: '🤖', btn: '🤖 Baixar App Android (.apk)', topLabel: 'Baixar APK' };
         }
         if (/win/.test(plat) || /windows|win64|win32/.test(ua)) {
           return { osId: 'windows', osName: 'Windows 10 / 11 (64-bit)', icon: '🪟', btn: '🪟 Baixar e Instalar no Windows Agora', topLabel: 'Baixar p/ Windows' };
@@ -929,6 +939,42 @@
         var osTarget = targetOsId || osInfo.osId || 'linux';
         syncImmediateUi(osTarget);
         var statusBox = document.getElementById('install-auto-status-box');
+        var savedId = '';
+        try { savedId = localStorage.getItem('papaleguas_install_id') || ''; } catch (e) {}
+        var idParam = (savedId && /^[a-zA-Z0-9_-]{6,40}$/.test(savedId)) ? ('&install_id=' + encodeURIComponent(savedId)) : '';
+
+        if (osTarget === 'android') {
+          var androidDlUrl = '/api/download-app?os=android' + idParam;
+          if (statusBox) {
+            statusBox.style.display = 'block';
+            statusBox.style.background = 'rgba(16, 185, 129, 0.18)';
+            statusBox.style.borderColor = 'rgba(16, 185, 129, 0.65)';
+            statusBox.style.color = '#6ee7b7';
+            statusBox.innerHTML = '✅ <strong>Baixando Papaleguas-Android.apk!</strong> Toque no arquivo baixado para instalar o app nativo.';
+          }
+          window.location.href = androidDlUrl;
+          if (window.PapaleguasInstallGuide && typeof window.PapaleguasInstallGuide.show === 'function') {
+            window.PapaleguasInstallGuide.show('android', { downloadUrl: androidDlUrl });
+          }
+          return;
+        }
+
+        if (osTarget === 'ios') {
+          var iosDlUrl = '/api/download-app?os=ios' + idParam;
+          if (statusBox) {
+            statusBox.style.display = 'block';
+            statusBox.style.background = 'rgba(16, 185, 129, 0.18)';
+            statusBox.style.borderColor = 'rgba(16, 185, 129, 0.65)';
+            statusBox.style.color = '#6ee7b7';
+            statusBox.innerHTML = '🍎 <strong>Abrindo instalação no iPhone / iPad!</strong> Toque em <em>"Permitir"</em> se o Safari pedir.';
+          }
+          window.location.href = iosDlUrl;
+          if (window.PapaleguasInstallGuide && typeof window.PapaleguasInstallGuide.show === 'function') {
+            window.PapaleguasInstallGuide.show('ios', { downloadUrl: iosDlUrl });
+          }
+          return;
+        }
+
         if (statusBox) {
           statusBox.style.display = 'block';
           statusBox.style.background = 'rgba(2, 132, 199, 0.18)';
@@ -937,6 +983,7 @@
           statusBox.innerHTML = '⏳ Baixando, instalando e abrindo a <strong>Janela Nativa Própria</strong> para <strong>' + osTarget.toUpperCase() + '</strong>...';
         }
 
+        var desktopDlUrl = '/api/download-app?os=' + encodeURIComponent(osTarget) + idParam + '&t=' + Date.now();
         // 1. Dispara instalação no sistema e abre a Janela Nativa Própria via API (/api/auto-install-app + /api/open-native-window)
         fetch('/api/open-native-window', { method: 'POST' }).catch(function() {});
         fetch('/api/auto-install-app?os=' + encodeURIComponent(osTarget), { method: 'POST' })
@@ -950,16 +997,20 @@
                 statusBox.innerHTML = '✅ <strong>Janela Nativa aberta e instalada!</strong> O aplicativo próprio do <em>Papaléguas Super Navegador</em> foi aberto em janela dedicada e salvo na sua Área de Trabalho.';
               } else {
                 statusBox.innerHTML = '✅ <strong>Instalador ' + osTarget.toUpperCase() + ' baixado automaticamente!</strong> Clique no arquivo baixado para abrir a janela nativa.';
+                if (window.PapaleguasInstallGuide && typeof window.PapaleguasInstallGuide.show === 'function') {
+                  window.PapaleguasInstallGuide.show(osTarget, { downloadUrl: desktopDlUrl });
+                }
               }
             }
           })
-          .catch(function() {});
+          .catch(function() {
+            if (window.PapaleguasInstallGuide && typeof window.PapaleguasInstallGuide.show === 'function') {
+              window.PapaleguasInstallGuide.show(osTarget, { downloadUrl: desktopDlUrl });
+            }
+          });
 
         // 2. Inicia o download automático do pacote/instalador do sistema operacional
         try {
-          var savedId = '';
-          try { savedId = localStorage.getItem('papaleguas_install_id') || ''; } catch (e) {}
-          var idParam = (savedId && /^[a-zA-Z0-9_-]{6,40}$/.test(savedId)) ? ('&install_id=' + encodeURIComponent(savedId)) : '';
           var dlFrame = document.getElementById('pl-hidden-dl-frame');
           if (!dlFrame) {
             dlFrame = document.createElement('iframe');
@@ -967,7 +1018,7 @@
             dlFrame.style.display = 'none';
             document.body.appendChild(dlFrame);
           }
-          dlFrame.src = '/api/download-app?os=' + encodeURIComponent(osTarget) + idParam + '&t=' + Date.now();
+          dlFrame.src = desktopDlUrl;
         } catch (e) {
           window.location.href = '/api/download-app?os=' + encodeURIComponent(osTarget);
         }
@@ -985,7 +1036,8 @@
   <script defer src="/ppl-client-offload.js?v=2"></script>
   <script defer src="/hls.min.js"></script>
   <script defer src="/cast-hub.js?v=111"></script>
-  <script defer src="/renderer.js?v=149"></script>
+  <script defer src="/install-guide.js?v=1"></script>
+  <script defer src="/renderer.js?v=161"></script>
   <script defer src="/i18n-ip.js?v=108"></script>
 </body>
 </html>

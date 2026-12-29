@@ -622,18 +622,7 @@ function createWindow() {
         guestContents.loadURL(cleaned).catch(() => {});
       }
     });
-    // Auto-indexa páginas visitadas nas abas nativas direto no Motor de Busca Rust v2.0 (BM25)
-    guestContents.on('did-finish-load', () => {
-      try {
-        if (guestContents.isDestroyed()) return;
-        const pageUrl = guestContents.getURL() || '';
-        if (!/^https?:\/\//i.test(pageUrl) || pageUrl.includes('localhost') || pageUrl.includes('127.0.0.1')) return;
-        const pageTitle = guestContents.getTitle() || '';
-        if (pageTitle && pageTitle.length > 2) {
-          nativeCore.indexDocument(pageUrl, pageTitle, '', '', 'native-tab');
-        }
-      } catch (e) {}
-    });
+    // Privacidade estrita: abas visitadas pelo usuário NÃO alimentam mais o banco global de busca.
   });
 
   // Impede que a janela principal seja redirecionada por scripts invasivos de terceiros

@@ -251,6 +251,7 @@
 
   async function apiDiscover(onFound, force, signal) {
     let abortRelay = null;
+    let tm = null;
     try {
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       if (ctrl && signal) {
@@ -258,13 +259,12 @@
         abortRelay = () => { try { ctrl.abort(); } catch (e) {} };
         try { signal.addEventListener('abort', abortRelay, { once: true }); } catch (e) {}
       }
-      const tm = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 9000) : null;
+      tm = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 9000) : null;
       const url = apiOrigin() + '/api/cast-devices' + (force ? '?force=1' : '');
       const res = await fetch(url, {
         cache: 'no-store',
         signal: ctrl ? ctrl.signal : undefined
       });
-      if (tm) clearTimeout(tm);
       const data = await res.json();
       if (data && data.sameNetwork) lastScanInfo.serverSameNetwork = true;
       if (data && data.serverLanOrigin) lastScanInfo.serverLanOrigin = String(data.serverLanOrigin);
@@ -289,6 +289,7 @@
     } catch (e) {
       return [];
     } finally {
+      if (tm) clearTimeout(tm);
       if (abortRelay && signal) {
         try { signal.removeEventListener('abort', abortRelay); } catch (e) {}
       }
@@ -461,7 +462,8 @@
     await Promise.all(workers);
   }
 
-  async function detectLiveSubnets() {
+  async function detectLiveSubnets(signal) {
+    if (signal && signal.aborted) return [];
     const live = [];
     const add = (sub) => {
       if (sub && live.indexOf(sub) === -1) live.push(sub);
@@ -474,13 +476,14 @@
     ['10.0.0.1', '10.0.1.1', '10.1.1.1', '10.42.0.1', '172.16.0.1', '172.20.10.1'].forEach((ip) => guesses.push(ip));
 
     await mapPool(guesses, 50, async (ip) => {
+      if (signal && signal.aborted) return;
       const ok = await firstTrue([
         probeUrl('http://' + ip + '/', 400),
         probeUrl('http://' + ip + ':80/', 400),
         probeUrl('http://' + ip + ':8060/', 400)
       ]);
       if (ok) add(subnetOf(ip));
-    });
+    }, signal);
     live.sort((a, b) => subnetScore(b) - subnetScore(a));
     return live;
   }
@@ -507,18 +510,17 @@
           id: (dev && dev.id) || ('roku-' + ip),
           name: (dev && dev.name) || ('Smart TV no seu Wi-Fi (' + ip + ')'),
           type: (dev && dev.type) || 'roku',
+          protocol: (dev && dev.protocol) || '',
+          dialUrl: (dev && dev.dialUrl) || '',
+          port: (dev && dev.port) || 0,
           ip
         };
         out.push(item);
-        onFound(item);
+        if (typeof onFound === 'function') onFound(item);
       });
       return out;
     } catch (e) {
       return [];
-    } finally {
-      if (abortRelay && signal) {
-        try { signal.removeEventListener('abort', abortRelay); } catch (e) {}
-      }
     }
   }
 
@@ -574,7 +576,7 @@
     addSub(pageHostSubnet());
 
     if (!localIps.length) {
-      const live = await detectLiveSubnets();
+      const live = await detectLiveSubnets(signal);
       live.forEach(addSub);
     }
 
@@ -728,13 +730,34 @@
     }
 
     // 3) Se estiver na mesma rede do servidor (local ou mesmo Wi-Fi via domínio público IPv4/IPv6):
+    const castTimeoutMs = Math.max(500, Math.min(30000, Number(opts.timeoutMs) || 16000));
+    const castCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let castTimedOut = false;
+    let castTimer = null;
+    let remoteDifferentWifi = false;
+    let serverHttpFailed = false;
     try {
+      if (castCtrl) {
+        castTimer = setTimeout(() => {
+          castTimedOut = true;
+          try { castCtrl.abort(); } catch (e) {}
+        }, castTimeoutMs);
+      }
       const res = await fetch(apiOrigin() + '/api/cast-to-device', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        signal: castCtrl ? castCtrl.signal : undefined
       });
-      const data = await res.json();
+      if (res && res.ok === false) {
+        serverHttpFailed = true;
+      }
+      let data = null;
+      try {
+        data = res && typeof res.json === 'function' ? await res.json() : null;
+      } catch (e) {
+        data = null;
+      }
       if (data && data.success) {
         lastScanInfo.serverSameNetwork = true;
         return {
@@ -744,10 +767,47 @@
           message: data.message || ('Sinal enviado para a Smart TV no seu Wi-Fi (' + cleanIp + ').')
         };
       }
-      if (data && data.error && !/mesma rede Wi-Fi/i.test(data.error)) {
-        return { success: false, error: data.error };
+      if (data && data.error) {
+        if (/mesma rede Wi-Fi/i.test(data.error)) {
+          remoteDifferentWifi = true;
+        } else {
+          return { success: false, error: data.error };
+        }
       }
-    } catch (e) {}
+      if (serverHttpFailed && !isRemotePublicOrigin()) {
+        return {
+          success: false,
+          error: 'O servidor local respondeu com erro ao conectar na TV (' + cleanIp + '). Tente novamente.'
+        };
+      }
+    } catch (e) {
+      if (castTimedOut || (e && e.name === 'AbortError')) {
+        return {
+          success: false,
+          error: 'Tempo esgotado tentando conectar à TV (' + cleanIp + '). Verifique se a TV está ligada no mesmo Wi-Fi.'
+        };
+      }
+      if (!isRemotePublicOrigin()) {
+        return {
+          success: false,
+          error: 'Não foi possível comunicar com o servidor local para transmitir para ' + cleanIp + '.'
+        };
+      }
+    } finally {
+      if (castTimer) clearTimeout(castTimer);
+    }
+
+    // Browser direto via form/fetch não fala CastV2 TLS (8009) nem AirPlay /play (7000) em outra rede:
+    if (opts.protocol === 'castv2' || opts.deviceType === 'airplay') {
+      return {
+        success: false,
+        error: opts.deviceType === 'airplay'
+          ? 'AirPlay direto exige estar no mesmo Wi-Fi do servidor ou usar o botão Apple AirPlay no iPhone/Mac.'
+          : (remoteDifferentWifi
+            ? 'Chromecast CastV2 exige estar no mesmo Wi-Fi do servidor ou usar o botão azul "Google Cast / Smart TV" acima.'
+            : 'Use o botão azul "Google Cast / Smart TV" acima para conectar neste Chromecast.')
+      };
+    }
 
     // Envio direto do cliente para a TV na rede local Wi-Fi:
     // 1) Roku ECP (porta 8060): abre YouTube (837) + Roku DIAL (:8060/dial/YouTube)

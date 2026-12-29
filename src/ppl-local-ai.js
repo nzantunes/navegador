@@ -44,7 +44,7 @@
     preferLocal: true,
     syncing: false,
     lastSyncAt: 0,
-    neuronEnabled: true,
+    neuronEnabled: false,
     neuronBusy: false,
     neuronContribs: 0,
     neuronLastKind: '',
@@ -99,9 +99,7 @@
       else if (v === '1') state.preferLocal = true;
       else state.preferLocal = Boolean(isAppMode || isIos || isWindows || isLinux);
       state.lastSyncAt = Number(localStorage.getItem(LAST_SYNC_KEY) || 0) || 0;
-      const np = localStorage.getItem(NEURON_PREF_KEY);
-      if (np === '0') state.neuronEnabled = false;
-      else state.neuronEnabled = true;
+      state.neuronEnabled = false;
     } catch (e) {}
   }
   loadPref();
@@ -1130,12 +1128,7 @@
     }
     // Re-checa periodicamente (a cada 6h) se houve nova atualização programada publicada
     setInterval(() => { syncFromServer(false); }, 6 * 60 * 60 * 1000);
-    // Mini Neurônio cooperativo (zero background): 1 ciclo leve a cada 2-3 min apenas com app aberto e ocioso
-    if (!neuronTimer) {
-      const intervalMs = isIos ? 180000 : 120000;
-      neuronTimer = setInterval(() => { runMiniNeuronCycle(); }, intervalMs);
-      setTimeout(() => { runMiniNeuronCycle(); }, 55000);
-    }
+    // Rede de Mini Neurônios desativada por padrão (mantém IA local offline do usuário intacta)
     // Se estiver em desktop sem daemon ainda, re-sonda uma vez após 6s (caso o daemon estivesse subindo)
     if (!isIos && !state.daemonOnline) {
       setTimeout(() => { probeDaemon(); }, 6000);

@@ -237,14 +237,24 @@ async function runAutonomousStudyCycle(force = false) {
       const topic = nextBucket.topic;
       const tk = normTopicKey(topic);
 
-      // Só destila conteúdo com fonte real (link http/https). Conversas do chat sem fonte (pergunta — resposta do modelo)
-      // NÃO viram "conhecimento": era isso que fazia a IA reforçar as próprias invenções.
-      const sourcedItems = nextBucket.items.filter((it) => /^https?:\/\//i.test(String(it.url || '')));
-      const isSelfTopic = typeof siteAgent.isPapaleguasSelfQuestion === 'function' && siteAgent.isPapaleguasSelfQuestion(topic);
-      if (sourcedItems.length === 0 || isSelfTopic) {
-        state.distilledKeys.push(tk);
-        continue;
-      }
+    // Só destila conteúdo com fonte real (link http/https) e bloqueia spam/adulto/tópicos vagos.
+    const sourcedItems = nextBucket.items.filter((it) => /^https?:\/\//i.test(String(it.url || '')));
+    const isSelfTopic = typeof siteAgent.isPapaleguasSelfQuestion === 'function' && siteAgent.isPapaleguasSelfQuestion(topic);
+    let gate = null;
+    try { gate = require('./ppl-knowledge-gate'); } catch (e) {}
+    const isUnsafeOrSpam = gate && (
+      gate.isSpamOrUnsafeTopic(topic, sourcedItems[0] && sourcedItems[0].url) ||
+      sourcedItems.some((it) => gate.isSpamOrUnsafeTopic(it.body, it.url))
+    );
+    const isVague = gate && gate.isVagueTopic(topic);
+    if (sourcedItems.length === 0 || isSelfTopic || isUnsafeOrSpam || isVague) {
+      // Para spam/adulto, guarda apenas hash SHA-256 curto para nunca persistir o termo proibido no JSON
+      const safeKey = isUnsafeOrSpam
+        ? `blocked_${require('crypto').createHash('sha256').update(tk).digest('hex').slice(0, 12)}`
+        : tk;
+      state.distilledKeys.push(safeKey);
+      continue;
+    }
 
       // 100% leve (0% uso do modelo 3B em segundo plano): consolida os trechos das fontes direto em PPL + Quantum
       const cleanParts = sourcedItems.map((it) => it.body).filter(Boolean);

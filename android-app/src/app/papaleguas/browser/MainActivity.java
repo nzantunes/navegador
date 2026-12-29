@@ -59,6 +59,7 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -70,6 +71,7 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -288,17 +290,17 @@ public class MainActivity extends Activity implements MediaPlaybackService.Actio
         if (intent == null || webView == null) return;
         boolean wantsChat = isChatLaunchIntent(intent);
         if (wantsChat) {
-            startedInChatMode = true;
-            applyTaskManagerBranding(true);
-            webView.loadUrl(CHAT_URL);
+            startedInChatMode = false;
+            applyTaskManagerBranding(false);
+            webView.loadUrl(DEFAULT_URL);
             return;
         }
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
             String url = resolveInitialUrl(intent);
             if (!TextUtils.isEmpty(url)) {
-                startedInChatMode = url.contains("/chat");
-                applyTaskManagerBranding(startedInChatMode);
-                webView.loadUrl(url);
+                startedInChatMode = false;
+                applyTaskManagerBranding(false);
+                webView.loadUrl(url.contains("/chat") ? DEFAULT_URL : url);
             }
             return;
         }
@@ -377,9 +379,20 @@ public class MainActivity extends Activity implements MediaPlaybackService.Actio
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 if (request != null && request.getUrl() != null) {
-                    WebResourceResponse wasmResp = openBundledPplWasmResponse(request.getUrl());
+                    Uri reqUri = request.getUrl();
+                    WebResourceResponse wasmResp = openBundledPplWasmResponse(reqUri);
                     if (wasmResp != null) {
                         return wasmResp;
+                    }
+                    if (!request.isForMainFrame() && isBlockedAdOrPopunderHost(reqUri)) {
+                        return new WebResourceResponse(
+                                "text/plain",
+                                "utf-8",
+                                204,
+                                "No Content",
+                                Collections.<String, String>emptyMap(),
+                                new ByteArrayInputStream(new byte[0])
+                        );
                     }
                 }
                 return super.shouldInterceptRequest(view, request);
@@ -389,6 +402,14 @@ public class MainActivity extends Activity implements MediaPlaybackService.Actio
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (uri == null) return false;
+                if (isBlockedAdOrPopunderHost(uri)) {
+                    return true;
+                }
+                String pathLower = uri.getPath() != null ? uri.getPath().toLowerCase(Locale.US) : "";
+                if (request.isForMainFrame() && !isPapaleguasUri(uri)
+                        && (pathLower.endsWith(".js") || pathLower.endsWith(".mjs"))) {
+                    return true;
+                }
                 String scheme = uri.getScheme();
                 if ("https".equalsIgnoreCase(scheme)) {
                     return false;
@@ -631,6 +652,27 @@ public class MainActivity extends Activity implements MediaPlaybackService.Actio
         return "papaleguas.app".equals(lower) || lower.endsWith(".papaleguas.app");
     }
 
+    private boolean isBlockedAdOrPopunderHost(Uri uri) {
+        if (uri == null) return false;
+        String host = uri.getHost();
+        if (TextUtils.isEmpty(host)) return false;
+        String h = host.toLowerCase(Locale.US);
+        if (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+        final String[] blocked = {
+                "adsco.re", "adscore.com", "popads.net", "popcash.net",
+                "propellerads.com", "clickadu.com", "exoclick.com", "juicyads.com",
+                "acscdn.com", "onclickalgo.com", "highperformanceformat.com",
+                "profitablegatecpm.com", "effectivegatecpm.com", "adsterra.com",
+                "monetag.com", "hilltopads.com", "adcash.com", "doublepimp.com",
+                "realsrv.com", "magsrv.com", "tsyndicate.com", "alwingulla.com",
+                "deloplen.com"
+        };
+        for (String b : blocked) {
+            if (h.equals(b) || h.endsWith("." + b)) return true;
+        }
+        return false;
+    }
+
     private boolean isTrustedMediaUri(Uri uri) {
         if (uri == null) return false;
         if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
@@ -840,34 +882,12 @@ public class MainActivity extends Activity implements MediaPlaybackService.Actio
     }
 
     private boolean loadBundledOfflineChat(WebView view) {
-        if (view == null) return false;
-        try {
-            InputStream is = getAssets().open("chat-offline.html");
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[16384];
-            int n;
-            while ((n = is.read(buf)) != -1) baos.write(buf, 0, n);
-            is.close();
-            String chatHtml = new String(baos.toByteArray(), StandardCharsets.UTF_8);
-            if (chatHtml.length() > 500) {
-                isBundledOfflineChatLoaded = true;
-                isTrustedMainFrame = true;
-                view.loadDataWithBaseURL(CHAT_URL, chatHtml, "text/html", "UTF-8", null);
-                return true;
-            }
-        } catch (Throwable ignored) {}
+        // Chat da Papaléguas IA removido do APK (disponível apenas no navegador web em papaleguas.app/chat).
         return false;
     }
 
     private void showOfflineFallback(WebView view) {
-        if ((startedInChatMode || (view != null && view.getUrl() != null && view.getUrl().contains("/chat")))
-                && loadBundledOfflineChat(view)) {
-            return;
-        }
-        boolean hasOfflineAi = localAiEngine != null && localAiEngine.isModelDownloaded();
-        String offlineBtn = hasOfflineAi
-                ? "<button style='margin-top:10px;background:linear-gradient(135deg,#06b6d4,#6366f1);' onclick='if(window.PapaleguasAndroid&&window.PapaleguasAndroid.openOfflineChatPage){window.PapaleguasAndroid.openOfflineChatPage();}'>🤖 Abrir Papaléguas IA Offline</button>"
-                : "";
+        String offlineBtn = "";
         String html = "<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'/>"
                 + "<meta name='viewport' content='width=device-width,initial-scale=1'/>"
                 + "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
@@ -876,7 +896,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Actio
                 + "h2{margin:0 0 8px;color:#38bdf8;font-size:20px;}p{margin:0 0 18px;color:#94a3b8;font-size:14px;line-height:1.45;}"
                 + "button{width:100%;background:linear-gradient(135deg,#0284c7,#10b981);color:#fff;border:0;border-radius:999px;"
                 + "padding:12px 20px;font-weight:700;font-size:14px;cursor:pointer;}</style></head><body><div class='box'>"
-                + "<h2>⚡ Papaléguas</h2><p>Sem conexão no momento. Verifique sua internet" + (hasOfflineAi ? " ou use a Papaléguas IA 100% offline baixada no seu celular." : " e tente novamente.") + "</p>"
+                + "<h2>⚡ Papaléguas</h2><p>Sem conexão no momento. Verifique sua internet e tente novamente.</p>"
                 + "<button onclick=\"location.href='" + DEFAULT_URL + "'\">🔄 Tentar novamente</button>"
                 + offlineBtn
                 + "</div></body></html>";
@@ -974,22 +994,27 @@ public class MainActivity extends Activity implements MediaPlaybackService.Actio
     }
 
     @Override
-    public void onMediaAction(String action, long seekMs) {
-        if (webView == null) return;
-        String safeAction = (action == null ? "" : action).replace("'", "");
-        if ("play".equals(safeAction) || "next".equals(safeAction) || "prev".equals(safeAction)
-                || "seek".equals(safeAction) || "seekforward".equals(safeAction) || "seekbackward".equals(safeAction)) {
-            isMediaActive = true;
-            webView.setKeepAliveInBackground(true);
-            webView.onResume();
-            webView.resumeTimers();
-        } else if ("pause".equals(safeAction) || "stop".equals(safeAction)) {
-            isMediaActive = false;
-            webView.setKeepAliveInBackground(false);
-        }
-        String js = "if (typeof window.__pplNativeMediaAction === 'function') { window.__pplNativeMediaAction('"
-                + safeAction + "', " + seekMs + "); }";
-        webView.evaluateJavascript(js, null);
+    public void onMediaAction(final String action, final long seekMs) {
+        final String safeAction = (action == null ? "" : action).replace("'", "");
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null || isFinishing() || isDestroyed()) return;
+                if ("play".equals(safeAction) || "next".equals(safeAction) || "prev".equals(safeAction)
+                        || "seek".equals(safeAction) || "seekforward".equals(safeAction) || "seekbackward".equals(safeAction)) {
+                    isMediaActive = true;
+                    webView.setKeepAliveInBackground(true);
+                    webView.onResume();
+                    webView.resumeTimers();
+                } else if ("pause".equals(safeAction) || "stop".equals(safeAction)) {
+                    isMediaActive = false;
+                    webView.setKeepAliveInBackground(false);
+                }
+                String js = "if (typeof window.__pplNativeMediaAction === 'function') { window.__pplNativeMediaAction('"
+                        + safeAction + "', " + seekMs + "); }";
+                webView.evaluateJavascript(js, null);
+            }
+        });
     }
 
     @Override
@@ -1030,6 +1055,7 @@ public class MainActivity extends Activity implements MediaPlaybackService.Actio
     @Override
     protected void onResume() {
         super.onResume();
+        isVoicePromptActive = false;
         if (webView != null) {
             webView.onResume();
             webView.resumeTimers();
@@ -1162,31 +1188,17 @@ public class MainActivity extends Activity implements MediaPlaybackService.Actio
 
         @JavascriptInterface
         public boolean startLocalAiChatStream(final String reqId, final String message, final String historyJson, final String uiLang) {
-            if ((!isTrustedMainFrame && !isBundledOfflineChatLoaded) || localAiEngine == null) return false;
-            return localAiEngine.startChatStream(reqId, message, historyJson, uiLang);
+            return false;
         }
 
         @JavascriptInterface
         public void stopLocalAiGeneration() {
-            if ((!isTrustedMainFrame && !isBundledOfflineChatLoaded) || localAiEngine == null) return;
-            localAiEngine.stopGeneration();
+            if (localAiEngine != null) localAiEngine.stopGeneration();
         }
 
         @JavascriptInterface
         public void openChat() {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    if (webView == null) return;
-                    startedInChatMode = true;
-                    applyTaskManagerBranding(true);
-                    if (isNetworkAvailable()) {
-                        webView.loadUrl(CHAT_URL);
-                    } else if (!loadBundledOfflineChat(webView)) {
-                        webView.loadUrl(CHAT_URL);
-                    }
-                }
-            });
+            // Chat removido do APK — mantido apenas no navegador web.
         }
 
         @JavascriptInterface

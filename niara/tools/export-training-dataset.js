@@ -32,6 +32,9 @@ try { pplReasoning = require(path.join(NIARA_DIR, 'core/ppl-reasoning')); } catc
 let pplRuntime = null;
 try { pplRuntime = require(path.join(ROOT_DIR, 'papaleguas-lang/runtime')); } catch (e) {}
 
+let knowledgeGate = null;
+try { knowledgeGate = require(path.join(NIARA_DIR, 'core/ppl-knowledge-gate')); } catch (e) {}
+
 const SYSTEM_PROMPT_PT =
   'Voce e a Niara (Papaleguas IA), uma inteligencia artificial brasileira criada na linguagem PPL. ' +
   'Responda sempre em portugues do Brasil claro, natural, objetivo e fiel aos fatos conhecidos.';
@@ -182,6 +185,17 @@ function main() {
       stats.skippedForeignOrNoisy++;
       return false;
     }
+    if (knowledgeGate) {
+      const uNorm = knowledgeGate.normalizeText(u);
+      if (
+        knowledgeGate.isSpamOrUnsafeTopic(u, url) ||
+        knowledgeGate.isSpamOrUnsafeTopic(a, url) ||
+        (knowledgeGate.VAGUE_QUESTION_RE && knowledgeGate.VAGUE_QUESTION_RE.test(uNorm))
+      ) {
+        stats.skippedForeignOrNoisy++;
+        return false;
+      }
+    }
     const key = dedupeKey(u, a);
     if (seen.has(key)) {
       stats.skippedDuplicate++;
@@ -252,6 +266,11 @@ function main() {
     const summary = cleanText(entry.summary || entry.text || entry.snippet || '');
     const source = cleanText(entry.source || entry.domain || '');
     const url = cleanText(entry.url || '');
+
+    if (knowledgeGate && (knowledgeGate.isSpamOrUnsafeTopic(topic, url) || knowledgeGate.isSpamOrUnsafeTopic(title, url) || knowledgeGate.isVagueTopic(topic || title))) {
+      stats.skippedForeignOrNoisy++;
+      continue;
+    }
 
     const topicKey = normKey(topic || title.slice(0, 40) || 'geral');
     const currentCount = topicCounts.get(topicKey) || 0;

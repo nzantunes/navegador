@@ -91,6 +91,7 @@ function runSearchQuorumRace(engineTasks, options = {}) {
 
   return new Promise((resolve) => {
     const collected = new Map();
+    const completed = new Set();
     let respondedWithHits = 0;
     let primaryRespondedWithHits = 0;
     let primaryRemaining = totalPrimaryTasks;
@@ -101,23 +102,28 @@ function runSearchQuorumRace(engineTasks, options = {}) {
 
     if (remaining === 0) return resolve(collected);
 
-    const finish = () => {
+    const finish = (isHardTimeout = false) => {
       if (settled) return;
       settled = true;
       if (graceTimer) clearTimeout(graceTimer);
       clearTimeout(hardTimer);
+      if (isHardTimeout) {
+        for (const task of tasksToRun) {
+          if (task && !task.skipHealth && !completed.has(task.name)) {
+            recordEngineFailure(task.name, 'quorum_timeout');
+          }
+        }
+      }
       resolve(collected);
     };
 
-    const hardTimer = setTimeout(finish, hardTimeoutMs);
-    if (hardTimer.unref) hardTimer.unref();
+    const hardTimer = setTimeout(() => finish(true), hardTimeoutMs);
 
     const maybeScheduleGrace = () => {
       if (graceTimer) return;
       const primaryMet = primaryRespondedWithHits >= requiredPrimary || primaryRemaining <= 0;
       if (primaryMet && respondedWithHits >= minEngines && totalItems >= minItems) {
-        graceTimer = setTimeout(finish, graceMs);
-        if (graceTimer.unref) graceTimer.unref();
+        graceTimer = setTimeout(() => finish(false), graceMs);
       }
     };
 
@@ -129,6 +135,7 @@ function runSearchQuorumRace(engineTasks, options = {}) {
         .then((items) => {
           const list = Array.isArray(items) ? items : [];
           const dt = Date.now() - t0;
+          completed.add(task.name);
           if (!task.skipHealth) recordEngineSuccess(task.name, dt, list.length);
           if (settled) {
             if (list.length > 0 && onLateBatch) {
@@ -145,19 +152,20 @@ function runSearchQuorumRace(engineTasks, options = {}) {
           remaining -= 1;
           if (!isAux) primaryRemaining -= 1;
           if (remaining <= 0) {
-            finish();
+            finish(false);
           } else {
             maybeScheduleGrace();
           }
         })
         .catch((err) => {
+          completed.add(task.name);
           if (!task.skipHealth) recordEngineFailure(task.name, err && err.message ? err.message : 'err');
           if (settled) return;
           collected.set(task.name, []);
           remaining -= 1;
           if (!isAux) primaryRemaining -= 1;
           if (remaining <= 0) {
-            finish();
+            finish(false);
           } else {
             maybeScheduleGrace();
           }
@@ -190,6 +198,8 @@ function cleanSearchTitle(rawTitle, host = '') {
   return t.slice(0, 140) || rawTitle;
 }
 
+const normSearchText = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
 function computeRrfAndCoverageScore(item, tokens, rawQuery, baseScoreFn) {
   const base = typeof baseScoreFn === 'function' ? Number(baseScoreFn(item, tokens, rawQuery) || 0) : 0;
   let score = base;
@@ -200,9 +210,8 @@ function computeRrfAndCoverageScore(item, tokens, rawQuery, baseScoreFn) {
 
   // Cobertura rigorosa de termos para consultas com 2+ palavras (impede resultados genéricos no topo!)
   if (Array.isArray(tokens) && tokens.length >= 2) {
-    const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    const titleN = norm(item.title || '');
-    const bodyN = `${titleN} ${norm(item.snippet || '')} ${norm(item.url || '')}`;
+    const titleN = normSearchText(item.title || '');
+    const bodyN = `${titleN} ${normSearchText(item.snippet || '')} ${normSearchText(item.url || '')}`;
     let matchedAll = 0;
     let matchedTitle = 0;
     for (const tk of tokens) {
@@ -224,6 +233,24 @@ function computeRrfAndCoverageScore(item, tokens, rawQuery, baseScoreFn) {
   }
 
   return score;
+}
+
+/**
+ * Ordena resultados por RRF + cobertura em O(N) avaliações de score (Schwartzian transform),
+ * evitando recalcular regexes e normalizações NFD O(N log N) vezes dentro do comparador do .sort().
+ */
+function sortByRrfAndCoverage(items, tokens, rawQuery, baseScoreFn) {
+  if (!Array.isArray(items) || items.length <= 1) return items;
+  const scored = items.map((item, idx) => ({
+    item,
+    idx,
+    score: computeRrfAndCoverageScore(item, tokens, rawQuery, baseScoreFn)
+  }));
+  scored.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+  for (let i = 0; i < scored.length; i++) {
+    items[i] = scored[i].item;
+  }
+  return items;
 }
 
 // =========================================================================
@@ -453,7 +480,15 @@ function editDistance(a, b) {
 
 function detectDidYouMean(query, relatedPhrases = []) {
   const q = String(query || '').trim();
-  if (q.length < 5 || !Array.isArray(relatedPhrases) || relatedPhrases.length === 0) return null;
+  if (q.length < 4) return null;
+  try {
+    const { correctQuerySpelling } = require('./search-utils');
+    if (typeof correctQuerySpelling === 'function') {
+      const res = correctQuerySpelling(q, Array.isArray(relatedPhrases) ? relatedPhrases : []);
+      if (res && res.corrected) return res.corrected;
+    }
+  } catch (e) {}
+  if (!Array.isArray(relatedPhrases) || relatedPhrases.length === 0) return null;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
   const qN = norm(q);
   const qWords = qN.split(' ');
@@ -500,14 +535,281 @@ function loadSearchFromL3Pplz() {
 
 function saveSearchToL3Pplz() {}
 
+function raceWithTimeout(promise, ms, fallback) {
+  let timer = null;
+  return Promise.race([
+    Promise.resolve(promise).catch(() => fallback),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms);
+    })
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+/**
+ * Cliente HTTP/2 + HTTP/1.1 sem cookies para buscas, com seguimento seguro de redirects,
+ * limite de bytes e proteção contra cancelamento prematuro no fechamento da sessão HTTP/2.
+ */
+function createBrowserHttpFetcher(deps = {}) {
+  const httpLib = deps.http || require('http');
+  const httpsLib = deps.https || require('https');
+  const decodeBuffer = typeof deps.decodeMaybeGzip === 'function'
+    ? deps.decodeMaybeGzip
+    : (buf) => (buf ? buf.toString('utf8') : '');
+  const getPrivacyAgent = typeof deps.getPrivacyOutboundAgent === 'function'
+    ? deps.getPrivacyOutboundAgent
+    : () => undefined;
+  const getWebHeaders = typeof deps.webSourceHeaders === 'function'
+    ? deps.webSourceHeaders
+    : () => ({});
+  const h2Headers = deps.browserH2Headers || {};
+  const openH2Session = typeof deps.openHttp2Session === 'function'
+    ? deps.openHttp2Session
+    : null;
+  const onSwallowed = typeof deps.swallowed === 'function' ? deps.swallowed : () => {};
+
+  function fetchHttpsText(options, body, timeoutMs = 9000, _hops = 0) {
+    const startedAt = Date.now();
+    const deadlineMs = Math.max(300, Number(timeoutMs) || 9000);
+    return new Promise((resolve) => {
+      let settled = false;
+      let hardTimer = null;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        if (hardTimer) clearTimeout(hardTimer);
+        resolve(val);
+      };
+
+      const lib = options.protocol === 'http:' ? httpLib : httpsLib;
+      const headers = Object.assign({ 'Accept-Encoding': 'gzip, deflate, br' }, options.headers || {});
+      delete headers.cookie;
+      delete headers.Cookie;
+
+      let req;
+      try {
+        req = lib.request({ ...options, headers }, (res) => {
+          if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+            res.resume();
+            if (_hops >= 4) return done('');
+            try {
+              const proto = options.protocol === 'http:' ? 'http' : 'https';
+              const portPart = options.port ? `:${options.port}` : '';
+              const next = new URL(res.headers.location, `${proto}://${options.hostname}${portPart}${options.path || '/'}`);
+              if (next.protocol !== 'http:' && next.protocol !== 'https:') return done('');
+              const nextHeaders = Object.assign({}, options.headers || {});
+              delete nextHeaders.cookie;
+              delete nextHeaders.Cookie;
+              delete nextHeaders.host;
+              delete nextHeaders.Host;
+              if (hardTimer) clearTimeout(hardTimer);
+              const remainingMs = deadlineMs - (Date.now() - startedAt);
+              if (remainingMs < 250) return done('');
+              settled = true;
+              fetchHttpsText({
+                hostname: next.hostname,
+                port: next.port || (next.protocol === options.protocol ? options.port : undefined),
+                path: next.pathname + next.search,
+                method: 'GET',
+                protocol: next.protocol,
+                agent: options.agent,
+                headers: nextHeaders,
+                maxBytes: options.maxBytes
+              }, null, remainingMs, _hops + 1).then(resolve, () => resolve(''));
+              return;
+            } catch (e) {
+              return done('');
+            }
+          }
+
+          const chunks = [];
+          let size = 0;
+          const limit = options.maxBytes || 700000;
+          res.on('data', (chunk) => {
+            if (settled) return;
+            if (size < limit) {
+              chunks.push(chunk);
+              size += chunk.length;
+            }
+            if (size >= limit) {
+              const text = decodeBuffer(Buffer.concat(chunks), res.headers['content-encoding'], res.headers['content-type']);
+              done(text);
+              try { req.destroy(); } catch (e) {}
+            }
+          });
+          res.on('end', () => {
+            done(decodeBuffer(Buffer.concat(chunks), res.headers['content-encoding'], res.headers['content-type']));
+          });
+          res.on('error', () => done(''));
+          res.on('aborted', () => done(''));
+          res.on('close', () => done(''));
+        });
+      } catch (e) {
+        return done('');
+      }
+
+      hardTimer = setTimeout(() => {
+        try { if (req) req.destroy(); } catch (e) {}
+        done('');
+      }, deadlineMs);
+      if (hardTimer.unref) hardTimer.unref();
+
+      req.setTimeout(deadlineMs, () => {
+        try { req.destroy(); } catch (e) {}
+        done('');
+      });
+      req.on('error', () => done(''));
+      if (body) req.write(body);
+      req.end();
+    });
+  }
+
+  async function fetchBrowserText(url, { headers = {}, useTor = true, timeoutMs = 9000, hops = 0, maxBytes = 1500000 } = {}) {
+    const startedAt = Date.now();
+    const totalBudgetMs = Math.max(300, Number(timeoutMs) || 9000);
+    const remainingBudgetMs = () => totalBudgetMs - (Date.now() - startedAt);
+
+    let target;
+    try {
+      target = new URL(url);
+    } catch (e) {
+      return '';
+    }
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return '';
+
+    const reqHeaders = Object.assign({}, headers);
+    delete reqHeaders.cookie;
+    delete reqHeaders.Cookie;
+
+    const viaHttp1 = (budgetMs = remainingBudgetMs()) => {
+      if (budgetMs < 250) return Promise.resolve('');
+      return fetchHttpsText({
+        protocol: target.protocol,
+        hostname: target.hostname,
+        port: target.port || undefined,
+        path: target.pathname + target.search,
+        method: 'GET',
+        agent: getPrivacyAgent(useTor, target.hostname),
+        headers: { ...getWebHeaders(), ...reqHeaders },
+        maxBytes
+      }, null, Math.max(300, budgetMs));
+    };
+
+    if (target.protocol !== 'https:' || !openH2Session) {
+      return viaHttp1(totalBudgetMs);
+    }
+
+    let session = null;
+    try {
+      session = await openH2Session(target, useTor, remainingBudgetMs());
+    } catch (e) {
+      return viaHttp1(remainingBudgetMs());
+    }
+    if (!session || session.__earlyError || session.destroyed || session.closed) {
+      try { if (session && !session.destroyed) session.destroy(); } catch (e) { onSwallowed(e, 'server:fetchBrowserText@early'); }
+      return viaHttp1(remainingBudgetMs());
+    }
+
+    const h2Remaining = remainingBudgetMs();
+    if (h2Remaining < 250) {
+      try { if (!session.closed && !session.destroyed) session.close(); } catch (e) {}
+      return '';
+    }
+
+    const outcome = await new Promise((resolve) => {
+      let settled = false;
+      let timer = null;
+      const done = (value) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(value);
+      };
+      timer = setTimeout(() => {
+        try { if (!session.destroyed) session.destroy(); } catch (e) {}
+        done({ text: '', redirect: '', timedOut: true });
+      }, Math.max(300, h2Remaining));
+      if (timer.unref) timer.unref();
+      session.on('error', () => done({ text: '', redirect: '' }));
+      session.on('close', () => done({ text: '', redirect: '' }));
+
+      let stream;
+      try {
+        stream = session.request({
+          ...h2Headers,
+          ...reqHeaders,
+          ':method': 'GET',
+          ':path': target.pathname + target.search,
+          ':authority': target.host,
+          ':scheme': 'https'
+        });
+      } catch (e) {
+        return done({ text: '', redirect: '' });
+      }
+
+      let status = 0;
+      let encoding = '';
+      let contentType = '';
+      let location = '';
+      let totalBytes = 0;
+      const chunks = [];
+      stream.on('response', (head) => {
+        status = Number(head[':status']) || 0;
+        encoding = head['content-encoding'] || '';
+        contentType = head['content-type'] || '';
+        location = head.location || '';
+      });
+      stream.on('data', (chunk) => {
+        if (settled) return;
+        if (totalBytes < maxBytes) {
+          chunks.push(chunk);
+          totalBytes += chunk.length;
+        }
+        if (totalBytes >= maxBytes) {
+          done({ text: decodeBuffer(Buffer.concat(chunks), encoding, contentType), redirect: '' });
+          try { if (!stream.closed && !stream.destroyed) stream.close(); } catch (e) {}
+        }
+      });
+      stream.on('error', () => done({ text: '', redirect: '' }));
+      stream.on('close', () => done({ text: '', redirect: '' }));
+      stream.on('end', () => {
+        if (status >= 300 && status < 400 && location && hops < 4) {
+          let next = '';
+          try { next = new URL(location, url).href; } catch (e) { onSwallowed(e, 'server:fetchBrowserText@2754'); }
+          done({ text: '', redirect: next });
+          return;
+        }
+        done({ text: decodeBuffer(Buffer.concat(chunks), encoding, contentType), redirect: '' });
+      });
+      stream.end();
+    });
+
+    try { if (!session.closed && !session.destroyed) session.close(); } catch (e) { onSwallowed(e, 'server:fetchBrowserText@2766'); }
+    if (outcome && outcome.redirect) {
+      const rem = remainingBudgetMs();
+      if (rem < 250) return '';
+      return fetchBrowserText(outcome.redirect, { headers: reqHeaders, useTor, timeoutMs: rem, hops: hops + 1, maxBytes });
+    }
+    if (outcome && outcome.text) return outcome.text;
+    if (outcome && outcome.timedOut) return '';
+    return viaHttp1(remainingBudgetMs());
+  }
+
+  return { fetchHttpsText, fetchBrowserText };
+}
+
 module.exports = {
   runSearchQuorumRace,
   getEngineHealthSummary,
   cleanSearchTitle,
   computeRrfAndCoverageScore,
+  sortByRrfAndCoverage,
   tryBuildInstantAnswer,
   detectDidYouMean,
   buildSemanticSearchKey,
   loadSearchFromL3Pplz,
-  saveSearchToL3Pplz
+  saveSearchToL3Pplz,
+  raceWithTimeout,
+  createBrowserHttpFetcher
 };

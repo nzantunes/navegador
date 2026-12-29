@@ -1,9 +1,9 @@
-const net = require('net');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const http = require('http');
+const { checkPortAvailability, attachDaemonChildHandlers, ensureDaemonRunning } = require('./security/socks-daemon-helper');
 
 class TorManager {
   constructor(options = {}) {
@@ -12,9 +12,16 @@ class TorManager {
     this.controlPort = options.controlPort || 9051;
     this.isConnected = false;
     this.startAttempted = false;
+    this.retryCooldownMs = Number.isFinite(options.retryCooldownMs) ? options.retryCooldownMs : 30000;
+    this.maxStartAttempts = options.maxAttempts || 40;
+    this.pollIntervalMs = options.intervalMs || 350;
     this.dataDir = options.dataDir || path.join(os.homedir(), '.papaleguas_tor');
     this.torrcPath = path.join(this.dataDir, 'torrc');
     this.child = null;
+    this._lastSpawnAt = 0;
+    this._ensurePromise = null;
+    this._spawnFailed = false;
+    this._childExited = false;
   }
 
   writeTorrc() {
@@ -53,27 +60,7 @@ class TorManager {
   }
 
   async checkPortAvailability(host, port) {
-    return new Promise((resolve) => {
-      const socket = new net.Socket();
-      socket.setTimeout(1200);
-
-      socket.on('connect', () => {
-        socket.destroy();
-        resolve(true);
-      });
-
-      socket.on('timeout', () => {
-        socket.destroy();
-        resolve(false);
-      });
-
-      socket.on('error', () => {
-        socket.destroy();
-        resolve(false);
-      });
-
-      socket.connect(port, host);
-    });
+    return checkPortAvailability(host, port, 1200);
   }
 
   async checkTorStatus() {
@@ -96,22 +83,21 @@ class TorManager {
       });
       if (child && child.unref) child.unref();
       this.child = child;
-    } catch (e) {}
+      attachDaemonChildHandlers(this, child);
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
   async ensureRunning() {
-    let status = await this.checkTorStatus();
-    if (status.connected) return status;
-    if (!this.startAttempted) {
-      this.startAttempted = true;
-      this.spawnDaemon();
-    }
-    for (let i = 0; i < 40; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 350));
-      status = await this.checkTorStatus();
-      if (status.connected) return status;
-    }
-    return status;
+    return ensureDaemonRunning(this, {
+      checkStatus: () => this.checkTorStatus(),
+      spawnDaemon: () => this.spawnDaemon(),
+      retryCooldownMs: this.retryCooldownMs,
+      maxAttempts: this.maxStartAttempts,
+      intervalMs: this.pollIntervalMs
+    });
   }
 
   warmup(agent) {

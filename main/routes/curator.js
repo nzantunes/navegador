@@ -18,6 +18,32 @@ function sendJsonCompressed(req, res, headers, payloadObj) {
   sendCompressed(req, res, 200, headers, JSON.stringify(payloadObj));
 }
 
+function setBoundedMapEntry(map, key, value, maxEntries) {
+  if (!map) return;
+  if (map.has(key)) map.delete(key);
+  while (map.size >= maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+  map.set(key, value);
+}
+
+function raceWithTimeout(promise, ms, fallbackValue = []) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer = null;
+    const done = (val) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(val);
+    };
+    timer = setTimeout(() => done(fallbackValue), ms);
+    Promise.resolve(promise).then(done, () => done(fallbackValue));
+  });
+}
+
 const COUNTRY_NAMES = {
   BR: 'Brasil', US: 'Estados Unidos', GB: 'Reino Unido', AR: 'Argentina',
   MX: 'México', PT: 'Portugal', ES: 'Espanha', FR: 'França', DE: 'Alemanha',
@@ -98,10 +124,57 @@ function extractVideoTopicKeywords(title, channel = '') {
   return unique;
 }
 
+const MAX_DEVICE_PROFILES = 600;
+const MAX_DEVICE_ALIASES = 600;
+
 let devicePrefsStore = {
   devices: {},
   aliases: {}
 };
+
+function isEmptyDeviceProfile(prof) {
+  if (!prof || typeof prof !== 'object') return true;
+  const likesLen = Array.isArray(prof.likes) ? prof.likes.length : 0;
+  const dislikesLen = Array.isArray(prof.dislikes) ? prof.dislikes.length : 0;
+  return likesLen === 0 && dislikesLen === 0;
+}
+
+function pruneDevicePrefsStore(maxProfiles = MAX_DEVICE_PROFILES) {
+  if (!devicePrefsStore.devices || typeof devicePrefsStore.devices !== 'object') {
+    devicePrefsStore.devices = {};
+  }
+  if (!devicePrefsStore.aliases || typeof devicePrefsStore.aliases !== 'object') {
+    devicePrefsStore.aliases = {};
+  }
+  const activeEntries = [];
+  for (const [k, prof] of Object.entries(devicePrefsStore.devices)) {
+    if (!k || k === 'dev_global_sync' || k === 'device_local_pc' || k.startsWith('ip_') || isEmptyDeviceProfile(prof)) {
+      delete devicePrefsStore.devices[k];
+      continue;
+    }
+    activeEntries.push([k, Number((prof && prof.updatedAt) || 0)]);
+  }
+  if (activeEntries.length > maxProfiles) {
+    activeEntries.sort((a, b) => a[1] - b[1]);
+    const toRemove = activeEntries.length - maxProfiles;
+    for (let i = 0; i < toRemove; i++) {
+      delete devicePrefsStore.devices[activeEntries[i][0]];
+    }
+  }
+  const aliasEntries = Object.entries(devicePrefsStore.aliases);
+  for (const [aliasK, aliasV] of aliasEntries) {
+    if (!aliasV || !devicePrefsStore.devices[aliasV]) {
+      delete devicePrefsStore.aliases[aliasK];
+    }
+  }
+  const remainingAliases = Object.keys(devicePrefsStore.aliases);
+  if (remainingAliases.length > MAX_DEVICE_ALIASES) {
+    const excess = remainingAliases.length - MAX_DEVICE_ALIASES;
+    for (let i = 0; i < excess; i++) {
+      delete devicePrefsStore.aliases[remainingAliases[i]];
+    }
+  }
+}
 
 function mergeProfilesInto(target, source) {
   if (!target || !source) return false;
@@ -152,8 +225,8 @@ function loadDevicePrefsStore() {
       if (parsed.devices && typeof parsed.devices === 'object') {
         for (const [k, prof] of Object.entries(parsed.devices)) {
           if (!prof || typeof prof !== 'object') continue;
-          // Ignora dispositivos globais legados para manter o isolamento absoluto por aparelho
-          if (k === 'dev_global_sync' || k === 'device_local_pc' || k.startsWith('ip_')) continue;
+          // Ignora dispositivos globais legados e perfis vazios para manter isolamento e baixo uso de RAM
+          if (k === 'dev_global_sync' || k === 'device_local_pc' || k.startsWith('ip_') || isEmptyDeviceProfile(prof)) continue;
           if (!devicePrefsStore.devices[k]) {
             devicePrefsStore.devices[k] = {
               likes: Array.isArray(prof.likes) ? prof.likes : [],
@@ -193,6 +266,7 @@ function loadDevicePrefsStore() {
       refreshListKws(prof.dislikes);
     }
   }
+  pruneDevicePrefsStore();
 }
 
 function writeAtomicJsonSync(dirPath, filePath, dataStr) {
@@ -221,136 +295,27 @@ function serializeDevicePrefsStore() {
   delete devicePrefsStore.global;
   delete devicePrefsStore.devices['dev_global_sync'];
   delete devicePrefsStore.devices['device_local_pc'];
+  pruneDevicePrefsStore();
   return JSON.stringify(devicePrefsStore, null, 2);
 }
 
-function saveDevicePrefsStoreSync() {
-  if (prefsSaveTimer) {
-    clearTimeout(prefsSaveTimer);
-    prefsSaveTimer = null;
-  }
-  try {
-    const serialized = serializeDevicePrefsStore();
-    writeAtomicJsonSync(PREFS_SAFE_DIR, PREFS_SAFE_FILE, serialized);
-    writeAtomicJsonSync(PREFS_BACKUP_DIR, PREFS_BACKUP_FILE, serialized);
-    writeAtomicJsonSync(PREFS_DIR, PREFS_FILE, serialized);
-  } catch (e) { swallowed(e, 'curator:saveDevicePrefsStoreSync@236'); }
+// Privacidade total: o servidor NÃO carrega nem grava perfis/preferências por dispositivo em disco ou RAM.
+function saveDevicePrefsStoreSync() {}
+
+async function flushDevicePrefsStoreAsync() {}
+
+function saveDevicePrefsStore() {}
+
+function resolveDeviceSignature() {
+  return { primaryKey: 'anon_ephemeral', candidateKeys: ['anon_ephemeral'] };
 }
 
-async function flushDevicePrefsStoreAsync() {
-  if (prefsSavingInProgress) {
-    prefsPendingResave = true;
-    return;
-  }
-  prefsSavingInProgress = true;
-  try {
-    const serialized = serializeDevicePrefsStore();
-    await Promise.all([
-      writeAtomicJsonAsync(PREFS_SAFE_DIR, PREFS_SAFE_FILE, serialized),
-      writeAtomicJsonAsync(PREFS_BACKUP_DIR, PREFS_BACKUP_FILE, serialized),
-      writeAtomicJsonAsync(PREFS_DIR, PREFS_FILE, serialized)
-    ]);
-  } catch (e) {
-    swallowed(e, 'curator:flushDevicePrefsStoreAsync@253');
-  } finally {
-    prefsSavingInProgress = false;
-    if (prefsPendingResave) {
-      prefsPendingResave = false;
-      saveDevicePrefsStore();
-    }
-  }
-}
-
-// Gravação assíncrona com debounce (350ms): elimina bloqueio síncrono do event loop sob múltiplos usuários
-function saveDevicePrefsStore() {
-  if (prefsSaveTimer) return;
-  prefsSaveTimer = setTimeout(() => {
-    prefsSaveTimer = null;
-    flushDevicePrefsStoreAsync();
-  }, 350);
-  if (prefsSaveTimer && typeof prefsSaveTimer.unref === 'function') {
-    prefsSaveTimer.unref();
-  }
-}
-
-loadDevicePrefsStore();
-try {
-  process.on('beforeExit', () => { if (prefsSaveTimer || prefsPendingResave) saveDevicePrefsStoreSync(); });
-  process.on('SIGINT', () => { if (prefsSaveTimer || prefsPendingResave) saveDevicePrefsStoreSync(); });
-} catch (e) {}
-
-function resolveDeviceSignature(req, reqUrl, body, ctx) {
-  let explicitDeviceId = String(
-    (body && body.deviceId) ||
-    (reqUrl && reqUrl.searchParams.get('deviceId')) ||
-    (req && req.headers && (req.headers['x-device-id'] || req.headers['x-client-id'])) ||
-    ''
-  ).trim().replace(/[^a-zA-Z0-9._:-]/g, '').slice(0, 96);
-
-  if ((!explicitDeviceId || explicitDeviceId === 'client_default' || explicitDeviceId === 'dev_global_sync') && req && req.headers && req.headers.cookie) {
-    const m = String(req.headers.cookie).match(/(?:^|;\s*)papaleguas_device_id=([^;]+)/);
-    if (m && m[1]) {
-      try {
-        const parsed = decodeURIComponent(m[1]).trim().replace(/[^a-zA-Z0-9._:-]/g, '').slice(0, 96);
-        if (parsed && parsed !== 'client_default' && parsed !== 'dev_global_sync') {
-          explicitDeviceId = parsed;
-        }
-      } catch (e) { swallowed(e, 'curator:resolveDeviceSignature@236'); }
-    }
-  }
-
-  if (explicitDeviceId === 'dev_global_sync' || explicitDeviceId === 'client_default') {
-    explicitDeviceId = '';
-  }
-
-  const devKey = explicitDeviceId
-    ? (explicitDeviceId.startsWith('dev_') ? explicitDeviceId : `dev_${explicitDeviceId}`)
-    : '';
-
-  // Se o aparelho envia seu identificador de dispositivo, ele é único e exclusivo deste aparelho
-  if (devKey) {
-    return { primaryKey: devKey, candidateKeys: [devKey] };
-  }
-
-  const deviceFp = String(
-    (body && body.deviceFp) ||
-    (reqUrl && reqUrl.searchParams.get('deviceFp')) ||
-    (req && req.headers && req.headers['x-device-fp']) ||
-    ''
-  ).trim().replace(/[^a-zA-Z0-9._:-]/g, '').slice(0, 80);
-
-  if (deviceFp) {
-    const hwKey = `dev_fp_${deviceFp.replace(/^fp_/, '')}`;
-    return { primaryKey: hwKey, candidateKeys: [hwKey] };
-  }
-
-  const clientIpParam = (reqUrl && reqUrl.searchParams.get('deviceIp')) || (body && body.deviceIp) || (req && req.headers && (req.headers['x-device-ip'] || req.headers['x-client-ip'])) || '';
-  const rawIp = (ctx && typeof ctx.extractRequestDeviceIp === 'function')
-    ? ctx.extractRequestDeviceIp(req, clientIpParam)
-    : String(clientIpParam || (req && req.socket && req.socket.remoteAddress) || 'local').replace(/^::ffff:/, '');
-  const cleanIp = String(rawIp || 'local').replace(/^::ffff:/, '').trim();
-
-  const ua = String((req && req.headers && req.headers['user-agent']) || 'browser')
-    .replace(/\s+/g, ' ')
-    .slice(0, 120);
-
-  const ipUaKey = 'ipua_' + Buffer.from(`${cleanIp}__${ua}`).toString('base64').replace(/[^a-zA-Z0-9]/g, '').slice(0, 48);
-  return { primaryKey: ipUaKey, candidateKeys: [ipUaKey] };
-}
-
-function getDeviceProfile(req, reqUrl, body, ctx) {
-  const { primaryKey, candidateKeys } = resolveDeviceSignature(req, reqUrl, body, ctx);
-  let profile = devicePrefsStore.devices[primaryKey];
-  if (!profile) {
-    profile = { likes: [], dislikes: [], updatedAt: Date.now() };
-    devicePrefsStore.devices[primaryKey] = profile;
-  }
-  if (!Array.isArray(profile.likes)) profile.likes = [];
-  if (!Array.isArray(profile.dislikes)) profile.dislikes = [];
-
-  // Cada dispositivo é 100% individual e estritamente isolado:
-  // NÃO herda, NÃO sincroniza e NÃO mescla curtidas de outros aparelhos ou perfil global!
-  return { key: primaryKey, candidateKeys, profile };
+function getDeviceProfile() {
+  return {
+    key: 'anon_ephemeral',
+    candidateKeys: ['anon_ephemeral'],
+    profile: { likes: [], dislikes: [], updatedAt: 0 }
+  };
 }
 
 function filterAndRankVideosForDevice(videos, profile, options = {}) {
@@ -701,74 +666,24 @@ async function handle(req, res, ctx) {
   }
 
   // -----------------------------------------------------------------------
-  // 0. PREFERÊNCIAS E JOINHA (CURTIR / DESCURTIR) POR DISPOSITIVO
+  // 0. PREFERÊNCIAS E JOINHA (CURTIR / DESCURTIR) — PRIVACIDADE TOTAL (ZERO ARMAZENAMENTO NO SERVIDOR)
   // -----------------------------------------------------------------------
   if (pathname === '/api/video-preferences') {
-    const { key, profile } = getDeviceProfile(req, reqUrl, body, ctx);
-    // Permite sincronizar curtidas/descurtidas salvas localmente no navegador do dispositivo
-    if (req.method === 'POST' && body) {
-      let changed = false;
-      if (Array.isArray(body.likes)) {
-        for (const lk of body.likes.slice(0, 60)) {
-          if (!lk || !lk.id) continue;
-          if (!profile.likes.some((x) => x.id === lk.id) && !profile.dislikes.some((x) => x.id === lk.id)) {
-            profile.likes.push({
-              id: String(lk.id).trim(),
-              title: String(lk.title || '').trim(),
-              channel: String(lk.channel || '').trim(),
-              thumbnail: String(lk.thumbnail || '').trim(),
-              duration: String(lk.duration || '').trim(),
-              views: String(lk.views || '').trim(),
-              publishedAt: String(lk.publishedAt || '').trim(),
-              category: String(lk.category || '').trim(),
-              keywords: Array.isArray(lk.keywords) && lk.keywords.length
-                ? lk.keywords
-                : extractVideoTopicKeywords(lk.title, lk.channel),
-              likedAt: lk.likedAt || Date.now()
-            });
-            changed = true;
-          }
-        }
-      }
-      if (Array.isArray(body.dislikes)) {
-        for (const dk of body.dislikes.slice(0, 100)) {
-          if (!dk || !dk.id) continue;
-          if (!profile.dislikes.some((x) => x.id === dk.id)) {
-            profile.dislikes.push({
-              id: String(dk.id).trim(),
-              title: String(dk.title || '').trim(),
-              channel: String(dk.channel || '').trim(),
-              keywords: Array.isArray(dk.keywords) && dk.keywords.length
-                ? dk.keywords
-                : extractVideoTopicKeywords(dk.title, dk.channel),
-              dislikedAt: dk.dislikedAt || Date.now()
-            });
-            changed = true;
-          }
-        }
-      }
-      if (changed) {
-        profile.updatedAt = Date.now();
-        saveDevicePrefsStore();
-      }
-    }
-    // Pré-aquece em background as recomendações das curtidas assim que o dispositivo sincroniza preferências
-    if (profile.likes && profile.likes.length > 0) {
-      fetchDeviceLikedRecommendations(profile, 'BR', '', ctx, 20).catch(() => {});
-    }
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private', 'Referrer-Policy': 'no-referrer' });
     res.end(JSON.stringify({
       success: true,
-      deviceKey: key,
-      likes: profile.likes.slice(0, 100),
-      dislikes: profile.dislikes.slice(0, 150)
+      deviceKey: 'anon_ephemeral',
+      likes: Array.isArray(body && body.likes) ? body.likes.slice(0, 100) : [],
+      dislikes: Array.isArray(body && body.dislikes) ? body.dislikes.slice(0, 150) : []
     }));
     return true;
   }
 
   if (pathname === '/api/video-feedback' && req.method === 'POST') {
-    const { key, candidateKeys, profile } = getDeviceProfile(req, reqUrl, body, ctx);
     const action = String(body.action || '').toLowerCase().trim();
+    const { key, candidateKeys, profile } = getDeviceProfile(req, reqUrl, body, ctx, {
+      createIfMissing: action === 'like' || action === 'dislike'
+    });
     const video = body.video || {};
     const videoId = String(video.id || body.videoId || '').trim();
     if (!videoId) {
@@ -850,7 +765,11 @@ async function handle(req, res, ctx) {
       profile.updatedAt = Date.now();
       saveDevicePrefsStore();
     } else {
-      profile.updatedAt = Date.now();
+      if (isEmptyDeviceProfile(profile)) {
+        delete devicePrefsStore.devices[key];
+      } else {
+        profile.updatedAt = Date.now();
+      }
       saveDevicePrefsStore();
     }
 
@@ -902,10 +821,11 @@ async function handle(req, res, ctx) {
       return true;
     }
 
-    const relatedVideos = await Promise.race([
-      fetchDeviceLikedRecommendations(profile, countryCode, clientIp, ctx, 24, pageParam, forceRefresh, clientExcludeIds).catch(() => []),
-      new Promise((resolve) => setTimeout(() => resolve([]), 8500))
-    ]);
+    const relatedVideos = await raceWithTimeout(
+      fetchDeviceLikedRecommendations(profile, countryCode, clientIp, ctx, 24, pageParam, forceRefresh, clientExcludeIds),
+      8500,
+      []
+    );
     sendJsonCompressed(req, res, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, {
       success: true,
       deviceKey: key,
@@ -965,10 +885,11 @@ async function handle(req, res, ctx) {
       // Já resolvido pelo feed inicial ou escolha manual: 0ms sem bloquear em GeoIP remoto durante o scroll!
       countryCode = clientCountryParam;
     } else {
-      countryCode = await Promise.race([
-        ctx.getClientCountryCode(req, clientIp, false).catch(() => 'BR'),
-        new Promise((resolve) => setTimeout(() => resolve('BR'), 650))
-      ]);
+      countryCode = await raceWithTimeout(
+        ctx.getClientCountryCode(req, clientIp, false),
+        650,
+        'BR'
+      );
     }
 
     // Se o usuário estiver na aba "curtidos" (sem vídeo ativo no player):
@@ -993,10 +914,11 @@ async function handle(req, res, ctx) {
         });
         return true;
       }
-      const likedItems = await Promise.race([
-        fetchDeviceLikedRecommendations(profile, countryCode, clientIp, ctx, 24, page, false, excludeTitles).catch(() => []),
-        new Promise((resolve) => setTimeout(() => resolve([]), 8500))
-      ]);
+      const likedItems = await raceWithTimeout(
+        fetchDeviceLikedRecommendations(profile, countryCode, clientIp, ctx, 24, page, false, excludeTitles),
+        8500,
+        []
+      );
       sendCuratorJson({
         success: true,
         countryCode,
@@ -1328,19 +1250,10 @@ async function handle(req, res, ctx) {
     const scrollBatchCache = global.__plScrollBatchCache;
     const scrollBatchInFlight = global.__plScrollBatchInFlight;
     const SCROLL_BATCH_TTL_MS = 2 * 60 * 1000;
-    const raceScrollTimeout = (promise, ms, fallback = []) => new Promise((resolve) => {
-      let settled = false;
-      const done = (v) => { if (!settled) { settled = true; clearTimeout(t); resolve(v); } };
-      const t = setTimeout(() => done(fallback), ms);
-      Promise.resolve(promise).then(done, () => done(fallback));
-    });
+    const raceScrollTimeout = raceWithTimeout;
     const saveScrollBatchCache = (key, items) => {
       if (!Array.isArray(items) || items.length === 0) return;
-      if (scrollBatchCache.size > 120) {
-        const oldest = scrollBatchCache.keys().next().value;
-        if (oldest) scrollBatchCache.delete(oldest);
-      }
-      scrollBatchCache.set(key, { ts: Date.now(), items });
+      setBoundedMapEntry(scrollBatchCache, key, { ts: Date.now(), items }, 120);
     };
     const buildNewsScrollBatch = async (targetPage) => {
       const cacheKey = `news:${countryCode}:${reqTimeFilter}:${targetPage}`;
@@ -1435,9 +1348,10 @@ async function handle(req, res, ctx) {
       }
 
       // Pré-aquece a próxima página em segundo plano para o próximo scroll ser instantâneo (< 5ms)
-      setTimeout(() => {
+      const prewarmTimer = setTimeout(() => {
         buildNewsScrollBatch(safePage + 1).catch(() => {});
       }, 120);
+      if (prewarmTimer && prewarmTimer.unref) prewarmTimer.unref();
 
       sendCuratorJson({
         success: true,
@@ -1471,6 +1385,7 @@ async function handle(req, res, ctx) {
     // Scroll infinito para qualquer categoria/tema (financeiro, criptomoedas, esportes, etc.) com cache + pré-aquecimento
     const isThemeScroll = !isLikedTab && !currentVideoId && !currentTitle && currentQuery;
     if (isThemeScroll) {
+      const scrollDeadline = Date.now() + 6800;
       const excludeLow = new Set(excludeTitles.map((x) => String(x || '').toLowerCase()));
       const safePage = Math.max(1, page);
       const hl = ctx.getHlForCountry(countryCode);
@@ -1518,9 +1433,9 @@ async function handle(req, res, ctx) {
                 timeFilter: effectiveTimeFilter,
                 searchMode: rotated.searchMode,
                 country: countryCode,
-                timeoutMs: 2400
+                timeoutMs: 2600
               }).catch(() => ({ videos: [] })),
-              2500,
+              2800,
               { videos: [] }
             );
             if (contRes && Array.isArray(contRes.videos) && contRes.videos.length > 0) {
@@ -1531,24 +1446,31 @@ async function handle(req, res, ctx) {
           // 2. Fallback / complemento fiel ao tema pesquisado se a continuação nativa trouxe poucos vídeos
           if (batch.length < 10) {
             const results = await Promise.all(searchTerms.map((term) =>
-              raceScrollTimeout(ctx.searchYoutubeVideos(term, hl, sortScrollRecent, effectiveTimeFilter, false, rotated.searchMode, countryCode, clientIp).catch(() => []), 2200, [])
+              raceScrollTimeout(ctx.searchYoutubeVideos(term, hl, sortScrollRecent, effectiveTimeFilter, false, rotated.searchMode, countryCode, clientIp).catch(() => []), 3200, [])
             ));
             for (const list of results) pushBatch(list);
           }
-          if (batch.length < 8) {
-            const extraList = await raceScrollTimeout(ctx.searchYoutubeVideos(currentQuery, hl, false, '', false, rotated.searchMode, countryCode, clientIp).catch(() => []), 1800, []);
+          if (batch.length < 6 && typeof ctx.fetchBingVideosFallback === 'function' && Date.now() < scrollDeadline - 1000) {
+            const bingList = await raceScrollTimeout(
+              ctx.fetchBingVideosFallback(currentQuery, Math.max(0, targetPage - 1), false).catch(() => []),
+              2200,
+              []
+            );
+            pushBatch(bingList);
+          }
+          const hasRawQueryInTerms = searchTerms.some((t) => String(t || '').trim().toLowerCase() === normThemeKey);
+          if (batch.length < 8 && !hasRawQueryInTerms && Date.now() < scrollDeadline - 1200) {
+            const extraList = await raceScrollTimeout(ctx.searchYoutubeVideos(currentQuery, hl, false, '', false, rotated.searchMode, countryCode, clientIp).catch(() => []), 1600, []);
             pushBatch(extraList);
           }
           if (isCustomThemeScroll && typeof ctx.keepThemeVideos === 'function') {
             const strictMatched = ctx.keepThemeVideos(batch, currentQuery, { strict: true });
-            if (strictMatched.length > 0) batch = strictMatched;
+            batch = strictMatched.length >= 6
+              ? strictMatched
+              : ctx.keepThemeVideos(batch, currentQuery, { strict: false });
           }
           if (batch.length > 0) {
-            if (scrollBatchCache.size > 120) {
-              const oldest = scrollBatchCache.keys().next().value;
-              if (oldest) scrollBatchCache.delete(oldest);
-            }
-            scrollBatchCache.set(cacheKey, { ts: Date.now(), items: batch, isCustom: isCustomThemeScroll });
+            setBoundedMapEntry(scrollBatchCache, cacheKey, { ts: Date.now(), items: batch, isCustom: isCustomThemeScroll }, 120);
           }
           return { items: batch, isCustomThemeScroll };
         })();
@@ -1562,8 +1484,9 @@ async function handle(req, res, ctx) {
       let fresh = ((batchRes && batchRes.items) || []).filter((v) => v && v.id && !excludeLow.has(String(v.id).toLowerCase()));
 
       let nextPrewarmPage = safePage + 1;
-      if (fresh.length < 8) {
-        const nextRes = await raceScrollTimeout(buildThemeScrollBatch(safePage + 1), 2200, { items: [] });
+      if (fresh.length < 8 && Date.now() < scrollDeadline - 1200) {
+        const nextBudget = Math.min(2000, Math.max(900, scrollDeadline - Date.now()));
+        const nextRes = await raceScrollTimeout(buildThemeScrollBatch(safePage + 1), nextBudget, { items: [] });
         nextPrewarmPage = safePage + 2;
         const seenNow = new Set([...excludeLow, ...fresh.map((v) => String(v.id).toLowerCase())]);
         for (const v of (nextRes && nextRes.items) || []) {
@@ -1577,7 +1500,8 @@ async function handle(req, res, ctx) {
 
       // Resgate garantido: se ainda houver menos de 8 inéditos (ex.: usuário passou de 100+ vídeos ou cache repetido),
       // rotaciona sub-cadeias temáticas do próprio assunto pesquisado (incluindo paginação nativa da variação!) para NUNCA secar!
-      if (fresh.length < 8) {
+      if (fresh.length < 8 && Date.now() < scrollDeadline - 900) {
+        const rescueBudget = Math.min(2200, Math.max(900, scrollDeadline - Date.now()));
         const seenNow = new Set([...excludeLow, ...fresh.map((v) => String(v.id).toLowerCase())]);
         const depthStep = safePage + Math.floor(excludeLow.size / 14);
         const isPtRescue = countryCode === 'BR' || countryCode === 'PT';
@@ -1605,13 +1529,17 @@ async function handle(req, res, ctx) {
               if (cont && Array.isArray(cont.videos) && cont.videos.length > 0) list = cont.videos;
             }
             return list || [];
-          })(), 2600, [])
+          })(), rescueBudget, [])
         );
         const rescueLists = await Promise.all(rescueJobs);
         for (const rawList of rescueLists) {
-          const filteredList = (isCustomThemeScroll && typeof ctx.keepThemeVideos === 'function')
-            ? ctx.keepThemeVideos(rawList || [], currentQuery, { strict: true })
-            : (rawList || []);
+          let filteredList = rawList || [];
+          if (isCustomThemeScroll && typeof ctx.keepThemeVideos === 'function') {
+            const strictRescue = ctx.keepThemeVideos(rawList || [], currentQuery, { strict: true });
+            filteredList = strictRescue.length >= 4
+              ? strictRescue
+              : ctx.keepThemeVideos(rawList || [], currentQuery, { strict: false });
+          }
           for (const v of filteredList) {
             if (!v || !v.id) continue;
             const idLow = String(v.id).toLowerCase();
@@ -1823,17 +1751,7 @@ async function handle(req, res, ctx) {
     const country = (reqUrl.searchParams.get('country') || 'BR').toUpperCase();
     const hl = country === 'BR' ? 'pt-BR' : (country === 'PT' ? 'pt-PT' : 'en');
 
-    if (!global.__plYtSuggestCache) {
-      global.__plYtSuggestCache = new Map();
-    }
-    const cacheKey = `${country}:${q.toLowerCase()}`;
-    const cached = global.__plYtSuggestCache.get(cacheKey);
-    if (cached && Date.now() - cached.ts < 5 * 60 * 1000) {
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=300' });
-      res.end(JSON.stringify({ success: true, q, suggestions: cached.suggestions }));
-      return true;
-    }
-
+    // Privacidade total: autocomplete 100% efêmero (NUNCA armazena termos digitados em cache)
     try {
       const suggestUrl = `https://suggestqueries.google.com/complete/search?client=firefox&hl=${encodeURIComponent(hl)}&gl=${encodeURIComponent(country)}&ds=yt&q=${encodeURIComponent(q)}`;
       const suggestRes = await fetch(suggestUrl, {
@@ -1869,16 +1787,10 @@ async function handle(req, res, ctx) {
           .map((x) => x.s);
       }
 
-      if (global.__plYtSuggestCache.size > 200) {
-        const firstKey = global.__plYtSuggestCache.keys().next().value;
-        if (firstKey) global.__plYtSuggestCache.delete(firstKey);
-      }
-      global.__plYtSuggestCache.set(cacheKey, { ts: Date.now(), suggestions });
-
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=300' });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private', 'Referrer-Policy': 'no-referrer' });
       res.end(JSON.stringify({ success: true, q, suggestions }));
     } catch (e) {
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private' });
       res.end(JSON.stringify({ success: true, q, suggestions: [] }));
     }
     return true;
@@ -1906,10 +1818,11 @@ async function handle(req, res, ctx) {
       countryCode = clientCountryParam.toUpperCase();
     } else {
       // O país é determinado pelo IP da conexão atual, com teto rígido para nunca travar o feed
-      countryCode = await Promise.race([
-        ctx.getClientCountryCode(req, clientIp, false).catch(() => 'BR'),
-        new Promise((resolve) => setTimeout(() => resolve('BR'), 450))
-      ]);
+      countryCode = await raceWithTimeout(
+        ctx.getClientCountryCode(req, clientIp, false),
+        450,
+        'BR'
+      );
     }
 
     const hl = ctx.getHlForCountry(countryCode);
@@ -1960,14 +1873,9 @@ async function handle(req, res, ctx) {
     }
 
     const forceCustom = reqUrl.searchParams.get('custom') === '1' || (qParam && qParam.trim().split(/\s+/).length > 2);
-    // Dispara em paralelo recomendações baseadas nas curtidas deste dispositivo apenas no feed geral (não em busca personalizada)
+    // Só dispara recomendações de curtidas em miss de cache para não gastar buscas do YouTube à toa em cache hit
     const shouldIncludeLiked = !forceCustom && profile && Array.isArray(profile.likes) && profile.likes.length > 0 && reqUrl.searchParams.get('includeLiked') !== '0';
-    const likedRecommendationsPromise = shouldIncludeLiked
-      ? Promise.race([
-          fetchDeviceLikedRecommendations(profile, countryCode, effectiveClientIp, ctx, 8).catch(() => []),
-          new Promise((resolve) => setTimeout(() => resolve([]), 450))
-        ])
-      : Promise.resolve([]);
+    let likedRecommendationsPromise = Promise.resolve([]);
     const pageParam = parseInt(reqUrl.searchParams.get('page') || '1', 10);
     const isForceRefresh = reqUrl.searchParams.get('refresh') === '1';
     if (!global.__plFeedRefreshCounter) global.__plFeedRefreshCounter = new Map();
@@ -1981,8 +1889,8 @@ async function handle(req, res, ctx) {
     const prevSeq = global.__plFeedRefreshCounter.get(serverSeqKey) || 0;
     const reqRseq = parseInt(reqUrl.searchParams.get('rseq') || '0', 10) || 0;
     const refreshSeq = isForceRefresh ? (reqRseq > 0 ? reqRseq : (prevSeq + 1)) : prevSeq;
-    if (isForceRefresh) {
-      global.__plFeedRefreshCounter.set(serverSeqKey, refreshSeq);
+    if (isForceRefresh && !forceCustom) {
+      setBoundedMapEntry(global.__plFeedRefreshCounter, serverSeqKey, refreshSeq, 300);
       const lastIds = global.__plLastServedFeedIds.get(serverSeqKey);
       if (Array.isArray(lastIds)) lastIds.forEach((id) => excludeSet.add(id));
     }
@@ -2064,12 +1972,7 @@ async function handle(req, res, ctx) {
     const searchFreshTrendVideos = async (trendItem, mode = 'news') => {
       const effectiveMode = mode === 'trending' ? 'news' : mode;
       // Cada tópico do Google Trends tem tempo limite curto para nunca travar o feed inteiro
-      const withDeadline = (p, ms) => new Promise((resolve) => {
-        let settled = false;
-        const done = (val) => { if (!settled) { settled = true; clearTimeout(t); resolve(val); } };
-        const t = setTimeout(() => done([]), ms);
-        Promise.resolve(p).then((val) => done(val), () => done([]));
-      });
+      const withDeadline = (p, ms) => raceWithTimeout(p, ms, []);
       let resList = await withDeadline(ctx.searchYoutubeVideos(trendItem.title, hl, true, 'hour', useTor, effectiveMode, countryCode, effectiveClientIp).catch(() => []), 2600);
       resList = (resList || []).filter((v) => !checkOldVideo(v, 7));
       if (resList.length === 0) {
@@ -2092,12 +1995,7 @@ async function handle(req, res, ctx) {
       let freshVideos = [];
       const feedWait = useTor ? 12000 : 3000;
       const extraWait = useTor ? 6000 : 1800;
-      const withTimeLimit = (p, ms, fallbackVal = []) => new Promise((resolve) => {
-        let settled = false;
-        const done = (val) => { if (!settled) { settled = true; clearTimeout(t); resolve(val); } };
-        const t = setTimeout(() => done(fallbackVal), ms);
-        Promise.resolve(p).then((val) => done(val), () => done(fallbackVal));
-      });
+      const withTimeLimit = raceWithTimeout;
       try {
         const isNewsTheme = !isCustomQuery && typeof ctx.isNewsYoutubeCategory === 'function' && ctx.isNewsYoutubeCategory(qParam || 'noticias') && typeof ctx.fetchMixedNewsVideos === 'function';
         if (isNewsTheme) {
@@ -2257,10 +2155,11 @@ async function handle(req, res, ctx) {
           if (freshVideos.length >= 10 || !hasBudget(700)) break;
           const widerParam = wider === 'none' ? '' : wider;
           const stepWait = Math.max(600, Math.min(extraWait, feedBudgetMs - (Date.now() - feedStartTs)));
-          const extra = await Promise.race([
-            ctx.searchYoutubeVideos(dynamicQuery, hl, !isStrictCustomTopic && wider !== 'none', widerParam, useTor, searchMode, countryCode, effectiveClientIp).catch(() => []),
-            new Promise((resolve) => setTimeout(() => resolve([]), stepWait))
-          ]);
+          const extra = await raceWithTimeout(
+            ctx.searchYoutubeVideos(dynamicQuery, hl, !isStrictCustomTopic && wider !== 'none', widerParam, useTor, searchMode, countryCode, effectiveClientIp),
+            stepWait,
+            []
+          );
           const filteredExtra = countryRelevanceFilter(extra || [], countryCode).filter((v) => isStrictCustomTopic || wider === 'none' || !checkOldVideo(v, 30));
           for (const v of filteredExtra) {
             if (v && v.id && !seenIds.has(v.id)) {
@@ -2278,10 +2177,11 @@ async function handle(req, res, ctx) {
         const countryKeyword = countryCode === 'BR' ? 'brasil' : (countryCode === 'PT' ? 'portugal' : (COUNTRY_NAMES[countryCode] || countryCode));
         const fallbackQuery = isStrictCustomTopic ? String(qParam || dynamicQuery).trim() : `${qParam || 'noticias'} ${countryKeyword}`;
         const stepWait = Math.max(600, Math.min(extraWait, feedBudgetMs - (Date.now() - feedStartTs)));
-        const fallback = await Promise.race([
-          ctx.searchYoutubeVideos(fallbackQuery, hl, !isStrictCustomTopic, isStrictCustomTopic ? '' : 'week', useTor, searchMode, countryCode, effectiveClientIp).catch(() => []),
-          new Promise((resolve) => setTimeout(() => resolve([]), stepWait))
-        ]);
+        const fallback = await raceWithTimeout(
+          ctx.searchYoutubeVideos(fallbackQuery, hl, !isStrictCustomTopic, isStrictCustomTopic ? '' : 'week', useTor, searchMode, countryCode, effectiveClientIp),
+          stepWait,
+          []
+        );
         const filteredFallback = countryRelevanceFilter(fallback || [], countryCode).filter((v) => isStrictCustomTopic || !checkOldVideo(v, 30));
         for (const f of filteredFallback) {
           if (f && f.id && !seenIds.has(f.id)) {
@@ -2299,12 +2199,9 @@ async function handle(req, res, ctx) {
         }
       }
 
-      if (Array.isArray(freshVideos) && freshVideos.length > 0) {
-        if (recentFeedFastCache.size > 150) {
-          const firstK = recentFeedFastCache.keys().next().value;
-          if (firstK) recentFeedFastCache.delete(firstK);
-        }
-        recentFeedFastCache.set(fastCacheKey, { ts: Date.now(), videos: freshVideos });
+      const isPrivateUserSearch = Boolean(isCustomQuery || forceCustom);
+      if (!isPrivateUserSearch && Array.isArray(freshVideos) && freshVideos.length > 0) {
+        setBoundedMapEntry(recentFeedFastCache, fastCacheKey, { ts: Date.now(), videos: freshVideos }, 150);
       }
       return freshVideos || [];
     };
@@ -2330,7 +2227,8 @@ async function handle(req, res, ctx) {
     let videos = [];
     const FAST_FEED_FRESH_MS = (timeFilter === 'hour') ? (90 * 1000) : (3 * 60 * 1000);
     const FAST_FEED_MAX_STALE_MS = (timeFilter === 'hour') ? (4 * 60 * 1000) : (8 * 60 * 1000);
-    const cachedFeed = !isForceRefresh ? recentFeedFastCache.get(fastCacheKey) : null;
+    const isPrivateCustomQuery = Boolean(isCustomQuery || forceCustom);
+    const cachedFeed = (!isForceRefresh && !isPrivateCustomQuery) ? recentFeedFastCache.get(fastCacheKey) : null;
     const cachedAgeMs = cachedFeed ? (Date.now() - (cachedFeed.ts || 0)) : Infinity;
     let cachedOverlapRatio = 0;
     if (cachedFeed && Array.isArray(cachedFeed.videos) && cachedFeed.videos.length > 0 && excludeSet.size > 0) {
@@ -2351,14 +2249,18 @@ async function handle(req, res, ctx) {
         getOrStartFreshFeed().catch(() => {});
       }
     } else {
+      if (shouldIncludeLiked) {
+        likedRecommendationsPromise = raceWithTimeout(
+          fetchDeviceLikedRecommendations(profile, countryCode, effectiveClientIp, ctx, 8),
+          450,
+          []
+        );
+      }
       const freshPromise = getOrStartFreshFeed();
       const hasStale = staleFeedBeforeRefresh && Array.isArray(staleFeedBeforeRefresh.videos) && staleFeedBeforeRefresh.videos.length > 0;
       if (hasStale) {
         // Atualização forçada: espera no máximo ~7s; se passar disso, devolve o feed anterior embaralhado
-        const raced = await Promise.race([
-          freshPromise.catch(() => []),
-          new Promise((resolve) => setTimeout(() => resolve(null), 7000))
-        ]);
+        const raced = await raceWithTimeout(freshPromise, 7000, null);
         if (Array.isArray(raced) && raced.length > 0) {
           videos = raced;
         } else {
@@ -2413,14 +2315,10 @@ async function handle(req, res, ctx) {
       }
     }
 
-    if (Array.isArray(videos) && videos.length > 0) {
-      if (global.__plLastServedFeedIds.size > 300) {
-        const firstK = global.__plLastServedFeedIds.keys().next().value;
-        if (firstK) global.__plLastServedFeedIds.delete(firstK);
-      }
+    if (!isPrivateCustomQuery && Array.isArray(videos) && videos.length > 0) {
       const prevList = global.__plLastServedFeedIds.get(serverSeqKey) || [];
       const nextIds = [...videos.slice(0, 20).map((v) => v && v.id).filter(Boolean), ...prevList].slice(0, 60);
-      global.__plLastServedFeedIds.set(serverSeqKey, Array.from(new Set(nextIds)));
+      setBoundedMapEntry(global.__plLastServedFeedIds, serverSeqKey, Array.from(new Set(nextIds)), 300);
     }
     const likedRelatedVideos = canServeFastCache
       ? []
@@ -2432,10 +2330,11 @@ async function handle(req, res, ctx) {
         // Nunca bloqueia um cache hit esperando Google Trends: aquece em background para a próxima requisição
         ctx.fetchGoogleTrends(countryCode, false).catch(() => {});
       } else if ((Date.now() - reqStartTs) < 2600) {
-        countryGoogleTrends = await Promise.race([
-          ctx.fetchGoogleTrends(countryCode, false).catch(() => []),
-          new Promise((resolve) => setTimeout(() => resolve([]), 550))
-        ]);
+        countryGoogleTrends = await raceWithTimeout(
+          ctx.fetchGoogleTrends(countryCode, false),
+          550,
+          []
+        );
       } else {
         ctx.fetchGoogleTrends(countryCode, false).catch(() => {});
       }
@@ -2452,13 +2351,16 @@ async function handle(req, res, ctx) {
       ctx.prewarmVideoStreams(videos, langShort, 2);
     }
 
-    // Pré-aquece a página 2 do scroll infinito em segundo plano logo após entregar a página 1
-    if (pageParam <= 1 && Array.isArray(videos) && videos.length > 0) {
+    // Pré-aquece a página 2 do scroll infinito apenas para abas públicas (nunca guarda termo pesquisado pelo usuário)
+    if (!isPrivateCustomQuery && pageParam <= 1 && Array.isArray(videos) && videos.length > 0) {
       const prewarmQ = String(qParam || 'noticias').trim().toLowerCase();
       const prewarmIsNews = !isCustomQuery && typeof ctx.isNewsYoutubeCategory === 'function' && ctx.isNewsYoutubeCategory(prewarmQ);
-      setTimeout(() => {
+      const prewarmTimer = setTimeout(() => {
         try {
           if (!global.__plScrollBatchCache) global.__plScrollBatchCache = new Map();
+          const savePrewarm = (k, items, extra = {}) => {
+            setBoundedMapEntry(global.__plScrollBatchCache, k, { ts: Date.now(), items, ...extra }, 120);
+          };
           const key = prewarmIsNews
             ? `news:${countryCode}:${timeFilter}:2`
             : `theme:${countryCode}:${prewarmQ}:${timeFilter}:2`;
@@ -2468,7 +2370,7 @@ async function handle(req, res, ctx) {
             ctx.fetchMixedNewsVideos({ timeFilter, country: countryCode, clientIp: effectiveClientIp, page: 2, timeoutMs: 2200 })
               .then((list) => {
                 if (Array.isArray(list) && list.length >= 6) {
-                  global.__plScrollBatchCache.set(key, { ts: Date.now(), items: list });
+                  savePrewarm(key, list);
                 }
               }).catch(() => {});
           } else if (typeof ctx.searchYoutubeContinuationPage === 'function') {
@@ -2484,17 +2386,19 @@ async function handle(req, res, ctx) {
             }).then((contRes) => {
               const items = (contRes && Array.isArray(contRes.videos)) ? contRes.videos : [];
               if (items.length >= 6) {
-                global.__plScrollBatchCache.set(key, { ts: Date.now(), items, isCustom: Boolean(isCustomQuery || forceCustom) });
+                savePrewarm(key, items, { isCustom: Boolean(isCustomQuery || forceCustom) });
               }
             }).catch(() => {});
           }
         } catch (e) {}
       }, 150);
+      if (prewarmTimer && prewarmTimer.unref) prewarmTimer.unref();
     }
 
     sendJsonCompressed(req, res, {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+      'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate, private',
+      'Referrer-Policy': 'no-referrer',
       'Pragma': 'no-cache',
       'Expires': '0'
     }, {
@@ -2502,7 +2406,6 @@ async function handle(req, res, ctx) {
       countryCode,
       countryName: COUNTRY_NAMES[countryCode] || countryCode,
       countryFlag: COUNTRY_FLAGS[countryCode] || '🌍',
-      clientIp: effectiveClientIp,
       query: headingQuery,
       likedCount: (profile && Array.isArray(profile.likes)) ? profile.likes.length : 0,
       likedRelatedVideos: (likedRelatedVideos || []).slice(0, 10),
@@ -2518,5 +2421,9 @@ async function handle(req, res, ctx) {
 module.exports = {
   handle,
   COUNTRY_NAMES,
-  COUNTRY_FLAGS
+  COUNTRY_FLAGS,
+  getDevicePrefsStats: () => ({
+    devices: Object.keys(devicePrefsStore.devices).length,
+    aliases: Object.keys(devicePrefsStore.aliases).length
+  })
 };

@@ -1,5 +1,5 @@
 // Service Worker para Papaléguas PWA + PPL Client Offload (cache em disco de .ppl.wasm, assets e thumbs)
-const CACHE_NAME = 'papaleguas-pwa-2026.12.19-v298';
+const CACHE_NAME = 'papaleguas-pwa-2026.12.29-v385';
 const WASM_CACHE_NAME = 'papaleguas-ppl-wasm-v2';
 const THUMB_CACHE_NAME = 'papaleguas-media-thumbs-v1';
 const MAX_THUMB_ENTRIES = 180;
@@ -125,14 +125,35 @@ const SHELL_ASSETS = [
   '/musica',
   '/index.html',
   '/newtab.html',
+  '/newtab.css',
+  '/newtab.css?v=5',
+  '/newtab.css?v=3',
+  '/newtab.css?v=2',
+  '/newtab.css?v=1',
   '/musica.html',
   '/musica.js',
-  '/musica.js?v=126',
+  '/musica.js?v=129',
   '/styles.css',
+  '/styles.css?v=69',
+  '/styles.css?v=68',
+  '/styles.css?v=67',
   '/styles.css?v=66',
   '/styles.css?v=65',
   '/styles.css?v=46',
   '/renderer.js',
+  '/renderer.js?v=161',
+  '/renderer.js?v=160',
+  '/install-guide.js?v=1',
+  '/renderer.js?v=159',
+  '/renderer.js?v=158',
+  '/renderer.js?v=157',
+  '/renderer.js?v=156',
+  '/renderer.js?v=155',
+  '/renderer.js?v=154',
+  '/renderer.js?v=153',
+  '/renderer.js?v=152',
+  '/renderer.js?v=151',
+  '/renderer.js?v=150',
   '/renderer.js?v=149',
   '/hybrid-bridge.js',
   '/hybrid-bridge.js?v=119',
@@ -142,7 +163,8 @@ const SHELL_ASSETS = [
   '/ppl-worker.js?v=2',
   '/ppl-client-offload.js?v=2',
   '/ppl-i18n.js',
-  '/ppl-local-ai.js',
+  '/ppl-i18n.js?v=20261227',
+  '/ppl-local-ai.js?v=20261220',
   '/hls.min.js',
   '/fab-drag.js?v=109',
   '/fab-drag.js?v=1',
@@ -309,32 +331,37 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navegação de página (quando abre o app)
+  async function getNavigateFallback(request) {
+    const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(request) ||
+                   await cache.match(request, { ignoreSearch: true }) ||
+                   await cache.match('/index.html') ||
+                   await cache.match('/');
+    return cached || await cache.match(OFFLINE_URL) || new Response(OFFLINE_HTML, {
+      headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    });
+  }
+
+  // Navegação de página (quando abre o app): 5xx do túnel/reinício também cai para cache ou tela reconectar
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(withAntiWarningHeaders(event.request))
         .then((networkResp) => {
-          if (networkResp && networkResp.status === 200) {
+          if (networkResp && networkResp.status === 200 && !(url.includes('/filmes') && /[?&]r=/.test(url))) {
             const copy = networkResp.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
           }
+          if (!networkResp || networkResp.status >= 500) {
+            return getNavigateFallback(event.request);
+          }
           return networkResp;
         })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          const cached = await cache.match(event.request) ||
-                         await cache.match(event.request, { ignoreSearch: true }) ||
-                         await cache.match('/index.html') ||
-                         await cache.match('/');
-          return cached || await cache.match(OFFLINE_URL) || new Response(OFFLINE_HTML, {
-            headers: { 'Content-Type': 'text/html; charset=utf-8' }
-          });
-        })
+        .catch(() => getNavigateFallback(event.request))
     );
     return;
   }
 
-  // Recursos estáticos locais (apenas mesma origem): Stale-While-Revalidate + fallback offline seguro
+  // Recursos estáticos locais (apenas mesma origem): Stale-While-Revalidate + fallback offline/5xx seguro
   let isSameOrigin = false;
   try {
     isSameOrigin = new URL(url).origin === self.location.origin;
@@ -343,20 +370,26 @@ self.addEventListener('fetch', (event) => {
   if (isSameOrigin &&
       (event.request.destination === 'style' ||
        event.request.destination === 'script' ||
-       event.request.destination === 'image')) {
+       event.request.destination === 'image' ||
+       event.request.destination === 'font')) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(event.request);
+        const fallbackFromCache = async (netResp) => {
+          if (cached) return cached;
+          const fallback = await cache.match(event.request, { ignoreSearch: true });
+          return fallback || netResp || new Response('', { status: 503, statusText: 'Offline' });
+        };
         const fetchPromise = fetch(withAntiWarningHeaders(event.request)).then((networkResp) => {
           if (networkResp && networkResp.status === 200) {
             cache.put(event.request, networkResp.clone()).catch(() => {});
+            return networkResp;
+          }
+          if (!networkResp || networkResp.status >= 500) {
+            return fallbackFromCache(networkResp);
           }
           return networkResp;
-        }).catch(async () => {
-          if (cached) return cached;
-          const fallback = await cache.match(event.request, { ignoreSearch: true });
-          return fallback || new Response('', { status: 503, statusText: 'Offline' });
-        });
+        }).catch(() => fallbackFromCache(null));
         return cached || fetchPromise;
       })
     );

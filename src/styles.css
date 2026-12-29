@@ -555,6 +555,28 @@ body {
   color: #38bdf8;
 }
 
+.url-suggest-item.is-spell {
+  background: rgba(14, 165, 233, 0.10);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.22);
+}
+
+.url-suggest-ico.is-spell,
+.url-suggest-item.is-spell .url-suggest-ico {
+  background: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
+}
+
+.url-suggest-item.is-spell .url-suggest-hint {
+  color: #7dd3fc;
+}
+
+.url-suggest-badge.badge-spell,
+.search-fs-badge.badge-spell {
+  background: rgba(14, 165, 233, 0.22);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
 .url-suggest-ico.is-gpt,
 .url-suggest-item.is-gpt .url-suggest-ico {
   background: rgba(168, 85, 247, 0.18);
@@ -1207,6 +1229,26 @@ body {
 .search-fs-item-ico.is-search {
   background: rgba(0, 240, 255, 0.12);
   color: #00f0ff;
+}
+
+.search-fs-item.is-spell {
+  background: rgba(14, 165, 233, 0.11);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.search-fs-item.is-spell:hover,
+.search-fs-item.is-spell.is-active {
+  background: rgba(14, 165, 233, 0.20);
+}
+
+.search-fs-item-ico.is-spell {
+  background: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
+  font-size: 15px;
+}
+
+.search-fs-item.is-spell .search-fs-item-host {
+  color: #7dd3fc;
 }
 
 .search-fs-item.is-gpt {
@@ -3155,8 +3197,8 @@ body.phone-landscape-fs .web-client-iframe:not(.active):not(.is-audio-background
 
   html.client-phone #btn-install-app,
   body.client-phone #btn-install-app,
-  html.client-phone #btn-chat-ia,
-  body.client-phone #btn-chat-ia,
+  html.client-phone #btn-theme-toggle,
+  body.client-phone #btn-theme-toggle,
   html.client-phone #btn-spotify,
   html.client-phone #btn-movies,
   html.client-phone #btn-youtube,
@@ -3177,16 +3219,38 @@ body.phone-landscape-fs .web-client-iframe:not(.active):not(.is-audio-background
     cursor: pointer !important;
   }
 
-  .chat-ia-btn {
-    background: linear-gradient(135deg, rgba(6, 182, 212, 0.24), rgba(37, 99, 235, 0.3)) !important;
-    border-color: rgba(56, 189, 248, 0.55) !important;
-    color: #7dd3fc !important;
-    font-weight: 800 !important;
+  .theme-toggle-toolbar-btn {
+    background: linear-gradient(135deg, rgba(15, 23, 42, 0.72), rgba(30, 41, 59, 0.72)) !important;
+    border-color: rgba(148, 163, 184, 0.45) !important;
+    color: #f8fafc !important;
+    width: 34px !important;
+    min-width: 34px !important;
+    padding: 0 !important;
   }
-  .chat-ia-btn:hover {
-    background: linear-gradient(135deg, rgba(6, 182, 212, 0.44), rgba(37, 99, 235, 0.5)) !important;
-    color: #ffffff !important;
+  .theme-toggle-toolbar-btn:hover {
+    background: rgba(56, 189, 248, 0.22) !important;
     border-color: #38bdf8 !important;
+    color: #ffffff !important;
+  }
+  .theme-toggle-toolbar-btn.is-light {
+    background: rgba(254, 240, 138, 0.25) !important;
+    border-color: rgba(234, 179, 8, 0.65) !important;
+    color: #ca8a04 !important;
+  }
+  body.light-mode .toolbar,
+  body.light-mode .nav-bar {
+    background: #cbbfa8 !important;
+    border-bottom-color: rgba(45, 34, 20, 0.2) !important;
+    color: #1f1a14 !important;
+  }
+  body.light-mode .icon-action-btn {
+    background: rgba(45, 34, 20, 0.09) !important;
+    border-color: rgba(45, 34, 20, 0.22) !important;
+    color: #1f1a14 !important;
+  }
+  body.light-mode .icon-action-btn:hover {
+    background: rgba(3, 105, 161, 0.16) !important;
+    color: #0369a1 !important;
   }
 
   html.client-phone #btn-youtube svg,
@@ -3195,8 +3259,8 @@ body.phone-landscape-fs .web-client-iframe:not(.active):not(.is-audio-background
   }
 
   @media (max-width: 430px) {
-    html.client-phone #btn-chat-ia span,
-    body.client-phone #btn-chat-ia span,
+    html.client-phone #btn-theme-toggle span,
+    body.client-phone #btn-theme-toggle span,
     html.client-phone #btn-spotify span,
     html.client-phone #btn-movies span,
     html.client-phone #btn-youtube span,
@@ -3205,8 +3269,8 @@ body.phone-landscape-fs .web-client-iframe:not(.active):not(.is-audio-background
     body.client-phone #btn-youtube span {
       display: none !important;
     }
-    html.client-phone #btn-chat-ia,
-    body.client-phone #btn-chat-ia,
+    html.client-phone #btn-theme-toggle,
+    body.client-phone #btn-theme-toggle,
     html.client-phone #btn-spotify,
     html.client-phone #btn-movies,
     html.client-phone #btn-youtube,
@@ -6457,7 +6521,13 @@ body.client-phone #floating-nav-pill {
   }
 }
 
-/* Menu Home pequeno flutuante visível quando o BaixaTube ou tela cheia estiver expandida */
+/* Menu Home pequeno flutuante visível APENAS quando a barra superior estiver oculta (portal/tela cheia) — garante 1 único botão Home por página */
+html:not(.video-true-fs):not(:fullscreen):not(:-webkit-full-screen) .fs-home-btn,
+html:not(.video-true-fs):not(:fullscreen):not(:-webkit-full-screen) #fs-home-btn {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
 html.video-true-fs .fs-home-btn,
 html.video-true-fs #fs-home-btn,
 html:fullscreen .fs-home-btn,

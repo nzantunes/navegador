@@ -176,3 +176,106 @@ test('main/server.js aplica validação DNS/socket anti-SSRF em /api/external-vi
   assert.ok(serverCode.includes('if (statusCode >= 300 && statusCode < 400 && proxyRes.headers.location && redirectHop < 4)'), 'handleAudioStreamingProxy deve seguir redirects 30x do CDN com limite de hops');
   assert.ok(serverCode.includes('if (redirectHop > 0) {\n          const urlCheck = await inspectSafePublicMediaUrl(targetUrl);'), 'handleAudioStreamingProxy deve validar redirects contra SSRF com inspectSafePublicMediaUrl');
 });
+
+test('routes/youtube.js faz cache LRU + coalescing de /api/yt-thumb e /api/youtube-oembed e não vaza URL em logConversion', async () => {
+  let thumbUpstreamCalls = 0;
+  let oembedUpstreamCalls = 0;
+  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+  const loggedDetails = [];
+
+  const mockHttpsGet = (targetUrl, _opts, cb) => {
+    const reqEm = new EventEmitter();
+    reqEm.setTimeout = () => {};
+    reqEm.destroy = () => {};
+    const resEm = new EventEmitter();
+    if (String(targetUrl).includes('i.ytimg.com')) {
+      thumbUpstreamCalls++;
+      resEm.statusCode = 200;
+      resEm.headers = { 'content-type': 'image/jpeg' };
+      queueMicrotask(() => {
+        cb(resEm);
+        resEm.emit('data', fakeJpeg);
+        resEm.emit('end');
+      });
+    } else {
+      oembedUpstreamCalls++;
+      resEm.statusCode = 200;
+      resEm.headers = { 'content-type': 'application/json' };
+      queueMicrotask(() => {
+        cb(resEm);
+        resEm.emit('data', JSON.stringify({ title: 'Teste Video' }));
+        resEm.emit('end');
+      });
+    }
+    return reqEm;
+  };
+
+  const thumbUrl = new URL('http://localhost:8080/api/yt-thumb?v=AbCdEf12345');
+  const t1 = mockRes();
+  const t2 = mockRes();
+  await Promise.all([
+    youtubeRoutes.handle(mockReq({ url: thumbUrl.pathname + thumbUrl.search }), t1, {
+      pathname: '/api/yt-thumb',
+      reqUrl: thumbUrl,
+      body: {},
+      httpsGet: mockHttpsGet
+    }),
+    youtubeRoutes.handle(mockReq({ url: thumbUrl.pathname + thumbUrl.search }), t2, {
+      pathname: '/api/yt-thumb',
+      reqUrl: thumbUrl,
+      body: {},
+      httpsGet: mockHttpsGet
+    })
+  ]);
+  assert.equal(thumbUpstreamCalls, 1, 'requisições concorrentes de /api/yt-thumb devem coalescer em 1 chamada upstream');
+  assert.equal(t1.statusCode, 200);
+  assert.equal(t2.statusCode, 200);
+  assert.deepEqual(Buffer.concat(t1.bodyChunks), fakeJpeg);
+  assert.deepEqual(Buffer.concat(t2.bodyChunks), fakeJpeg);
+
+  const t3 = mockRes();
+  await youtubeRoutes.handle(mockReq({ url: thumbUrl.pathname + thumbUrl.search }), t3, {
+    pathname: '/api/yt-thumb',
+    reqUrl: thumbUrl,
+    body: {},
+    httpsGet: mockHttpsGet
+  });
+  assert.equal(thumbUpstreamCalls, 1, 'hit em ytThumbCache deve evitar nova ida à rede');
+  assert.equal(t3.headers['X-Cache'], 'HIT');
+  assert.deepEqual(Buffer.concat(t3.bodyChunks), fakeJpeg);
+
+  const oeUrl = new URL('http://localhost:8080/api/youtube-oembed?v=ZyXwVu98765');
+  const o1 = mockRes();
+  const o2 = mockRes();
+  await Promise.all([
+    youtubeRoutes.handle(mockReq({ url: oeUrl.pathname + oeUrl.search }), o1, {
+      pathname: '/api/youtube-oembed',
+      reqUrl: oeUrl,
+      body: {},
+      httpsGet: mockHttpsGet
+    }),
+    youtubeRoutes.handle(mockReq({ url: oeUrl.pathname + oeUrl.search }), o2, {
+      pathname: '/api/youtube-oembed',
+      reqUrl: oeUrl,
+      body: {},
+      httpsGet: mockHttpsGet
+    })
+  ]);
+  assert.equal(oembedUpstreamCalls, 1, 'requisições concorrentes de /api/youtube-oembed devem coalescer em 1 chamada upstream');
+  assert.equal(o1.getJson().title, 'Teste Video');
+
+  const dlUrl = new URL('http://localhost:8080/api/media/download-job?url=dQw4w9WgXcQ&format=mp4&quality=720');
+  const dlRes = mockRes();
+  await youtubeRoutes.handle(mockReq({ url: dlUrl.pathname + dlUrl.search }), dlRes, {
+    pathname: '/api/media/download-job',
+    reqUrl: dlUrl,
+    body: {},
+    startMediaDownloadJob: () => ({ jobId: 'job_priv_1' }),
+    papaleguasTracker: {
+      extractClientIp: () => '127.0.0.1',
+      logConversion: (_ip, _type, details) => loggedDetails.push(details)
+    }
+  });
+  assert.equal(loggedDetails.length, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(loggedDetails[0], 'url'), false, 'logConversion não deve receber URL do usuário');
+});

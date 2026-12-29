@@ -13,6 +13,11 @@ let pplRuntime = null;
 try { pplRuntime = require('../../papaleguas-lang/runtime'); } catch (e) {}
 
 const ytOembedCache = createLruCache({ maxEntries: 400, ttlMs: 15 * 60 * 1000 });
+const ytThumbCache = createLruCache({ maxEntries: 120, ttlMs: 15 * 60 * 1000, compress: false });
+const ytOembedInFlight = new Map();
+const ytThumbInFlight = new Map();
+const YT_THUMB_MAX_CACHE_BYTES = 256 * 1024;
+const YT_THUMB_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 function isValidYoutubeIdPpl(videoId) {
   const clean = String(videoId || '').trim();
@@ -126,6 +131,8 @@ async function handle(req, res, ctx) {
     return true;
   }
 
+  const httpsGet = typeof ctx.httpsGet === 'function' ? ctx.httpsGet : https.get;
+
   if (pathname === '/api/youtube-oembed') {
     const videoId = String(reqUrl.searchParams.get('v') || reqUrl.searchParams.get('id') || '').replace(/[^a-zA-Z0-9_-]/g, '');
     if (!isValidYoutubeIdPpl(videoId)) {
@@ -138,47 +145,90 @@ async function handle(req, res, ctx) {
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'public, max-age=86400',
-        'Access-Control-Allow-Origin': '*'
+        'Access-Control-Allow-Origin': '*',
+        'X-Cache': 'HIT'
       });
       res.end(cachedRaw);
       return true;
     }
-    const agent = typeof ctx.getOutboundAgent === 'function' ? ctx.getOutboundAgent(false) : undefined;
-    const oembedUrl = 'https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=' + encodeURIComponent(videoId) + '&format=json';
-    const oReq = https.get(oembedUrl, {
-      agent: agent,
-      headers: { 'User-Agent': 'Mozilla/5.0' }
-    }, (oRes) => {
-      let raw = '';
-      oRes.on('data', (c) => {
-        if (raw.length < 262144) raw += c;
+    let promise = ytOembedInFlight.get(videoId);
+    if (!promise) {
+      const agent = typeof ctx.getOutboundAgent === 'function' ? ctx.getOutboundAgent(false) : undefined;
+      const oembedUrl = 'https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=' + encodeURIComponent(videoId) + '&format=json';
+      let settled = false;
+      promise = new Promise((resolve) => {
+        let oReq = null;
+        let hardTimer = null;
+        const oembedHardMs = Number(ctx.ytMetaTimeoutMs) > 0 ? Number(ctx.ytMetaTimeoutMs) : 8000;
+        const finish = (status, raw) => {
+          if (settled) return;
+          settled = true;
+          if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+          ytOembedInFlight.delete(videoId);
+          resolve({ status, raw });
+        };
+        hardTimer = setTimeout(() => {
+          try { if (oReq && !oReq.destroyed) oReq.destroy(); } catch (e) {}
+          finish(504, '{}');
+        }, oembedHardMs);
+        if (hardTimer.unref) hardTimer.unref();
+        try {
+          oReq = httpsGet(oembedUrl, {
+            agent: agent,
+            headers: { 'User-Agent': 'Mozilla/5.0' }
+          }, (oRes) => {
+            let raw = '';
+            let overflow = false;
+            oRes.on('data', (c) => {
+              if (overflow) return;
+              raw += c;
+              if (raw.length > 262144) {
+                overflow = true;
+                raw = '';
+                try { oRes.destroy(); } catch (e) {}
+                try { if (oReq && !oReq.destroyed) oReq.destroy(); } catch (e) {}
+                finish(502, '{}');
+              }
+            });
+            oRes.on('end', () => {
+              if (overflow) return;
+              const status = oRes.statusCode || 200;
+              let safeJson = '{}';
+              if (status === 200 && raw) {
+                try {
+                  const parsed = JSON.parse(raw);
+                  if (parsed && typeof parsed === 'object') {
+                    safeJson = raw;
+                    ytOembedCache.set(videoId, safeJson);
+                  }
+                } catch (e) {}
+              }
+              finish(status, safeJson);
+            });
+            oRes.on('error', () => finish(200, '{}'));
+            oRes.on('close', () => finish(502, '{}'));
+          });
+          oReq.setTimeout(6000, () => {
+            try { if (oReq && !oReq.destroyed) oReq.destroy(); } catch (e) {}
+            finish(200, '{}');
+          });
+          oReq.on('error', () => finish(200, '{}'));
+        } catch (e) {
+          finish(502, '{}');
+        }
       });
-      oRes.on('end', () => {
-        if (res.headersSent || res.writableEnded) return;
-        const status = oRes.statusCode || 200;
-        if (status === 200 && raw) ytOembedCache.set(videoId, raw);
-        res.writeHead(status, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'public, max-age=86400',
-          'Access-Control-Allow-Origin': '*'
-        });
-        res.end(raw || '{}');
+      if (!settled) ytOembedInFlight.set(videoId, promise);
+    }
+    const { status, raw } = await promise;
+    if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+      res.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': status === 200 ? 'public, max-age=86400' : 'no-store',
+        'Access-Control-Allow-Origin': '*',
+        'X-Cache': 'MISS'
       });
-    });
-    oReq.setTimeout(6000, () => {
-      try { oReq.destroy(); } catch (e) {}
-      if (!res.headersSent && !res.writableEnded) {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end('{}');
-      }
-    });
-    oReq.on('error', () => {
-      if (!res.headersSent && !res.writableEnded) {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end('{}');
-      }
-    });
-    req.on('close', () => { try { oReq.destroy(); } catch (e) {} });
+      res.end(raw);
+    }
     return true;
   }
 
@@ -192,38 +242,97 @@ async function handle(req, res, ctx) {
       res.end('v ausente ou invalido');
       return true;
     }
-    const agent = typeof ctx.getOutboundAgent === 'function' ? ctx.getOutboundAgent(false) : undefined;
-    const tReq = https.get('https://i.ytimg.com/vi/' + encodeURIComponent(videoId) + '/hqdefault.jpg', {
-      agent: agent,
-      headers: { 'User-Agent': 'Mozilla/5.0' }
-    }, (imgRes) => {
-      if (res.headersSent || res.writableEnded) {
-        imgRes.resume();
-        return;
-      }
-      res.writeHead(imgRes.statusCode || 200, {
-        'Content-Type': imgRes.headers['content-type'] || 'image/jpeg',
+    const cachedThumb = ytThumbCache.get(videoId);
+    if (cachedThumb && Buffer.isBuffer(cachedThumb.buf)) {
+      res.writeHead(200, {
+        'Content-Type': cachedThumb.contentType || 'image/jpeg',
+        'Content-Length': cachedThumb.buf.length,
         'Cache-Control': 'public, max-age=86400',
-        'Access-Control-Allow-Origin': '*'
+        'Access-Control-Allow-Origin': '*',
+        'X-Cache': 'HIT'
       });
-      imgRes.on('error', () => { try { res.end(); } catch (e) {} });
-      res.on('close', () => { try { imgRes.destroy(); } catch (e) {} });
-      imgRes.pipe(res);
-    });
-    tReq.setTimeout(8000, () => {
-      try { tReq.destroy(); } catch (e) {}
-      if (!res.headersSent && !res.writableEnded) {
-        res.writeHead(504, { 'Content-Type': 'text/plain' });
-        res.end('thumb timeout');
-      }
-    });
-    tReq.on('error', () => {
-      if (!res.headersSent && !res.writableEnded) {
-        res.writeHead(502, { 'Content-Type': 'text/plain' });
-        res.end('thumb');
-      }
-    });
-    req.on('close', () => { try { tReq.destroy(); } catch (e) {} });
+      res.end(cachedThumb.buf);
+      return true;
+    }
+    let promise = ytThumbInFlight.get(videoId);
+    if (!promise) {
+      const agent = typeof ctx.getOutboundAgent === 'function' ? ctx.getOutboundAgent(false) : undefined;
+      const thumbUrl = 'https://i.ytimg.com/vi/' + encodeURIComponent(videoId) + '/hqdefault.jpg';
+      let settled = false;
+      promise = new Promise((resolve) => {
+        let tReq = null;
+        let hardTimer = null;
+        const thumbHardMs = Number(ctx.ytMetaTimeoutMs) > 0 ? Number(ctx.ytMetaTimeoutMs) : 10000;
+        const finish = (result) => {
+          if (settled) return;
+          settled = true;
+          if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+          ytThumbInFlight.delete(videoId);
+          resolve(result);
+        };
+        hardTimer = setTimeout(() => {
+          try { if (tReq && !tReq.destroyed) tReq.destroy(); } catch (e) {}
+          finish({ status: 504, contentType: 'text/plain', buf: Buffer.from('thumb timeout') });
+        }, thumbHardMs);
+        if (hardTimer.unref) hardTimer.unref();
+        try {
+          tReq = httpsGet(thumbUrl, {
+            agent: agent,
+            headers: { 'User-Agent': 'Mozilla/5.0' }
+          }, (imgRes) => {
+            const status = imgRes.statusCode || 200;
+            const contentType = String(imgRes.headers['content-type'] || 'image/jpeg');
+            const chunks = [];
+            let totalBytes = 0;
+            let overflow = false;
+            imgRes.on('data', (chunk) => {
+              if (overflow) return;
+              const bufChunk = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+              totalBytes += bufChunk.length;
+              if (totalBytes > YT_THUMB_MAX_RESPONSE_BYTES) {
+                overflow = true;
+                chunks.length = 0;
+                try { imgRes.destroy(); } catch (e) {}
+                try { if (tReq && !tReq.destroyed) tReq.destroy(); } catch (e) {}
+                finish({ status: 502, contentType: 'text/plain', buf: Buffer.from('thumb too large') });
+                return;
+              }
+              chunks.push(bufChunk);
+            });
+            imgRes.on('end', () => {
+              if (overflow) return;
+              const buf = Buffer.concat(chunks);
+              if (status === 200 && /^image\//i.test(contentType) && buf.length > 0 && buf.length <= YT_THUMB_MAX_CACHE_BYTES) {
+                ytThumbCache.set(videoId, { buf, contentType });
+              }
+              finish({ status, contentType, buf });
+            });
+            imgRes.on('error', () => finish({ status: 502, contentType: 'text/plain', buf: Buffer.from('thumb') }));
+            imgRes.on('close', () => finish({ status: 502, contentType: 'text/plain', buf: Buffer.from('thumb') }));
+          });
+          tReq.setTimeout(8000, () => {
+            try { if (tReq && !tReq.destroyed) tReq.destroy(); } catch (e) {}
+            finish({ status: 504, contentType: 'text/plain', buf: Buffer.from('thumb timeout') });
+          });
+          tReq.on('error', () => finish({ status: 502, contentType: 'text/plain', buf: Buffer.from('thumb') }));
+        } catch (e) {
+          finish({ status: 502, contentType: 'text/plain', buf: Buffer.from('thumb') });
+        }
+      });
+      if (!settled) ytThumbInFlight.set(videoId, promise);
+    }
+    const result = await promise;
+    if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+      const headers = {
+        'Content-Type': result.contentType || 'image/jpeg',
+        'Cache-Control': result.status === 200 ? 'public, max-age=86400' : 'no-store',
+        'Access-Control-Allow-Origin': '*',
+        'X-Cache': 'MISS'
+      };
+      if (result.buf && result.buf.length > 0) headers['Content-Length'] = result.buf.length;
+      res.writeHead(result.status || 200, headers);
+      res.end(result.buf || Buffer.alloc(0));
+    }
     return true;
   }
 
@@ -233,6 +342,7 @@ async function handle(req, res, ctx) {
   if (pathname === '/api/media/download') {
     const url = body.url || reqUrl.searchParams.get('url') || '';
     const format = (body.format || reqUrl.searchParams.get('format') || 'mp4').toLowerCase();
+    const quality = body.quality || body.resolution || reqUrl.searchParams.get('quality') || reqUrl.searchParams.get('resolution') || '720';
     const isDirectDownload = reqUrl.searchParams.get('download') === '1';
 
     if (!url) {
@@ -253,12 +363,12 @@ async function handle(req, res, ctx) {
           }
         });
       }
-      const media = await ctx.downloadMediaFile(url, format, null, '720', lang, ac ? { signal: ac.signal } : {});
+      const media = await ctx.downloadMediaFile(url, format, null, quality, lang, ac ? { signal: ac.signal } : {});
       settled = true;
       try {
         const clientIp = ctx.papaleguasTracker ? ctx.papaleguasTracker.extractClientIp(req) : '';
         if (ctx.papaleguasTracker && clientIp) {
-          ctx.papaleguasTracker.logConversion(clientIp, 'download', { url, format });
+          ctx.papaleguasTracker.logConversion(clientIp, 'download', { format });
         }
       } catch (eConv) { swallowed(eConv, 'youtube:handle@162'); }
       if (isDirectDownload) {
@@ -297,7 +407,7 @@ async function handle(req, res, ctx) {
     try {
       const clientIp = ctx.papaleguasTracker ? ctx.papaleguasTracker.extractClientIp(req) : '';
       if (ctx.papaleguasTracker && clientIp) {
-        ctx.papaleguasTracker.logConversion(clientIp, 'download', { url, format, quality });
+        ctx.papaleguasTracker.logConversion(clientIp, 'download', { format, quality });
       }
     } catch (e) { swallowed(e, 'youtube:handle@198'); }
     res.writeHead(200, {
@@ -324,18 +434,28 @@ async function handle(req, res, ctx) {
       return true;
     }
 
-    if (job.stage === 'complete' && job.result) {
+    if (job.stage === 'complete' && (job.result || job.url)) {
+      const payload = job.result || {
+        id: job.id,
+        title: job.title,
+        duration: job.duration,
+        thumbnail: job.thumbnail,
+        format: job.format,
+        filename: job.filename,
+        url: job.url
+      };
       res.end(JSON.stringify({
         success: true,
         stage: 'complete',
         progress: 100,
         text: 'Conversão e download concluídos!',
-        ...job.result
+        ...payload
       }));
     } else {
+      const safeStage = job.stage === 'complete' ? 'finalizing' : job.stage;
       res.end(JSON.stringify({
-        success: job.stage !== 'error',
-        stage: job.stage,
+        success: safeStage !== 'error',
+        stage: safeStage,
         progress: job.progress,
         speed: job.speed,
         eta: job.eta,
@@ -483,10 +603,21 @@ async function handle(req, res, ctx) {
       return true;
     }
 
-    const isMp3 = filename.endsWith('.mp3');
-    const contentType = isMp3 ? 'audio/mpeg' : 'video/mp4';
+    const lowerName = filename.toLowerCase();
+    const extMatch = lowerName.match(/\.(mp3|m4a|webm|mkv|m4v|ogg|opus|mp4)$/);
+    const ext = extMatch ? `.${extMatch[1]}` : '.mp4';
+    const mimeByExt = {
+      '.mp3': 'audio/mpeg',
+      '.m4a': 'audio/mp4',
+      '.webm': 'video/webm',
+      '.mkv': 'video/x-matroska',
+      '.m4v': 'video/mp4',
+      '.ogg': 'audio/ogg',
+      '.opus': 'audio/opus',
+      '.mp4': 'video/mp4'
+    };
+    const contentType = mimeByExt[ext] || 'video/mp4';
     const customTitle = reqUrl.searchParams.get('title') || filename;
-    const ext = isMp3 ? '.mp3' : '.mp4';
     let cleanTitle = customTitle.replace(/[\r\n\u0000-\u001f\/\\?%*:|"<>]/g, '_').trim();
     if (cleanTitle.toLowerCase().endsWith(ext)) {
       cleanTitle = cleanTitle.slice(0, -ext.length).trim();
@@ -530,6 +661,10 @@ async function handle(req, res, ctx) {
     }
 
     res.writeHead(statusCode, baseHeaders);
+    if (req.method === 'HEAD') {
+      res.end();
+      return true;
+    }
     const stream = stat.size > 0 ? fs.createReadStream(filePath, { start, end }) : fs.createReadStream(filePath);
     stream.on('error', (err) => {
       swallowed(err, 'youtube:mediaFileStream');

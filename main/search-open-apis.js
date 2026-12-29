@@ -119,7 +119,7 @@ function isTechQuery(q) {
 }
 
 function isAcademicOrReferenceQuery(q) {
-  return /\b(ciencia|ciência|cientifico|científico|estudo|pesquisa|artigo|paper|pdf|fisica|física|quimica|química|biologia|medicina|saude|saúde|doenca|doença|tratamento|historia|história|filosofia|matematica|matemática|economia|direito|lei|psicologia|neurociencia|neurociência|astronomia|energia|clima|fotossintese|fotossíntese|evolucao|evolução|livro|livros|autor|biografia|teoria|conceito|inteligencia artificial|inteligência artificial|educacao|educação|universidade|tese|dissertacao|dissertação)\b/i.test(q);
+  return /\b(ciencia|ciência|cientifico|científico|estudo|estudos|pesquisa|artigo|artigos|paper|pdf|doi|scielo|pubmed|fisica|física|quimica|química|biologia|medicina|saude|saúde|doenca|doença|tratamento|filosofia|matematica|matemática|psicologia|neurociencia|neurociência|astronomia|fotossintese|fotossíntese|evolucao|evolução|teoria|conceito|educacao|educação|universidade|tese|dissertacao|dissertação)\b/i.test(q);
 }
 
 function isGuideOrDefinitionQuery(q) {
@@ -318,6 +318,11 @@ async function searchOpenKnowledgeApis(query, { timeoutMs = 1750, agent = undefi
   const academic = isAcademicOrReferenceQuery(q);
   const guide = isGuideOrDefinitionQuery(q);
 
+  const qLow = q.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const OPEN_STOP = new Set(['que', 'tem', 'ter', 'pra', 'pro', 'por', 'com', 'sem', 'uma', 'uns', 'umas', 'dos', 'das', 'nos', 'nas', 'num', 'como', 'onde', 'quando', 'quem', 'qual', 'quais', 'para', 'sobre', 'hoje', 'agora', 'aqui', 'isso', 'esse', 'essa', 'mais', 'menos', 'muito', 'tudo', 'todo', 'toda', 'vai', 'vou', 'foi', 'sao', 'ser', 'nao', 'sim', 'the', 'and', 'for', 'with', 'what', 'how', 'today', 'news']);
+  const meaningfulTokens = qLow.split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !OPEN_STOP.has(w));
+  if (meaningfulTokens.length === 0) return [];
+
   const tasks = [
     searchWikipediaLang(q, 'pt', 6, opts),
     searchWikidata(q, opts)
@@ -342,15 +347,18 @@ async function searchOpenKnowledgeApis(query, { timeoutMs = 1750, agent = undefi
   if (guide) {
     tasks.push(searchWikibooksAndWiktionary(q, opts));
   }
-  // Mesmo em buscas gerais (sem categoria explícita), inclui OpenAlex + Wikipedia EN leve para aumentar riqueza factual
-  if (!tech && !academic && !guide) {
-    tasks.push(
-      searchWikipediaLang(q, 'en', 3, opts),
-      searchOpenAlex(q, { timeoutMs: Math.min(timeoutMs, 1650), agent })
-    );
-  }
 
   const settled = await Promise.allSettled(tasks);
+  const hasPtWiki = settled[0] && settled[0].status === 'fulfilled' && Array.isArray(settled[0].value) && settled[0].value.length > 0;
+  // Só consulta Wikipedia EN como último recurso se a PT-BR não retornar nada (evita poluir resultados em português)
+  if (!tech && !academic && !hasPtWiki) {
+    try {
+      const enFallback = await searchWikipediaLang(q, 'en', 2, { timeoutMs: Math.min(timeoutMs, 1400), agent });
+      if (Array.isArray(enFallback) && enFallback.length > 0) {
+        settled.push({ status: 'fulfilled', value: enFallback });
+      }
+    } catch (e) {}
+  }
   const merged = [];
   const seen = new Set();
   for (const res of settled) {

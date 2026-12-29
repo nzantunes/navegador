@@ -583,6 +583,40 @@
       cursor: pointer;
       flex-shrink: 0;
     }
+    .pl-niara-rec-section {
+      margin-top: 4px;
+      padding-top: 7px;
+      border-top: 1px dashed rgba(56, 189, 248, 0.25);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .pl-niara-rec-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #a5f3fc;
+    }
+    .pl-niara-rec-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .pl-niara-rec-chip {
+      background: rgba(14, 165, 233, 0.15);
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      color: #e0f2fe;
+      border-radius: 999px;
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .pl-niara-rec-chip:hover {
+      background: rgba(56, 189, 248, 0.32);
+      border-color: #38bdf8;
+      color: #fff;
+    }
     .pl-niara-play-btn:hover { background: rgba(56, 189, 248, 0.35); color: #fff; }
     .pl-niara-audio-player { width: 100%; height: 34px; margin-top: 4px; border-radius: 8px; }
 
@@ -806,23 +840,23 @@
       color: #ffffff;
     }
 
-    /* Light mode */
+    /* Light mode (bege escuro quente) */
     body.light-mode {
-      --bg-page: #e2e8f0;
-      --bg-surface: #ffffff;
-      --bg-bubble-agent: #ffffff;
-      --text-main: #0f172a;
-      --text-muted: #475569;
+      --bg-page: #d8cdb8;
+      --bg-surface: #cbbfa8;
+      --bg-bubble-agent: #e8dfd0;
+      --text-main: #1f1a14;
+      --text-muted: #3d3326;
     }
     body.light-mode .chat-app {
-      border-color: #cbd5e1;
-      box-shadow: 0 0 40px rgba(15, 23, 42, 0.08);
+      border-color: rgba(45, 34, 20, 0.22);
+      box-shadow: 0 0 40px rgba(45, 34, 20, 0.14);
     }
     body.light-mode .chat-header {
-      background: linear-gradient(135deg, rgba(14, 165, 233, 0.12), #f8fafc);
-      border-bottom-color: #cbd5e1;
+      background: linear-gradient(135deg, rgba(3, 105, 161, 0.12), #cbbfa8);
+      border-bottom-color: rgba(45, 34, 20, 0.2);
     }
-    body.light-mode .chat-title { color: #0f172a; }
+    body.light-mode .chat-title { color: #1f1a14; }
     body.light-mode .chat-badge { color: #0369a1; background: #e0f2fe; border-color: #7dd3fc; }
     body.light-mode .hdr-btn { background: #ffffff; border-color: #cbd5e1; color: #334155; }
     body.light-mode .hdr-btn:hover { background: #e0f2fe; border-color: #0284c7; color: #0369a1; }
@@ -887,8 +921,8 @@
     }
   </style>
   <script src="/hybrid-bridge.js?v=119" defer></script>
-  <script src="/ppl-i18n.js" defer></script>
-  <script src="/ppl-local-ai.js" defer></script>
+  <script src="/ppl-i18n.js?v=20261227" defer></script>
+  <script src="/ppl-local-ai.js?v=20261220" defer></script>
   <script src="/auto-update.js?v=138" defer></script>
 </head>
 <body>
@@ -901,16 +935,15 @@
             <h1 class="chat-title">Papaléguas IA</h1>
             <span class="chat-badge"><span class="pl-agent-status-dot"></span>Online • Motor PPL + IA</span>
           </div>
-          <div class="chat-subtitle">Assistente oficial • Pesquisa em tempo real, Mercado, Músicas, BaixaTube e Filmes</div>
+          <div class="chat-subtitle">Guia oficial no navegador • Saiba tudo o que o Papaléguas faz e baixe o APK</div>
         </div>
       </div>
       <div class="chat-header-actions">
         <button type="button" class="hdr-btn" id="chat-history-btn" title="Conversas salvas">💬 Histórico</button>
-        <button type="button" class="hdr-btn" id="chat-study-btn" title="Escolha temas e links para sua IA pessoal estudar só neste dispositivo">🎓 Meus Estudos</button>
-        <button type="button" class="hdr-btn" id="chat-local-ai-btn" style="display:none;" title="Baixar e rodar Papaléguas IA 100% offline no processador do celular">📱 IA Offline</button>
+        <button type="button" class="hdr-btn" id="chat-study-btn" style="display:none;" title="Desativado">🎓 Meus Estudos</button>
+        <button type="button" class="hdr-btn" id="chat-local-ai-btn" style="display:none;" title="Desativado">📱 IA Offline</button>
         <button type="button" class="hdr-btn is-primary" id="hdr-install-app-btn" title="Baixar App Oficial Papaléguas">⬇️ Baixar App</button>
         <button type="button" class="hdr-btn" id="pl-agent-tts-btn" title="Ativar/Desativar voz da Papaléguas IA" aria-pressed="false">🔇 Voz</button>
-        <button type="button" class="hdr-btn" id="chat-theme-btn" title="Alternar tema Claro/Escuro">🌓 Tema</button>
         <button type="button" class="hdr-btn" id="pl-agent-clear-btn" title="Iniciar nova conversa">✨ Nova</button>
         <button type="button" class="hdr-btn is-close" id="chat-close-btn" title="Fechar janela do chat">✕ Fechar</button>
       </div>
@@ -1010,7 +1043,7 @@
 
     <div class="pl-agent-chat-wrap" id="pl-agent-chat-wrap">
       <div class="pl-agent-messages" id="pl-agent-messages" aria-live="polite">
-        <div class="pl-agent-msg agent">Olá! ⚡ Sou a <strong>Papaléguas IA</strong>, sua inteligência artificial e agente oficial.<span id="pl-agent-promo-intro">
+        <div class="pl-agent-msg agent" data-i18n-welcome="1">Olá! ⚡ Sou a <strong>Papaléguas IA</strong>, sua inteligência artificial e agente oficial.<span id="pl-agent-promo-intro">
 
 Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em tela cheia, sem anúncios e com som em 2º plano (até com a tela apagada):</span>
           <div class="pl-agent-app-promo" id="pl-agent-app-promo-card">
@@ -1026,12 +1059,6 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
               <button type="button" class="pl-agent-app-promo-later" id="pl-agent-promo-later">Agora não</button>
             </div>
           </div>Pergunte qualquer coisa ou me peça para tocar músicas no <strong>DJ</strong>, buscar vídeos no <strong>BaixaTube</strong>, abrir <strong>Filmes</strong>, analisar o <strong>Mercado Financeiro</strong> ou pesquisar na web em tempo real!</div>
-      </div>
-
-      <div class="pl-agent-carousel-wrap" id="pl-agent-carousel-wrap" style="display:none;">
-        <button type="button" class="pl-agent-carousel-nav" id="pl-agent-carousel-prev" title="Assuntos anteriores" aria-label="Anterior">‹</button>
-        <div class="pl-agent-chips" id="pl-agent-chips"></div>
-        <button type="button" class="pl-agent-carousel-nav" id="pl-agent-carousel-next" title="Próximos assuntos" aria-label="Próximo">›</button>
       </div>
 
       <div class="pl-agent-input-hint" id="pl-agent-input-hint" role="status" aria-live="polite"></div>
@@ -1068,26 +1095,46 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
 
   <script>
     (function () {
+      // Chat exclusivo do navegador web: bloqueia e orienta quando aberto pelo APK ou apps instalados (Android/iOS/Windows/Linux).
       try {
-        if (localStorage.getItem('papaleguas_light_mode') === 'true') {
-          document.body.classList.add('light-mode');
+        const qs = String((window.location && window.location.search) || '');
+        const isAppQuery = /[?&](?:native_apk=1|app=(?:android|ios|windows|linux|desktop))\b/i.test(qs);
+        const isNativeApk = Boolean(window.PapaleguasAndroid || /PapaleguasAndroid/i.test(navigator.userAgent || ''));
+        const isElectron = Boolean(window.torBrowserAPI && window.torBrowserAPI.isElectron);
+        if (isAppQuery || isNativeApk || isElectron) {
+          document.body.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0d14;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;padding:24px;text-align:center;">' +
+            '<div style="max-width:420px;background:#111827;border:1px solid rgba(56,189,248,.35);border-radius:18px;padding:28px;">' +
+            '<div style="font-size:44px;margin-bottom:10px;">🌐</div>' +
+            '<h2 style="margin:0 0 10px;font-size:20px;color:#38bdf8;">Chat disponível só no navegador</h2>' +
+            '<p style="margin:0 0 20px;font-size:14px;line-height:1.55;color:#cbd5e1;">A Papaléguas IA fica disponível apenas no navegador web em <strong>papaleguas.app/chat</strong> para apresentar o sistema e ajudar a baixar o APK oficial.</p>' +
+            '<a href="/" style="display:inline-block;padding:11px 20px;border-radius:12px;background:linear-gradient(135deg,#06b6d4,#6366f1);color:#fff;font-weight:700;text-decoration:none;">Voltar para o Papaléguas</a>' +
+            '</div></div>';
+          window.__pplChatBlockedInApp = true;
+          return;
         }
       } catch (e) {}
-
-      const themeBtn = document.getElementById('chat-theme-btn');
-      if (themeBtn) {
-        themeBtn.addEventListener('click', () => {
-          const isLight = document.body.classList.toggle('light-mode');
-          try { localStorage.setItem('papaleguas_light_mode', isLight ? 'true' : 'false'); } catch (e) {}
-        });
-      }
+      const applyChatTheme = (isLight) => {
+        document.documentElement.classList.toggle('light-mode', Boolean(isLight));
+        document.body.classList.toggle('light-mode', Boolean(isLight));
+      };
+      try {
+        if (localStorage.getItem('papaleguas_light_mode') === 'true') applyChatTheme(true);
+      } catch (e) {}
+      window.addEventListener('message', (ev) => {
+        if (ev && ev.data && ev.data.type === 'ppl-theme-change') applyChatTheme(Boolean(ev.data.isLight));
+      });
+      window.addEventListener('storage', (ev) => {
+        if (ev && ev.key === 'papaleguas_light_mode') applyChatTheme(ev.newValue === 'true');
+      });
 
       const closeBtn = document.getElementById('chat-close-btn');
       if (closeBtn) {
         const hasApkForClose = Boolean(window.PapaleguasAndroid || (window.parent && window.parent !== window && window.parent.PapaleguasAndroid));
-        if (hasApkForClose) {
-          closeBtn.textContent = '🏠 Navegador';
-          closeBtn.title = 'Voltar para o navegador Papaléguas';
+        const hasOpenerPopup = Boolean(window.opener && !window.opener.closed);
+        if (hasApkForClose || !hasOpenerPopup) {
+          closeBtn.textContent = '🏠 Home';
+          closeBtn.title = 'Voltar para a Home do Papaléguas';
         }
         closeBtn.addEventListener('click', () => {
           if (hasApkForClose) {
@@ -1104,11 +1151,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
               return;
             }
           } catch (e) {}
-          try { window.close(); } catch (e) {}
-          setTimeout(() => {
-            if (window.history.length > 1) window.history.back();
-            else window.location.href = '/';
-          }, 120);
+          window.location.href = '/';
         });
       }
 
@@ -1128,6 +1171,8 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
       window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
         window.deferredInstallPrompt = e;
+        window.__plDeferredInstallPrompt = e;
+        if (typeof syncAgentPromoCard === 'function') syncAgentPromoCard();
       });
 
       const nativeApkBridge = (() => {
@@ -1139,19 +1184,21 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
       const isNativeApk = Boolean(nativeApkBridge) || /[?&]native_apk=1\b/i.test(String((window.location && window.location.search) || ''));
       const isElectronDesktop = Boolean(window.torBrowserAPI && window.torBrowserAPI.isElectron);
 
-      function triggerInstallApp() {
-        if (window.deferredInstallPrompt && osId === 'android') {
-          window.deferredInstallPrompt.prompt();
-          window.deferredInstallPrompt.userChoice.then((choice) => {
-            if (choice && choice.outcome === 'accepted') window.deferredInstallPrompt = null;
-          });
-          return;
+      async function triggerInstallApp() {
+        if (osId !== 'ios' && window.PapaleguasInstallGuide && typeof window.PapaleguasInstallGuide.tryOneClickPwa === 'function') {
+          const pwaRes = await window.PapaleguasInstallGuide.tryOneClickPwa();
+          if (pwaRes && pwaRes.supported) {
+            if (typeof syncAgentPromoCard === 'function') syncAgentPromoCard();
+            return;
+          }
         }
-        if (osId === 'android') {
-          window.location.href = '/api/download-app?os=android';
-          return;
+        const dlUrl = (osId === 'android' || osId === 'ios')
+          ? ('/api/download-app?os=' + encodeURIComponent(osId))
+          : ('/download/app?os=' + encodeURIComponent(osId));
+        window.location.href = dlUrl;
+        if (window.PapaleguasInstallGuide && typeof window.PapaleguasInstallGuide.show === 'function') {
+          window.PapaleguasInstallGuide.show(osId, { downloadUrl: dlUrl });
         }
-        window.location.href = '/download/app?os=' + encodeURIComponent(osId);
       }
 
       function syncAgentPromoCard() {
@@ -1182,7 +1229,17 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
         const titleEl = document.getElementById('pl-agent-promo-title');
         const descEl = document.getElementById('pl-agent-promo-desc');
         const ctaEl = document.getElementById('pl-agent-promo-cta');
-        if (osId === 'android') {
+        const hasOneClick = Boolean(
+          osId !== 'ios' &&
+          window.PapaleguasInstallGuide &&
+          typeof window.PapaleguasInstallGuide.getDeferredPrompt === 'function' &&
+          window.PapaleguasInstallGuide.getDeferredPrompt()
+        );
+        if (hasOneClick) {
+          if (titleEl) titleEl.textContent = '⚡ Instale o Papaléguas em 1 clique';
+          if (descEl) descEl.textContent = 'Tela cheia, zero anúncios e ícone direto na sua tela — sem precisar baixar arquivo!';
+          if (ctaEl) ctaEl.textContent = '⚡ Instalar App (1 clique)';
+        } else if (osId === 'android') {
           if (titleEl) titleEl.textContent = '🤖 Baixe o App Android Oficial (.apk)';
           if (descEl) descEl.textContent = 'Tela cheia, zero anúncios, som em 2º plano com tela apagada e ícone do Papaléguas no player!';
           if (ctaEl) ctaEl.textContent = '⬇️ Baixar App Android (.apk)';
@@ -1202,20 +1259,58 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
       }
       syncAgentPromoCard();
 
-      function openPortalUrl(url) {
-        if (nativeApkBridge) {
-          const target = url + (url.includes('?') ? '&' : '?') + 'app=android&native_apk=1';
+      const isMobileClient = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || (window.innerWidth > 0 && window.innerWidth <= 900);
+
+      function openPortalUrl(url, meta = {}) {
+        const cleanUrl = String(url || '/baixatube').trim();
+        // 1. Se o chat está aberto dentro de iframe do shell Papaléguas (index.html / APK / Desktop), delega para o host
+        try {
+          if (window.torBrowserAPI && typeof window.torBrowserAPI.sendToHost === 'function') {
+            window.torBrowserAPI.sendToHost('navigate-current-tab', cleanUrl);
+            return;
+          }
+        } catch (e) {}
+        try {
+          if (window.parent && window.parent !== window && typeof window.parent.postMessage === 'function') {
+            window.parent.postMessage({
+              type: 'navigate-current-tab',
+              url: cleanUrl,
+              videoId: meta && meta.videoId ? String(meta.videoId) : '',
+              query: meta && meta.query ? String(meta.query) : '',
+              title: meta && meta.title ? String(meta.title) : ''
+            }, '*');
+            return;
+          }
+        } catch (e) {}
+        // 2. APK Android nativo (WebView direto): mantém flags do app na mesma tela
+        if (nativeApkBridge || isNativeApk) {
+          const target = cleanUrl.includes('native_apk=1')
+            ? cleanUrl
+            : cleanUrl + (cleanUrl.includes('?') ? '&' : '?') + 'app=android&native_apk=1';
           window.location.href = target;
           return;
         }
+        // 3. Celular (navegador mobile): navega na MESMA aba (evita bloqueio de pop-up e Android App Links em _blank)
+        if (isMobileClient) {
+          window.location.href = cleanUrl;
+          return;
+        }
+        // 4. Desktop popup com opener
         try {
           if (window.opener && !window.opener.closed) {
-            window.opener.location.href = url;
+            window.opener.location.href = cleanUrl;
             window.opener.focus();
             return;
           }
         } catch (e) {}
-        window.open(url, '_blank', 'noopener,noreferrer');
+        try {
+          const opened = window.open(cleanUrl, '_blank');
+          if (!opened) {
+            window.location.href = cleanUrl;
+          }
+        } catch (e) {
+          window.location.href = cleanUrl;
+        }
       }
 
       const hdrInstallBtn = document.getElementById('hdr-install-app-btn');
@@ -1260,7 +1355,9 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
       const historyNewBtn = document.getElementById('chat-new-session-btn');
       const historyListEl = document.getElementById('chat-history-list');
 
-      const DEFAULT_PLACEHOLDER = input.getAttribute('placeholder') || 'Pergunte qualquer coisa para a Papaléguas IA...';
+      const DEFAULT_PLACEHOLDER = 'Pergunte qualquer coisa para a Papaléguas IA...';
+      const tUi = (s) => (window.pplI18n && typeof window.pplI18n.t === 'function') ? window.pplI18n.t(s) : s;
+      const getDefaultPlaceholder = () => tUi(DEFAULT_PLACEHOLDER);
       const initialWelcomeHtml = msgsEl.innerHTML;
       const agentHistory = [];
       let suggestionMode = false;
@@ -1268,35 +1365,33 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
       let hintTimer = null;
       let voiceEnabled = false;
       let pendingAttachment = null;
+      let activeStreamCtrl = null;
+      let activeStreamGen = 0;
 
-      // ---- Histórico persistente de conversas (localStorage) ----
+      function abortActiveAgentStream() {
+        activeStreamGen += 1;
+        if (activeStreamCtrl) {
+          try { activeStreamCtrl.abort(); } catch (e) {}
+          activeStreamCtrl = null;
+        }
+        input.disabled = false;
+        if (sendBtn) sendBtn.disabled = false;
+      }
+
+      // ---- Modo Privado Zero Rastros: conversas com a Niara vivem apenas em RAM (nunca gravadas) ----
       const SESSIONS_KEY = 'papaleguas_chat_sessions_v1';
       let currentSessionId = 'chat_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      try { localStorage.removeItem(SESSIONS_KEY); } catch (e) {}
 
       function loadSavedSessions() {
-        try {
-          const raw = localStorage.getItem(SESSIONS_KEY);
-          const arr = raw ? JSON.parse(raw) : [];
-          return Array.isArray(arr) ? arr : [];
-        } catch (e) { return []; }
+        try { localStorage.removeItem(SESSIONS_KEY); } catch (e) {}
+        return [];
       }
-      function writeSavedSessions(list) {
-        try {
-          localStorage.setItem(SESSIONS_KEY, JSON.stringify(list.slice(0, 25)));
-        } catch (e) {}
+      function writeSavedSessions() {
+        try { localStorage.removeItem(SESSIONS_KEY); } catch (e) {}
       }
       function persistCurrentSession() {
-        if (agentHistory.length === 0) return;
-        const firstUser = agentHistory.find((m) => m && m.role === 'user');
-        const title = String((firstUser && firstUser.content) || 'Nova conversa').replace(/\s+/g, ' ').trim().slice(0, 52);
-        const list = loadSavedSessions().filter((s) => s && s.id !== currentSessionId);
-        list.unshift({
-          id: currentSessionId,
-          title,
-          updatedAt: Date.now(),
-          messages: agentHistory.slice(-40)
-        });
-        writeSavedSessions(list);
+        try { localStorage.removeItem(SESSIONS_KEY); } catch (e) {}
       }
       function setHistoryDrawerOpen(open) {
         if (!historyDrawer || !historyBackdrop) return;
@@ -1305,6 +1400,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
         if (open) renderHistoryList();
       }
       function startNewChatSession() {
+        abortActiveAgentStream();
         currentSessionId = 'chat_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
         agentHistory.length = 0;
         setPendingAttachment(null);
@@ -1318,6 +1414,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
       }
       function openSavedSession(session) {
         if (!session || !Array.isArray(session.messages)) return;
+        abortActiveAgentStream();
         currentSessionId = session.id;
         agentHistory.length = 0;
         setPendingAttachment(null);
@@ -1407,12 +1504,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
       const localAiDeleteBtn = document.getElementById('local-ai-delete-btn');
 
       let localAiStatus = { supported: false, downloaded: false, loaded: false, downloading: false };
-      let preferLocalAi = Boolean(nativeApkBridge);
-      try {
-        const savedPref = localStorage.getItem(LOCAL_AI_MODE_KEY);
-        if (savedPref === '0') preferLocalAi = false;
-        else if (savedPref === '1' || nativeApkBridge) preferLocalAi = true;
-      } catch (e) {}
+      let preferLocalAi = false;
       let activeLocalStream = null;
 
       function readLocalAiStatus() {
@@ -1483,7 +1575,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
           localAiBtn.style.display = 'none';
           return;
         }
-        localAiBtn.style.display = '';
+        localAiBtn.style.display = 'none';
         const targetMeta = getActiveTierMeta(st);
         const srvMb = Number((targetMeta && targetMeta.sizeMb) || st.totalMb || 1147);
         const srvQuant = (targetMeta && targetMeta.quant) || 'Q8_4';
@@ -1591,36 +1683,26 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
       let forceWebMode = false;
 
       function readUserMemory() {
-        try {
-          const arr = JSON.parse(localStorage.getItem(PPL_USER_MEM_KEY) || '[]');
-          return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()).slice(-6) : [];
-        } catch (e) { return []; }
+        try { localStorage.removeItem(PPL_USER_MEM_KEY); } catch (e) {}
+        return [];
       }
-      function saveUserMemory(arr) {
-        try { localStorage.setItem(PPL_USER_MEM_KEY, JSON.stringify((arr || []).slice(-6))); } catch (e) {}
-        if (memBtn) memBtn.style.outline = (arr && arr.length) ? '1.5px solid #22d3ee' : '';
+      function saveUserMemory() {
+        try { localStorage.removeItem(PPL_USER_MEM_KEY); } catch (e) {}
+        if (memBtn) memBtn.style.outline = '';
       }
-      function autoLearnUserMemory(msgText) {
-        const t = String(msgText || '').trim();
-        const patterns = [
-          /(?:meu nome [eé]|me chame de|pode me chamar de)\s+([A-Za-zÀ-ÿ0-9\s]{2,32})/i,
-          /(?:lembre(?:-se)? que|guarde que|anote que)\s+(.{4,110})/i,
-          /(?:eu moro em|sou de)\s+([A-Za-zÀ-ÿ\s,-]{2,40})/i
-        ];
-        for (const rx of patterns) {
-          const m = t.match(rx);
-          if (m && m[0]) {
-            const fact = m[0].replace(/[.!?]+$/, '').trim().slice(0, 110);
-            const cur = readUserMemory();
-            if (!cur.some((f) => f.toLowerCase() === fact.toLowerCase())) {
-              cur.push(fact);
-              saveUserMemory(cur);
-            }
-            break;
-          }
-        }
+      function autoLearnUserMemory() {
+        try { localStorage.removeItem(PPL_USER_MEM_KEY); } catch (e) {}
       }
-      saveUserMemory(readUserMemory());
+      try {
+        const wipeChatTraces = () => {
+          try { localStorage.removeItem(SESSIONS_KEY); } catch (e) {}
+          try { localStorage.removeItem(PPL_USER_MEM_KEY); } catch (e) {}
+        };
+        wipeChatTraces();
+        window.addEventListener('pageshow', wipeChatTraces);
+        window.addEventListener('beforeunload', wipeChatTraces);
+        window.addEventListener('pagehide', wipeChatTraces);
+      } catch (e) {}
 
       if (webBtn) {
         webBtn.addEventListener('click', () => {
@@ -1709,7 +1791,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
 
           const renderUniversalUi = (st) => {
             if (!st) st = uai.getStatus();
-            localAiBtn.style.display = '';
+            localAiBtn.style.display = 'none';
             const icon = st.isIos ? '🍎' : '💻';
             const isActive = Boolean(st.preferLocal && (st.daemonOnline || st.webLlmReady));
             localAiBtn.classList.toggle('is-local-on', isActive);
@@ -1842,7 +1924,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
       // ---- Minha IA Pessoal: Estudo Independente por Temas & Links (Android, Linux, Windows, iOS & Web) ----
       const setupPersonalStudyUi = () => {
         const uai = window.PplLocalAi;
-        if (!uai) return;
+        if (!uai || typeof uai.addStudyTopic !== 'function' || typeof uai.studyTopicOrLink !== 'function' || typeof uai.setPersonalOnboarded !== 'function') return;
         // Garante que a memória pessoal IndexedDB carregue também no Android APK
         if (nativeApkBridge && typeof uai.init === 'function') {
           uai.init().catch(() => {});
@@ -2256,6 +2338,25 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
         });
       }
 
+      function getChatDeviceLang() {
+        const ui = String(window.__pplUiLang || '').trim().toLowerCase().slice(0, 2);
+        if (['pt', 'en', 'es', 'de', 'fr', 'it'].includes(ui)) return ui;
+        const nav = (navigator && ((Array.isArray(navigator.languages) && navigator.languages[0]) || navigator.language)) || 'en-US';
+        const base = String(nav).toLowerCase().slice(0, 2);
+        if (['pt', 'en', 'es', 'de', 'fr', 'it'].includes(base)) return base;
+        return 'en';
+      }
+      function getChatBcp47() {
+        const map = { pt: 'pt-BR', en: 'en-US', es: 'es-ES', de: 'de-DE', fr: 'fr-FR', it: 'it-IT' };
+        const ui = getChatDeviceLang();
+        const rawNav = String((navigator && ((Array.isArray(navigator.languages) && navigator.languages[0]) || navigator.language)) || '').trim();
+        if (rawNav && rawNav.toLowerCase().startsWith(ui)) return rawNav;
+        return map[ui] || 'en-US';
+      }
+      function tChat(s) {
+        return (typeof window.__pplTranslateText === 'function') ? window.__pplTranslateText(s) : s;
+      }
+
       function speakText(text) {
         if (!voiceEnabled || !window.speechSynthesis || !text) return;
         try {
@@ -2268,7 +2369,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
             .slice(0, 600);
           if (!clean) return;
           const utt = new SpeechSynthesisUtterance(clean);
-          utt.lang = 'pt-BR';
+          utt.lang = getChatBcp47();
           utt.rate = 1.05;
           window.speechSynthesis.speak(utt);
         } catch (e) {}
@@ -2286,14 +2387,14 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
             window.PapaleguasVoice.start({
               buttonEl: micBtn,
               inputEl: input,
-              lang: 'pt-BR',
-              placeholderMsg: '🎤 Ouvindo... fale agora!',
-              prompt: 'Fale sua pergunta para a Papaléguas IA...',
+              lang: getChatBcp47(),
+              placeholderMsg: tChat('🎤 Ouvindo... fale agora!'),
+              prompt: tChat('Fale sua pergunta para a Papaléguas IA...'),
               onStateChange: (st) => {
                 if (st === 'listening') {
-                  showInputHint('🎤 Ouvindo... fale agora!');
+                  showInputHint(tChat('🎤 Ouvindo... fale agora!'));
                 } else if (st === 'working') {
-                  showInputHint('⏳ Transcrevendo voz...');
+                  showInputHint(tChat('⏳ Transcrevendo voz...'));
                 }
               },
               onResult: (transcript) => {
@@ -2306,7 +2407,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
               },
               onError: () => {
                 gotVoiceError = true;
-                showInputHint('🎤 Não foi possível captar sua voz. Tente novamente.');
+                showInputHint(tChat('🎤 Não foi possível captar sua voz. Tente novamente.'));
               },
               onEnd: (ok) => {
                 if (ok || (!gotVoiceResult && !gotVoiceError)) {
@@ -2317,7 +2418,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
             return;
           }
           if (!SpeechRec) {
-            showInputHint('🎤 Reconhecimento de voz não disponível neste navegador.');
+            showInputHint(tChat('🎤 Reconhecimento de voz não disponível neste navegador.'));
             return;
           }
           if (listening && recognition) {
@@ -2326,12 +2427,12 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
           }
           try {
             recognition = new SpeechRec();
-            recognition.lang = 'pt-BR';
+            recognition.lang = getChatBcp47();
             recognition.interimResults = false;
             recognition.maxAlternatives = 1;
             listening = true;
             micBtn.classList.add('is-listening');
-            showInputHint('🎤 Ouvindo... fale agora!');
+            showInputHint(tChat('🎤 Ouvindo... fale agora!'));
             recognition.onresult = (ev) => {
               const transcript = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : '';
               if (transcript) {
@@ -2340,7 +2441,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
               }
             };
             recognition.onerror = () => {
-              showInputHint('🎤 Não foi possível captar sua voz. Tente novamente.');
+              showInputHint(tChat('🎤 Não foi possível captar sua voz. Tente novamente.'));
             };
             recognition.onend = () => {
               listening = false;
@@ -2370,17 +2471,13 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
         }
       });
 
+      let __ephemeralChatClientId = '';
       function getAgentClientId() {
-        try {
-          let id = localStorage.getItem('papaleguas_client_id') || '';
-          if (!id) {
-            id = 'ag_' + Math.random().toString(36).slice(2, 10);
-            localStorage.setItem('papaleguas_client_id', id);
-          }
-          return id;
-        } catch (e) {
-          return 'ag_session';
+        try { localStorage.removeItem('papaleguas_client_id'); } catch (e) {}
+        if (!__ephemeralChatClientId) {
+          __ephemeralChatClientId = 'ag_anon_' + Math.random().toString(36).slice(2, 10);
         }
+        return __ephemeralChatClientId;
       }
 
       function showInputHint(text) {
@@ -2417,7 +2514,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
           linkBtn.style.background = linkMode ? 'rgba(34, 197, 94, 0.25)' : '';
         }
         const lt = getLinkModeTexts();
-        input.placeholder = linkMode ? lt.ph : (suggestionMode ? 'Escreva sua sugestão de melhoria aqui e clique em Enviar...' : DEFAULT_PLACEHOLDER);
+        input.placeholder = linkMode ? lt.ph : (suggestionMode ? tUi('Escreva sua sugestão de melhoria aqui e clique em Enviar...') : getDefaultPlaceholder());
         if (linkMode) showInputHint(lt.hint);
         else if (!suggestionMode) showInputHint('');
       }
@@ -2440,8 +2537,8 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
         const curSug = document.getElementById('pl-agent-chip-suggestion');
         if (curSug) curSug.classList.toggle('is-active', suggestionMode);
         input.placeholder = suggestionMode
-          ? 'Escreva sua sugestão de melhoria aqui e clique em Enviar...'
-          : DEFAULT_PLACEHOLDER;
+          ? tUi('Escreva sua sugestão de melhoria aqui e clique em Enviar...')
+          : getDefaultPlaceholder();
         if (!suggestionMode) showInputHint('');
       }
 
@@ -2563,11 +2660,35 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
           const cleanUrl = rawUrl.replace(/[.,;!?)]+$/, '');
           const tail = rawUrl.slice(cleanUrl.length);
           let host = 'Abrir link';
-          try { host = new URL(cleanUrl).hostname.replace(/^www\./, ''); } catch (e) {}
+          let ytVidMatch = null;
+          try {
+            const u = new URL(cleanUrl);
+            host = u.hostname.replace(/^www\./, '');
+            if (/(?:^|\.)youtube\.com$/i.test(host)) {
+              ytVidMatch = u.searchParams.get('v') || (u.pathname.match(/^\/(?:shorts|live|embed)\/([a-zA-Z0-9_-]{11})/) || [])[1] || null;
+            } else if (host === 'youtu.be') {
+              ytVidMatch = (u.pathname.match(/^\/([a-zA-Z0-9_-]{11})/) || [])[1] || null;
+            }
+          } catch (e) {}
+          if (ytVidMatch && /^[a-zA-Z0-9_-]{11}$/.test(ytVidMatch)) {
+            const rawBt = '/baixatube?v=' + encodeURIComponent(ytVidMatch);
+            const btHref = typeof window.encryptPplSearchUrl === 'function' ? window.encryptPplSearchUrl(rawBt) : rawBt;
+            return `<a class="pl-chat-link" href="${btHref}">📺 Assistir no BaixaTube</a>${tail}`;
+          }
           const label = host === 'news.google.com' ? '🔗 Ler notícia na fonte' : `🔗 Abrir (${host})`;
           return `<a class="pl-chat-link" href="${cleanUrl}" target="_blank" rel="noopener noreferrer">${label}</a>${tail}`;
         });
         return html;
+      }
+
+      function buildBaixaTubeVideoUrl(videoId, topic, title) {
+        const vid = String(videoId || '').trim();
+        const q = String(topic || title || '').trim().slice(0, 90);
+        const t = String(title || '').trim().slice(0, 120);
+        const raw = '/baixatube?v=' + encodeURIComponent(vid)
+          + (q ? '&q=' + encodeURIComponent(q) : '')
+          + (t ? '&title=' + encodeURIComponent(t) : '');
+        return typeof window.encryptPplSearchUrl === 'function' ? window.encryptPplSearchUrl(raw) : raw;
       }
 
       function triggerPortalAction(action) {
@@ -2577,7 +2698,12 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
         } else if (action.type === 'music') {
           openPortalUrl(action.url && action.url.includes('?') ? action.url : '/musica');
         } else if (action.type === 'youtube') {
-          openPortalUrl('/baixatube');
+          if (action.query) {
+            const rawSearch = '/baixatube?q=' + encodeURIComponent(action.query);
+            openPortalUrl(typeof window.encryptPplSearchUrl === 'function' ? window.encryptPplSearchUrl(rawSearch) : rawSearch, { query: action.query });
+          } else {
+            openPortalUrl('/baixatube');
+          }
         } else if (action.type === 'movies') {
           openPortalUrl('/filmes');
         }
@@ -2653,15 +2779,26 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
               });
             } else if (action.type === 'youtube' || action.type === 'movies') {
               actBtn.textContent = action.type === 'movies' ? '🎬 Assistir' : '📺 Ver';
-              actBtn.addEventListener('click', (ev) => {
-                ev.stopPropagation();
+              const openItemNow = (ev) => {
+                if (ev) ev.stopPropagation();
                 if (it.id) {
-                  const rawPortal = (action.type === 'movies' ? '/filmes?v=' : '/baixatube?v=') + encodeURIComponent(it.id);
-                  openPortalUrl((action.type !== 'movies' && typeof window.encryptPplSearchUrl === 'function') ? window.encryptPplSearchUrl(rawPortal) : rawPortal);
+                  if (action.type === 'youtube') {
+                    const topic = action.query || it.title || '';
+                    openPortalUrl(buildBaixaTubeVideoUrl(it.id, topic, it.title || ''), {
+                      videoId: it.id,
+                      query: topic,
+                      title: it.title || ''
+                    });
+                  } else {
+                    openPortalUrl('/filmes?v=' + encodeURIComponent(it.id));
+                  }
                 } else {
                   triggerPortalAction(action);
                 }
-              });
+              };
+              actBtn.addEventListener('click', openItemNow);
+              row.style.cursor = 'pointer';
+              row.addEventListener('click', openItemNow);
             } else {
               actBtn.textContent = 'Abrir';
               actBtn.addEventListener('click', (ev) => {
@@ -2673,6 +2810,89 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
             list.appendChild(row);
           });
           card.appendChild(list);
+        }
+
+        if (Array.isArray(action.recommendedItems) && action.recommendedItems.length > 0) {
+          const recWrap = document.createElement('div');
+          recWrap.className = 'pl-niara-rec-section';
+          const recTitle = document.createElement('div');
+          recTitle.className = 'pl-niara-rec-title';
+          recTitle.textContent = '✨ Recomendados pela Niara';
+          recWrap.appendChild(recTitle);
+          const recList = document.createElement('div');
+          recList.className = 'pl-niara-media-list';
+          action.recommendedItems.forEach((it) => {
+            const row = document.createElement('div');
+            row.className = 'pl-niara-media-item';
+            if (it.cover) {
+              const img = document.createElement('img');
+              img.className = 'pl-niara-media-thumb';
+              img.src = it.cover;
+              img.alt = '';
+              img.loading = 'lazy';
+              row.appendChild(img);
+            }
+            const info = document.createElement('div');
+            info.className = 'pl-niara-media-info';
+            const t = document.createElement('div');
+            t.className = 'pl-niara-media-title';
+            t.textContent = it.title || '';
+            const s = document.createElement('div');
+            s.className = 'pl-niara-media-sub';
+            s.textContent = (it.subtitle || '') + (it.duration && typeof it.duration === 'string' ? ` • ${it.duration}` : '');
+            info.appendChild(t);
+            info.appendChild(s);
+            row.appendChild(info);
+            const actBtn = document.createElement('button');
+            actBtn.type = 'button';
+            actBtn.className = 'pl-niara-play-btn';
+            actBtn.textContent = '📺 Ver';
+            const openRecNow = (ev) => {
+              if (ev) ev.stopPropagation();
+              if (it.id) {
+                const topic = action.query || it.title || '';
+                openPortalUrl(buildBaixaTubeVideoUrl(it.id, topic, it.title || ''), {
+                  videoId: it.id,
+                  query: topic,
+                  title: it.title || ''
+                });
+              } else {
+                triggerPortalAction(action);
+              }
+            };
+            actBtn.addEventListener('click', openRecNow);
+            row.style.cursor = 'pointer';
+            row.addEventListener('click', openRecNow);
+            row.appendChild(actBtn);
+            recList.appendChild(row);
+          });
+          recWrap.appendChild(recList);
+          card.appendChild(recWrap);
+        }
+
+        if (Array.isArray(action.recommendedTopics) && action.recommendedTopics.length > 0) {
+          const chipsWrap = document.createElement('div');
+          chipsWrap.className = 'pl-niara-rec-section';
+          const chipsTitle = document.createElement('div');
+          chipsTitle.className = 'pl-niara-rec-title';
+          chipsTitle.textContent = '🔎 Explorar no BaixaTube';
+          chipsWrap.appendChild(chipsTitle);
+          const chipsRow = document.createElement('div');
+          chipsRow.className = 'pl-niara-rec-chips';
+          action.recommendedTopics.forEach((topic) => {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'pl-niara-rec-chip';
+            chip.textContent = `🔍 ${topic}`;
+            chip.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              const rawSearch = '/baixatube?q=' + encodeURIComponent(topic);
+              openPortalUrl(typeof window.encryptPplSearchUrl === 'function' ? window.encryptPplSearchUrl(rawSearch) : rawSearch, { query: topic });
+            });
+            chipsRow.appendChild(chip);
+          });
+          chipsWrap.appendChild(chipsRow);
+          card.appendChild(chipsWrap);
         }
 
         containerEl.appendChild(card);
@@ -2820,14 +3040,14 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
           msg = `Resuma e explique os pontos principais do arquivo ${attachedDoc.name}`;
         }
         if (!msg) {
-          showInputHint('✏️ Escreva algo ou anexe um arquivo antes de enviar.');
+          showInputHint(tUi('✏️ Escreva algo ou anexe um arquivo antes de enviar.'));
           input.focus();
           return;
         }
         const isFeedback = Boolean(opts.isFeedback || suggestionMode);
         const extractUrlMode = Boolean(opts.extractUrlMode || linkMode);
         if (isFeedback && msg.length < 3) {
-          showInputHint('💡 Escreva sua sugestão com pelo menos 3 caracteres para enviar.');
+          showInputHint(tUi('💡 Escreva sua sugestão com pelo menos 3 caracteres para enviar.'));
           input.focus();
           return;
         }
@@ -2839,6 +3059,8 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
         showInputHint('');
         setSuggestionMode(false);
         setLinkMode(false);
+        abortActiveAgentStream();
+        const myStreamGen = activeStreamGen;
         if (attachedDoc) setPendingAttachment(null);
         const displayUserMsg = attachedDoc ? `📎 ${attachedDoc.name}\n${msg}` : msg;
         appendMsg('user', displayUserMsg, false);
@@ -2851,7 +3073,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
         const typingEl = appendMsg('agent', attachedDoc ? `📄 Analisando ${attachedDoc.name}...` : 'Papaléguas IA está pensando...', false, { isTyping: true });
 
         // Comandos naturais de Estudo Pessoal ("estude sobre programação", "aprenda com esse link https://...")
-        if (window.PplLocalAi && !attachedDoc && !isFeedback) {
+        if (window.PplLocalAi && typeof window.PplLocalAi.studyTopicOrLink === 'function' && !attachedDoc && !isFeedback) {
           const studyLinkMatch = msg.match(/(?:estud[ae]|aprend[ae]|leia|pesquis[ae]|traga\s+resultados)[\s\S]{0,40}?(https?:\/\/[^\s]+|www\.[^\s]+)/i);
           const studyTopicMatch = !studyLinkMatch && msg.match(/^(?:quero\s+que\s+(?:voc[eê]|voce)\s+)?(?:estud[ae]|aprend[ae]|se\s+dedique\s+[aà]|foque\s+em|acompanhe)\s+(?:sobre\s+|o\s+tema\s+|em\s+)?(.{3,80})$/i);
           if (studyLinkMatch || studyTopicMatch) {
@@ -2880,17 +3102,9 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
           }
         }
 
-        // No APK Android, usa SEMPRE a IA local do celular (0% CPU de IA no servidor!) com acesso à internet ao vivo quando online
-        const liveLocalSt = readLocalAiStatus() || localAiStatus || {};
-        const localModelReadyOrBundled = Boolean(liveLocalSt.supported && (liveLocalSt.downloaded || liveLocalSt.extractingBundled || liveLocalSt.bundledInApk));
-        const usedWebToggle = Boolean(forceWebMode);
-        const shouldUseLocalApkAi = Boolean(
-          nativeApkBridge
-          && typeof nativeApkBridge.startLocalAiChatStream === 'function'
-          && !attachedDoc && !extractUrlMode && !isFeedback
-          && localModelReadyOrBundled
-          && (preferLocalAi || navigator.onLine === false)
-        );
+        // Chat exclusivo do navegador web: sempre responde pelo servidor (zero IA local no APK/desktop/iOS)
+        const shouldUseLocalApkAi = false;
+        const liveLocalSt = {};
         if (shouldUseLocalApkAi) {
           // 0. Resposta Simbólica Instantânea (<1ms, 0% CPU/bateria) antes de acordar o modelo ARM64!
           if (!usedWebToggle && window.PplLocalAi && typeof window.PplLocalAi.trySymbolicReasoning === 'function') {
@@ -2918,7 +3132,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
             if (window.top && window.top !== window) window.top.__onNativeLocalAiEvent = handleNativeLocalAiEvent;
           } catch (e) {}
 
-          const uiLang = (window.__pplUiLang && window.__pplUiLang !== 'pt') ? window.__pplUiLang : 'pt';
+          const uiLang = getChatDeviceLang();
           let enrichedApkMsg = msg;
           let liveWebSources = [];
           try {
@@ -3017,18 +3231,18 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
           if (sendBtn) sendBtn.disabled = false;
           input.focus();
           return;
-        } else if (nativeApkBridge && preferLocalAi && !attachedDoc && !extractUrlMode && !isFeedback) {
+        } else if (nativeApkBridge && preferLocalAi && !attachedDoc && !extractUrlMode && !isFeedback && navigator.onLine === false) {
           if (typingEl && typingEl.parentNode) typingEl.remove();
-          appendMsg('agent', '⚠️ A IA local ainda não está instalada neste APK (' + (liveLocalSt.lastError || ('supported=' + Boolean(liveLocalSt.supported) + ', downloaded=' + Boolean(liveLocalSt.downloaded))) + '). Atualize para o APK v1.0.25+ ou toque em 📱 IA Offline no topo para baixar o modelo no celular.', false);
+          appendMsg('agent', '⚠️ A IA local ainda não está instalada neste APK (' + (liveLocalSt.lastError || ('supported=' + Boolean(liveLocalSt.supported) + ', downloaded=' + Boolean(liveLocalSt.downloaded))) + '). Conecte à internet ou toque em 📱 IA Offline no topo para baixar o modelo no celular.', false);
           input.disabled = false;
           if (sendBtn) sendBtn.disabled = false;
           input.focus();
           return;
-        } else if (!nativeApkBridge && window.PplLocalAi && !attachedDoc && !extractUrlMode && !isFeedback) {
+        } else if (false) {
           const uai = window.PplLocalAi;
           const canSymbolic = Boolean(uai.trySymbolicReasoning(msg));
           if (canSymbolic || uai.shouldHandleLocally()) {
-            const uiLang = (window.__pplUiLang && window.__pplUiLang !== 'pt') ? window.__pplUiLang : 'pt';
+            const uiLang = getChatDeviceLang();
             let localBubble = null;
             let localText = '';
             const handled = await uai.streamChat({
@@ -3075,6 +3289,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
         }
 
         const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        activeStreamCtrl = ctrl;
         let fetchTimer = ctrl ? setTimeout(() => ctrl.abort(), 125000) : null;
         const refreshFetchTimer = (ms) => {
           if (!ctrl) return;
@@ -3106,6 +3321,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
 
         let userMemoryStr = '';
         let useForceWeb = false;
+        let chatPayload = null;
         try {
           autoLearnUserMemory(msg);
           userMemoryStr = buildUserMemoryContext();
@@ -3122,27 +3338,28 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
           }
           const savedManualCountry = (() => { try { const c = localStorage.getItem('papaleguas_country') || ''; return (c && c !== 'auto') ? c.toUpperCase() : ''; } catch (e) { return ''; } })();
           const chatDeviceCountry = String(savedManualCountry || (window.__pplClientLocale && window.__pplClientLocale.country) || '').toUpperCase();
-          const chatDeviceLang = (window.__pplUiLang && window.__pplUiLang !== 'pt') ? window.__pplUiLang : ((window.__pplClientLocale && window.__pplClientLocale.lang) || (navigator && (navigator.language || (navigator.languages && navigator.languages[0]))) || 'pt-BR');
+          const chatDeviceLang = getChatBcp47();
+          chatPayload = {
+            message: msg,
+            attachment: attachedDoc || undefined,
+            clientId: getAgentClientId(),
+            country: chatDeviceCountry || undefined,
+            lang: chatDeviceLang,
+            forceLang: (window.__pplUiLangForced && window.__pplUiLang) ? window.__pplUiLang : '',
+            timezone: (typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : '',
+            history: agentHistory.slice(0, -1).slice(-12),
+            senderType: 'human',
+            isFeedback,
+            extractUrlMode,
+            forceWeb: useForceWeb,
+            userMemory: userMemoryStr || undefined,
+            fromApk: /[?&](?:native_apk=1|app=android)\b/i.test(window.location.search) || /PapaleguasAndroid/i.test(navigator.userAgent || '')
+          };
           const res = await fetch('/api/site-agent/stream', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal: ctrl ? ctrl.signal : undefined,
-            body: JSON.stringify({
-              message: msg,
-              attachment: attachedDoc || undefined,
-              clientId: getAgentClientId(),
-              country: chatDeviceCountry || undefined,
-              lang: chatDeviceLang,
-              forceLang: (window.__pplUiLangForced && window.__pplUiLang) ? window.__pplUiLang : '',
-              timezone: (typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : '',
-              history: agentHistory.slice(0, -1).slice(-12),
-              senderType: 'human',
-              isFeedback,
-              extractUrlMode,
-              forceWeb: useForceWeb,
-              userMemory: userMemoryStr || undefined,
-              fromApk: /[?&](?:native_apk=1|app=android)\b/i.test(window.location.search) || /PapaleguasAndroid/i.test(navigator.userAgent || '')
-            })
+            body: JSON.stringify(chatPayload)
           });
           if (!res.ok) {
             throw new Error(res.status === 429 ? 'rate_limit' : ('HTTP_' + res.status));
@@ -3154,6 +3371,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
             const decoder = new TextDecoder('utf-8');
             let sseBuf = '';
             const processSsePart = (part) => {
+              if (myStreamGen !== activeStreamGen) return;
               const lines = String(part || '').split(/\r?\n/);
               let currentEvent = 'message';
               let dataStr = '';
@@ -3185,6 +3403,10 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
             };
             while (true) {
               const { value, done } = await reader.read();
+              if (myStreamGen !== activeStreamGen) {
+                try { reader.cancel(); } catch (e) {}
+                return;
+              }
               if (done) {
                 sseBuf += decoder.decode();
                 if (sseBuf.trim()) processSsePart(sseBuf);
@@ -3199,7 +3421,11 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
             }
           }
 
+          if (myStreamGen !== activeStreamGen) return;
           if (typingEl && typingEl.parentNode) typingEl.remove();
+          if ((!finalData || (!finalData.reply && !finalData.action)) && !streamedText) {
+            throw new Error('empty_sse_stream');
+          }
           const data = finalData || { reply: streamedText };
           const reply = (data && data.reply) ? data.reply : (streamedText || 'Obrigado pela mensagem! Me conte o que mais podemos conversar.');
           if (streamBubble && streamBubble.parentNode) streamBubble.remove();
@@ -3211,57 +3437,69 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
           speakText(reply);
           if (data && data.action) renderNiaraActionCard(data.action, msgBubbleEl || msgsEl.lastElementChild);
         } catch (err) {
+          if (myStreamGen !== activeStreamGen) {
+            if (typingEl && typingEl.parentNode) typingEl.remove();
+            if (streamBubble && streamBubble.parentNode) streamBubble.remove();
+            return;
+          }
           let recovered = false;
           if (!streamedText && (!err || (err.message !== 'rate_limit' && err.name !== 'AbortError'))) {
+            const fbCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+            activeStreamCtrl = fbCtrl;
+            const fbTimer = fbCtrl ? setTimeout(() => fbCtrl.abort(), 45000) : null;
             try {
               const fbRes = await fetch('/api/site-agent', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  message: msg,
-                  attachment: attachedDoc || undefined,
-                  clientId: getAgentClientId(),
-                  country: chatDeviceCountry || undefined,
-                  lang: chatDeviceLang,
-                  forceLang: (window.__pplUiLangForced && window.__pplUiLang) ? window.__pplUiLang : '',
-                  history: agentHistory.slice(0, -1).slice(-10),
-                  senderType: 'human',
-                  isFeedback,
-                  forceWeb: useForceWeb,
-                  userMemory: userMemoryStr || undefined
-                })
+                signal: fbCtrl ? fbCtrl.signal : undefined,
+                body: JSON.stringify(Object.assign({}, chatPayload, {
+                  history: agentHistory.slice(0, -1).slice(-10)
+                }))
               });
+              if (myStreamGen !== activeStreamGen) return;
               if (fbRes.ok) {
                 const fbData = await fbRes.json();
-                if (fbData && fbData.reply) {
+                if (myStreamGen !== activeStreamGen) return;
+                if (fbData && (fbData.reply || fbData.action)) {
+                  const fbReply = fbData.reply || 'Obrigado pela mensagem! Me conte o que mais podemos conversar.';
                   if (typingEl && typingEl.parentNode) typingEl.remove();
                   if (streamBubble && streamBubble.parentNode) streamBubble.remove();
-                  const msgBubbleEl = appendMsg('agent', fbData.reply, Boolean(fbData.feedbackSaved), { marketReport: fbData.marketReport });
-                  agentHistory.push({ role: 'assistant', content: fbData.reply });
+                  const msgBubbleEl = appendMsg('agent', fbReply, Boolean(fbData.feedbackSaved), { marketReport: fbData.marketReport });
+                  requestAnimationFrame(() => { msgsEl.scrollTop = msgsEl.scrollHeight; });
+                  agentHistory.push({ role: 'assistant', content: fbReply });
                   persistCurrentSession();
-                  speakText(fbData.reply);
+                  speakText(fbReply);
                   if (fbData.action) renderNiaraActionCard(fbData.action, msgBubbleEl || msgsEl.lastElementChild);
                   recovered = true;
                 }
               }
-            } catch (fbErr) {}
+            } catch (fbErr) {} finally {
+              if (fbTimer) clearTimeout(fbTimer);
+            }
           }
           if (!recovered) {
             if (typingEl && typingEl.parentNode) typingEl.remove();
             if (streamBubble && streamBubble.parentNode) streamBubble.remove();
+            if (myStreamGen !== activeStreamGen) return;
             agentHistory.pop();
-            const errMsg = (err && err.message === 'rate_limit')
-              ? 'Muitas mensagens seguidas. Aguarde alguns segundos e tente novamente!'
-              : (err && err.name === 'AbortError'
-                  ? 'A consulta demorou um pouco mais que o normal. Clique abaixo para tentar novamente.'
-                  : 'Opa, houve uma instabilidade momentânea. Tente enviar sua mensagem novamente!');
+            const partialText = streamedText ? streamedText.trim() : '';
+            const errMsg = partialText
+              ? (partialText + '\n\n⚠️ *(Conexão interrompida antes do fim — clique abaixo para tentar novamente.)*')
+              : ((err && err.message === 'rate_limit')
+                  ? 'Muitas mensagens seguidas. Aguarde alguns segundos e tente novamente!'
+                  : (err && err.name === 'AbortError'
+                      ? 'A consulta demorou um pouco mais que o normal. Clique abaixo para tentar novamente.'
+                      : 'Opa, houve uma instabilidade momentânea. Tente enviar sua mensagem novamente!'));
             appendMsg('agent', errMsg, false, { retryText: msg, retryFeedback: isFeedback });
           }
         } finally {
           if (fetchTimer) clearTimeout(fetchTimer);
-          input.disabled = false;
-          if (sendBtn) sendBtn.disabled = false;
-          input.focus();
+          if (myStreamGen === activeStreamGen) {
+            activeStreamCtrl = null;
+            input.disabled = false;
+            if (sendBtn) sendBtn.disabled = false;
+            input.focus();
+          }
         }
       }
 
@@ -3306,7 +3544,7 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
               setSuggestionMode(false);
             } else {
               setSuggestionMode(true);
-              showInputHint('💡 Escreva sua sugestão abaixo e clique em Enviar.');
+              showInputHint(tUi('💡 Escreva sua sugestão abaixo e clique em Enviar.'));
               input.focus();
             }
             return;
@@ -3427,5 +3665,6 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
       } catch (e) {}
     })();
   </script>
+  <script defer src="/install-guide.js?v=1"></script>
 </body>
 </html>

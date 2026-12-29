@@ -204,7 +204,7 @@
         if (typeof data.serverLogsPaused === 'boolean' && elServerLogsSelect) {
           elServerLogsSelect.value = data.serverLogsPaused ? 'paused' : 'enabled';
         }
-        updateTunnelUi(data.cloudflareTunnelUrl || 'https://papaleguas.app', data.lanAccessUrl);
+        updateTunnelUi(data.cloudflareTunnelUrl || 'https://papaleguas.app');
         loadMetrics();
         loadTelegramBotStatus();
       }
@@ -240,20 +240,6 @@
       { date: '2026-09-14', label: 'Hoje', visits: 35, conversions: 5 }
     ]);
     rawIpList = [
-      {
-        ip: '192.168.1.15',
-        ipVersion: 'IPv4',
-        isLocal: true,
-        visitsCount: 14,
-        conversions: 3,
-        firstSeen: new Date(Date.now() - 3600000).toISOString(),
-        lastSeen: new Date().toISOString(),
-        device: '📱 Samsung Galaxy S23 (Android 14) [Rede Local Wi-Fi]',
-        screen: '1080x2340',
-        localSubnet: '192.168.1.0/24',
-        discoveredDevices: ['Smart TV Roku (192.168.1.50)', 'TV Sala Living (192.168.1.55)'],
-        geo: { country: 'Brasil (Local)', city: 'Rede Local Wi-Fi', flag: '🏠', isp: 'Wi-Fi Doméstico' }
-      },
       {
         ip: '189.40.50.60',
         ipVersion: 'IPv4',
@@ -407,7 +393,7 @@
       if (typeof data.isTrackingEnabled === 'boolean') {
         updateTrackingUi(data.isTrackingEnabled);
       }
-      updateTunnelUi(data.cloudflareTunnelUrl || 'https://papaleguas.app', data.lanAccessUrl);
+      updateTunnelUi(data.cloudflareTunnelUrl || 'https://papaleguas.app');
 
       renderOverview(data.overview);
       if (data.rustEngine && data.rustEngine.isActive) {
@@ -421,14 +407,13 @@
       }
       renderAcceptance(data.acceptance);
       renderEvolutionChart(data.evolutionChart);
-      rawIpList = data.ipList || [];
+      rawIpList = (data.ipList || []).filter(item => item && !item.isLocal);
       updateFilterCounts(rawIpList);
       applyIpFilterAndRender();
-      rawRequestsList = data.recentRequests || [];
+      rawRequestsList = (data.recentRequests || []).filter(r => r && !r.isLocal);
       updateRequestFilterCounts(rawRequestsList);
       applyRequestFilterAndRender();
       renderBlockedIpsUi(data.blockedIps || [], data.totalBlockedIps, data.totalHitsBlocked);
-      loadBotCommanderUi();
       if (activeWindowIpKey) {
         if (!isWindowMinimized) {
           renderIpWindow();
@@ -503,7 +488,6 @@
     const v4 = list.filter(item => (item.ipVersion || 'IPv4') === 'IPv4').length;
     const v6 = list.filter(item => item.ipVersion === 'IPv6').length;
     const ext = list.filter(item => !item.isLocal).length;
-    const loc = list.filter(item => item.isLocal).length;
     const blocked = list.filter(item => item.isBlocked).length;
 
     const elCountAll = document.getElementById('count-all');
@@ -513,7 +497,6 @@
     const elCountV4 = document.getElementById('count-ipv4');
     const elCountV6 = document.getElementById('count-ipv6');
     const elCountExt = document.getElementById('count-external');
-    const elCountLoc = document.getElementById('count-local');
     const elCountBlocked = document.getElementById('count-blocked');
 
     if (elCountAll) elCountAll.textContent = total;
@@ -523,7 +506,6 @@
     if (elCountV4) elCountV4.textContent = v4;
     if (elCountV6) elCountV6.textContent = v6;
     if (elCountExt) elCountExt.textContent = ext;
-    if (elCountLoc) elCountLoc.textContent = loc;
     if (elCountBlocked) elCountBlocked.textContent = blocked;
   }
 
@@ -542,7 +524,6 @@
       if (currentFilter === 'ipv4' && ver !== 'IPv4') return false;
       if (currentFilter === 'ipv6' && ver !== 'IPv6') return false;
       if (currentFilter === 'external' && item.isLocal) return false;
-      if (currentFilter === 'local' && !item.isLocal) return false;
       if (currentFilter === 'blocked' && !item.isBlocked) return false;
 
       // 2. Filtro de Busca Textual (IP, Cidade, Provedor, Aparelho ou URL)
@@ -552,15 +533,13 @@
         const countryMatch = (item.geo?.country || '').toLowerCase().includes(q);
         const ispMatch = (item.geo?.isp || '').toLowerCase().includes(q);
         const deviceMatch = (item.device || '').toLowerCase().includes(q);
-        const subnetMatch = (item.localSubnet || '').toLowerCase().includes(q);
         const clientMatch = (item.clientName || item.geo?.reverse || item.geo?.org || '').toLowerCase().includes(q);
         const serverMatch = (item.serverName || currentServerName || '').toLowerCase().includes(q);
         const timeStr = item.lastSeen ? new Date(item.lastSeen).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).toLowerCase() : '';
         const dateStr = item.lastSeen ? new Date(item.lastSeen).toLocaleDateString('pt-BR').toLowerCase() : '';
         const timeMatch = timeStr.includes(q) || dateStr.includes(q);
-        const discMatch = Array.isArray(item.discoveredDevices) && item.discoveredDevices.some(d => (d || '').toLowerCase().includes(q));
 
-        if (!ipMatch && !cityMatch && !countryMatch && !ispMatch && !deviceMatch && !subnetMatch && !clientMatch && !serverMatch && !timeMatch && !discMatch) {
+        if (!ipMatch && !cityMatch && !countryMatch && !ispMatch && !deviceMatch && !clientMatch && !serverMatch && !timeMatch) {
           return false;
         }
       }
@@ -751,7 +730,7 @@
     const subEl = document.getElementById('ip-min-subtitle');
     if (titleEl) titleEl.textContent = `IP: ${item.ip}`;
     if (subEl) {
-      const city = item.geo?.city ? `${item.geo.city}` : (item.geo?.country || (item.isLocal ? 'Local' : ''));
+      const city = item.geo?.city ? `${item.geo.city}` : (item.geo?.country || 'Internet');
       subEl.textContent = `${allReqs.length} requisições • ${city || 'Ativo'}`;
     }
     dock.style.display = 'flex';
@@ -774,13 +753,13 @@
 
     const allReqs = getRequestsForIp(item);
     const geo = item.geo || {};
-    const flag = geo.flag || (item.isLocal ? '🏠' : '🌐');
-    const cityStr = geo.city ? `${geo.city} - ${geo.country}` : (geo.country || (item.isLocal ? 'Rede Local' : 'Desconhecido'));
+    const flag = geo.flag || '🌐';
+    const cityStr = geo.city ? `${geo.city} - ${geo.country}` : (geo.country || 'Desconhecido');
     const isOnline = !!item.isOnline;
     const timeStr = item.lastSeen ? new Date(item.lastSeen).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '--:--';
     const dateStr = item.lastSeen ? new Date(item.lastSeen).toLocaleDateString('pt-BR') : '';
     const ipVer = item.ipVersion || 'IPv4';
-    const networkType = item.isLocal ? 'Rede Wi-Fi / Local' : 'Rede Externa / WAN';
+    const networkType = 'Rede Externa / WAN';
 
     // Contadores para chips de filtro
     const countAll = allReqs.length;
@@ -1052,9 +1031,9 @@
 
     elIpTableBody.innerHTML = ipList.map(item => {
       const geo = item.geo || {};
-      const flag = geo.flag || (item.isLocal ? '🏠' : '🌐');
-      const countryStr = geo.country || (item.isLocal ? 'Rede Local' : 'Desconhecido');
-      const clientNameStr = item.clientName || geo.reverse || geo.org || geo.isp || item.device || (item.isLocal ? 'Rede Local' : 'Cliente Externo');
+      const flag = geo.flag || '🌐';
+      const countryStr = geo.country || 'Desconhecido';
+      const clientNameStr = item.clientName || geo.reverse || geo.org || geo.isp || item.device || 'Cliente Externo';
       const clientOrgStr = item.clientOrg || geo.org || geo.isp || '';
       const showSubOrg = clientOrgStr && clientOrgStr !== clientNameStr;
       const timeStr = item.lastSeen
@@ -1064,6 +1043,8 @@
         ? new Date(item.lastSeen).toLocaleDateString('pt-BR')
         : '';
       const isOnline = !!item.isOnline;
+      const isHuman = Boolean(item.isHuman && !item.isBot);
+      const clientCat = String(item.clientCategory || (isHuman ? '👤 Humano' : '🤖 Bot'));
       const ipKey = String(item.ip || 'ip').replace(/[^a-zA-Z0-9]/g, '_');
       const allReqs = getRequestsForIp(item);
 
@@ -1071,11 +1052,13 @@
         <tr class="ip-row-card ${isOnline ? 'ip-row-connected-now' : ''}">
           <td class="td-ip" data-label="IP">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span class="ip-badge clickable ${isOnline ? 'ip-badge-online' : ''}" onclick="window.openIpWindow('${ipKey}')" title="Clique para ver requests deste IP">${escapeHtml(item.ip)}</span>
-              ${isOnline
-                ? `<span class="ip-online-indicator" title="Conectado agora"><span class="pulse-green-dot"></span> Conectado</span>`
-                : `<span class="ip-offline-indicator" title="Desconectado">⚪ Offline</span>`}
-              ${item.isBlocked ? `<span class="ip-ver-badge" style="background:rgba(239,68,68,0.25);color:#fca5a5;border:1px solid #ef4444;font-weight:800;">🚫 BLOQUEADO</span>` : ''}
+              <span class="ip-badge clickable ${isOnline && !item.isBlocked ? 'ip-badge-online' : ''}" onclick="window.openIpWindow('${ipKey}')" title="Clique para ver requests deste IP">${escapeHtml(item.ip)}</span>
+              <span class="ip-type-badge ${isHuman ? 'human' : 'bot'}" title="${escapeHtml(clientCat)}">${isHuman ? '👤 Humano' : '🤖 Bot'}</span>
+              ${item.isBlocked
+                ? `<span class="ip-ver-badge" style="background:rgba(239,68,68,0.25);color:#fca5a5;border:1px solid #ef4444;font-weight:800;">🚫 BLOQUEADO</span>`
+                : (isOnline
+                  ? `<span class="ip-online-indicator" title="Conectado agora"><span class="pulse-green-dot"></span> Conectado</span>`
+                  : `<span class="ip-offline-indicator" title="Desconectado">⚪ Offline</span>`)}
               ${item.isBlocked ? `
                 <button type="button" onclick="event.stopPropagation(); window.unblockIpPrompt('${escapeHtml(item.ip)}')" style="background:rgba(16,185,129,0.18);border:1px solid rgba(16,185,129,0.4);color:#34d399;font-size:10px;font-weight:700;padding:2px 7px;border-radius:6px;cursor:pointer;" title="Desbloquear este IP">
                   🟢 Desbloquear
@@ -1333,8 +1316,8 @@
       else if (duration > 120) latencyClass = 'latency-med';
 
       const geo = r.geo || {};
-      const flag = geo.flag || (r.isLocal ? '🏠' : '🌐');
-      const originSub = geo.city || (r.isLocal ? 'Wi-Fi / Local' : geo.country || 'Internet');
+      const flag = geo.flag || '🌐';
+      const originSub = geo.city || geo.country || 'Internet';
 
       return `
         <tr>
@@ -1684,11 +1667,9 @@
 
 
 
-  function updateTunnelUi(cfUrl, lanUrl) {
+  function updateTunnelUi(cfUrl) {
     const dashCfLink = document.getElementById('dash-cf-link');
     const dashCfBtnOpen = document.getElementById('dash-cf-btn-open');
-    const dashLanLink = document.getElementById('dash-lan-link');
-    const dashLanBtnOpen = document.getElementById('dash-lan-btn-open');
     const cfText = document.getElementById('cf-tunnel-url-text');
 
     const effectiveCf = cfUrl || 'https://papaleguas.app';
@@ -1700,18 +1681,10 @@
       dashCfLink.textContent = effectiveCf;
     }
     if (dashCfBtnOpen) dashCfBtnOpen.href = effectiveCf;
-
-    if (lanUrl) {
-      if (dashLanLink) {
-        dashLanLink.href = lanUrl;
-        dashLanLink.textContent = lanUrl;
-      }
-      if (dashLanBtnOpen) dashLanBtnOpen.href = lanUrl;
-    }
   }
 
-  function updateNgrokUi(ngUrl, connecting, lanUrl) {
-    updateTunnelUi('https://papaleguas.app', lanUrl);
+  function updateNgrokUi() {
+    updateTunnelUi('https://papaleguas.app');
   }
 
   window.copyOfficialUrl = async function(e) {
@@ -1986,137 +1959,6 @@
     }
   }
   window.saveTelegramBotToken = saveTelegramBotToken;
-
-  // =========================================================================
-  // CENTRAL DE COMANDO DE ROBÔS (BOT COMMANDER)
-  // "Cada robô que conectar, será comandado por nós"
-  // =========================================================================
-  async function loadBotCommanderUi() {
-    try {
-      const res = await fetch('/api/papaleguas/bot-commander', {
-        headers: { 'Authorization': 'Bearer ' + authToken }
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (!data || !data.success) return;
-
-      const config = data.config || {};
-      const bots = data.connectedBots || [];
-      const stats = data.stats || {};
-
-      const elCount = document.getElementById('badge-bots-count');
-      if (elCount) elCount.textContent = `${stats.totalBots || bots.length} Robôs Conectados`;
-
-      const elExec = document.getElementById('badge-bots-executed');
-      if (elExec) elExec.textContent = `${stats.totalCommandsExecuted || 0} Ordens Executadas`;
-
-      const elSelect = document.getElementById('select-bot-mode');
-      if (elSelect && !elSelect.dataset.userEditing) {
-        elSelect.value = config.activeMode || 'INSTRUCT_AI';
-      }
-
-      const elText = document.getElementById('input-bot-instruction');
-      if (elText && !elText.dataset.userEditing) {
-        elText.value = config.aiInstruction || '';
-      }
-
-      // Previne que a digitação do usuário seja sobrescrita pelo polling de atualização
-      if (elText && !elText.dataset.boundEvents) {
-        elText.dataset.boundEvents = 'true';
-        elText.addEventListener('focus', () => { elText.dataset.userEditing = 'true'; });
-        elText.addEventListener('blur', () => { setTimeout(() => { delete elText.dataset.userEditing; }, 4000); });
-      }
-      if (elSelect && !elSelect.dataset.boundEvents) {
-        elSelect.dataset.boundEvents = 'true';
-        elSelect.addEventListener('focus', () => { elSelect.dataset.userEditing = 'true'; });
-        elSelect.addEventListener('blur', () => { setTimeout(() => { delete elSelect.dataset.userEditing; }, 4000); });
-      }
-
-      const tbody = document.getElementById('bots-table-body');
-      if (!tbody) return;
-
-      if (!bots.length) {
-        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:22px;color:#94a3b8;">Nenhum robô conectado ainda. Quando um robô, crawler ou IA conectar, ele aparecerá aqui sob comando.</td></tr>';
-        return;
-      }
-
-      tbody.innerHTML = bots.map((b) => {
-        const pathsStr = Array.isArray(b.paths) && b.paths.length ? b.paths.slice(0, 3).join(', ') : '/';
-        const timeStr = b.lastSeen ? new Date(b.lastSeen).toLocaleTimeString('pt-BR', { hour12: false }) : '--';
-        return `
-          <tr>
-            <td>
-              <div style="font-weight:700;color:#00f0ff;display:flex;align-items:center;gap:6px;">
-                <span>🤖</span> <span>${escapeHtml(b.name)}</span>
-              </div>
-              <div style="font-size:10px;color:#64748b;margin-top:2px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(b.userAgent)}">${escapeHtml(b.userAgent)}</div>
-            </td>
-            <td>
-              <span style="font-family:monospace;font-weight:600;color:#cbd5e1;">${escapeHtml(b.ip)}</span>
-              <div style="font-size:10.5px;color:#94a3b8;">${b.visitsCount || 1} requisições</div>
-            </td>
-            <td style="font-size:11px;color:#38bdf8;word-break:break-all;">
-              ${escapeHtml(pathsStr)}
-            </td>
-            <td>
-              <span style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:6px;background:rgba(16,185,129,0.18);border:1px solid rgba(16,185,129,0.4);color:#34d399;font-size:11px;font-weight:700;">
-                👑 ${escapeHtml(b.currentCommand || 'INSTRUCT_AI')}
-              </span>
-            </td>
-            <td style="text-align:center;font-size:11.5px;color:#94a3b8;">
-              ${escapeHtml(timeStr)}
-            </td>
-          </tr>
-        `;
-      }).join('');
-    } catch (e) {
-      console.warn('[BOT COMMANDER LOAD ERR]', e);
-    }
-  }
-
-  window.saveBotCommandSettings = async function() {
-    const elSelect = document.getElementById('select-bot-mode');
-    const elText = document.getElementById('input-bot-instruction');
-    const activeMode = elSelect ? elSelect.value : 'INSTRUCT_AI';
-    const aiInstruction = elText ? elText.value : '';
-
-    try {
-      const res = await fetch('/api/papaleguas/bot-commander/set-command', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + authToken
-        },
-        body: JSON.stringify({ activeMode, aiInstruction })
-      });
-      const data = await res.json();
-      if (data && data.success) {
-        showToast('👑 Comando emitido com sucesso! Todos os robôs que conectarem executarão esta ordem.');
-        if (elSelect) delete elSelect.dataset.userEditing;
-        if (elText) delete elText.dataset.userEditing;
-        loadBotCommanderUi();
-      } else {
-        showToast('❌ Erro ao emitir comando: ' + (data.error || 'Falha'));
-      }
-    } catch (err) {
-      showToast('❌ Falha de comunicação ao emitir comando aos robôs.');
-    }
-  };
-
-  window.clearBotHistory = async function() {
-    if (!confirm('Deseja limpar a lista de robôs conectados?')) return;
-    try {
-      const res = await fetch('/api/papaleguas/bot-commander/clear-bots', {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + authToken }
-      });
-      const data = await res.json();
-      if (data && data.success) {
-        showToast('🗑️ Histórico de robôs zerado com sucesso.');
-        loadBotCommanderUi();
-      }
-    } catch (e) {}
-  };
 
   let pplActiveModulesCache = [];
 
@@ -2952,8 +2794,13 @@
       if (sRes.ok) {
         const sData = await sRes.json();
         const info = sData && sData.pplAiEngine && sData.pplAiEngine.info;
-        if (elBadge && info && info.loaded) {
-          elBadge.textContent = `⚡ ${info.name || 'Niara'} (${info.quant || 'Q4_0'} • ${info.file_mb || ''} MB)`;
+        if (info && info.loaded) {
+          const modelLabel = `${info.name || 'Niara'} (${info.quant || 'Q8_4'}${info.file_mb ? ' • ' + info.file_mb + ' MB' : ''})`;
+          if (elBadge) elBadge.textContent = `⚡ ${modelLabel}`;
+          const elSpEngine = document.getElementById('niara-sp-engine');
+          if (elSpEngine) elSpEngine.textContent = modelLabel;
+          const elWelcomeEngine = document.getElementById('niara-adm-welcome-engine');
+          if (elWelcomeEngine) elWelcomeEngine.textContent = modelLabel;
         }
       }
       if (!kRes.ok) return;
@@ -3005,17 +2852,9 @@
     const chatSend = document.getElementById('niara-adm-chat-send');
     const chatMsgs = document.getElementById('niara-adm-msgs');
     const clearBtn = document.getElementById('niara-adm-clear');
-    const botsBtn = document.getElementById('niara-adm-btn-bots');
     const learnForm = document.getElementById('niara-adm-learn-form');
     const learnInput = document.getElementById('niara-adm-learn-input');
     const learnBtn = document.getElementById('niara-adm-learn-btn');
-
-    if (botsBtn && chatInput && chatForm) {
-      botsBtn.addEventListener('click', () => {
-        chatInput.value = 'Quais robôs e agentes de IA acessaram minha página e o que eles estão procurando?';
-        chatForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
-      });
-    }
 
     if (clearBtn && chatMsgs) {
       clearBtn.addEventListener('click', () => {
@@ -3079,7 +2918,7 @@
           const res = await fetch('/api/site-agent/stream', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message: msg, history: niaraAdmHistory.slice(-8), senderType: 'human' })
+            body: JSON.stringify({ message: msg, history: niaraAdmHistory.slice(0, -1).slice(-10), senderType: 'human' })
           });
           if (res.ok && res.body && typeof res.body.getReader === 'function') {
             const reader = res.body.getReader();
@@ -3206,9 +3045,6 @@
     if (inp) setTimeout(() => inp.focus(), 350);
   };
 
-  // ============================================================================
-  // HD EXTERNO (PLUG & PLAY) + COMPACTADOR NATIVO PPLZ (RAM, CACHE L3 & DISCO)
-  // ============================================================================
   function formatBytesShort(bytes) {
     const n = Number(bytes || 0);
     if (!Number.isFinite(n) || n <= 0) return '0 B';
@@ -3217,206 +3053,6 @@
     if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
     return Math.round(n) + ' B';
   }
-
-  function renderExternalStorageStatus(data) {
-    if (!data || !data.ok) return;
-    const badge = document.getElementById('ext-hd-status-badge');
-    const elSpaceVal = document.getElementById('ext-hd-space-val');
-    const elSpaceSub = document.getElementById('ext-hd-space-sub');
-    const elRamVal = document.getElementById('ext-hd-ram-val');
-    const elRamSub = document.getElementById('ext-hd-ram-sub');
-    const elL3Val = document.getElementById('ext-hd-l3-val');
-    const elL3Sub = document.getElementById('ext-hd-l3-sub');
-    const elSyncVal = document.getElementById('ext-hd-sync-val');
-    const elSyncSub = document.getElementById('ext-hd-sync-sub');
-    const elPaths = document.getElementById('ext-hd-paths-info');
-    const elDrives = document.getElementById('ext-hd-drives-list');
-    const elCustomInput = document.getElementById('ext-hd-custom-path');
-
-    const ext = data.externalConnected ? data.activeExternal : null;
-    const ssd = data.internalSsd || { freeGb: 0, totalGb: 0 };
-
-    if (badge) {
-      if (ext) {
-        badge.textContent = `🟢 HD Externo Conectado (${ext.label || ext.mountPoint})`;
-        badge.style.background = 'rgba(16,185,129,0.2)';
-        badge.style.borderColor = 'rgba(52,211,153,0.55)';
-        badge.style.color = '#6ee7b7';
-      } else {
-        badge.textContent = '⚪ Aguardando HD Externo — SSD Interno + PPLZ';
-        badge.style.background = 'rgba(148,163,184,0.16)';
-        badge.style.borderColor = 'rgba(148,163,184,0.35)';
-        badge.style.color = '#cbd5e1';
-      }
-    }
-
-    if (elSpaceVal && elSpaceSub) {
-      if (ext) {
-        const freeGb = ((ext.freeBytes || 0) / (1024 ** 3)).toFixed(1);
-        const totalGb = ((ext.totalBytes || 0) / (1024 ** 3)).toFixed(1);
-        elSpaceVal.textContent = `${freeGb} GB livres`;
-        elSpaceSub.textContent = `HD Externo: ${ext.label || 'USB'} (${totalGb} GB total • ${ext.fstype || 'FS'})`;
-      } else {
-        elSpaceVal.textContent = `${ssd.freeGb || 0} GB livres`;
-        elSpaceSub.textContent = `SSD Interno (${ssd.totalGb || 0} GB total) • Plugue um HD USB para expandir automaticamente`;
-      }
-    }
-
-    const ram = data.pplz && data.pplz.ramCache ? data.pplz.ramCache : null;
-    if (elRamVal && elRamSub) {
-      if (ram && ram.rawBytes > 0) {
-        elRamVal.textContent = `${ram.ratio}× (-${ram.savedPct}%)`;
-        elRamSub.textContent = `${formatBytesShort(ram.compBytes)} / ${formatBytesShort(ram.rawBytes)} • ${ram.entries} itens • ${ram.hits} hits`;
-      } else {
-        elRamVal.textContent = 'PPLZ C11 Ativo';
-        elRamSub.textContent = 'Compactação LZ77+CRC32C off-heap pronta';
-      }
-    }
-
-    const l3 = data.diskCacheL3 || { files: 0, bytes: 0, hits: 0, writes: 0, budgetGb: 0.25 };
-    if (elL3Val && elL3Sub) {
-      elL3Val.textContent = `${l3.files} arq. (${formatBytesShort(l3.bytes)})`;
-      elL3Sub.textContent = `Limite: ${l3.budgetGb} GB (${ext ? 'HD Externo' : 'SSD'}) • ${l3.hits} hits / ${l3.writes} gravações`;
-    }
-
-    const sync = data.lastSyncSummary || null;
-    const filesPplz = data.pplz && data.pplz.files ? data.pplz.files : null;
-    if (elSyncVal && elSyncSub) {
-      if (sync && sync.totalRawBytes > 0) {
-        elSyncVal.textContent = `-${sync.savedPct}% (${formatBytesShort(sync.savedBytes)})`;
-        const mirroredCount = Array.isArray(sync.mirroredFiles) ? sync.mirroredFiles.length : 0;
-        const compCount = Array.isArray(sync.compressedFiles) ? sync.compressedFiles.length : 0;
-        elSyncSub.textContent = `${compCount} compactados • ${mirroredCount} espelhados no HD • ${sync.elapsedMs || 0}ms`;
-      } else if (filesPplz && filesPplz.rawBytes > 0) {
-        elSyncVal.textContent = `${filesPplz.ratio}× (-${filesPplz.savedPct}%)`;
-        elSyncSub.textContent = `${formatBytesShort(filesPplz.savedBytes)} economizados em ${filesPplz.compressed} gravações PPLZ`;
-      } else {
-        elSyncVal.textContent = 'Pronto';
-        elSyncSub.textContent = 'Clique em Compactar & Sincronizar (PPLZ)';
-      }
-    }
-
-    if (elPaths) {
-      const p = data.activePaths || {};
-      const modeLabel = data.mode === 'custom'
-        ? `Manual (${escapeHtml(data.customPath || '')})`
-        : (data.mode === 'internal' ? 'Somente SSD Interno' : 'Automático Plug & Play');
-      elPaths.innerHTML =
-        `<div><b>Modo:</b> ${modeLabel} ${data.lastSyncAt ? `• <b>Última sinc.:</b> ${escapeHtml(new Date(data.lastSyncAt).toLocaleTimeString('pt-BR'))}` : ''}</div>` +
-        `<div style="margin-top:3px;word-break:break-all;"><b>📥 Downloads:</b> <code>${escapeHtml(p.downloads || '-')}</code> &nbsp;|&nbsp; <b>🧠 Arquivo IA:</b> <code>${escapeHtml(p.archive || '-')}</code> &nbsp;|&nbsp; <b>🗄️ Cache L3:</b> <code>${escapeHtml(p.diskCache || '-')}</code></div>`;
-    }
-
-    if (elDrives) {
-      const drives = Array.isArray(data.detectedDrives) ? data.detectedDrives : [];
-      if (drives.length > 0) {
-        elDrives.innerHTML = drives.map((d) => {
-          const isCur = ext && ext.mountPoint === d.mountPoint;
-          const freeGb = ((d.freeBytes || 0) / (1024 ** 3)).toFixed(1);
-          const safeMp = escapeHtml(d.mountPoint).replace(/'/g, '&#39;');
-          return `<button type="button" class="ip-filter-btn ${isCur ? 'active' : ''}" onclick="window.selectExternalHdPath('${safeMp}')" title="Usar ${safeMp}">` +
-            `💽 ${escapeHtml(d.label || d.mountPoint)} (${freeGb} GB livres)${isCur ? ' ✓' : ''}</button>`;
-        }).join('');
-      } else {
-        elDrives.innerHTML = '';
-      }
-    }
-
-    if (elCustomInput && document.activeElement !== elCustomInput && data.mode === 'custom' && data.customPath) {
-      elCustomInput.value = data.customPath;
-    }
-  }
-
-  window.loadExternalStorageStatus = async function() {
-    if (!document.getElementById('external-storage-section')) return;
-    try {
-      const res = await fetch('/api/storage/status', {
-        headers: authToken ? { 'Authorization': 'Bearer ' + authToken } : {}
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      renderExternalStorageStatus(data);
-    } catch (e) {}
-  };
-
-  window.scanExternalHd = async function() {
-    const btn = document.getElementById('btn-ext-hd-scan');
-    if (btn) { btn.disabled = true; btn.textContent = '🔍 Buscando HDs...'; }
-    try {
-      const res = await fetch('/api/storage/scan', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authToken ? { 'Authorization': 'Bearer ' + authToken } : {})
-        },
-        body: '{}'
-      });
-      const data = await res.json();
-      renderExternalStorageStatus(data);
-      if (typeof showToast === 'function') {
-        showToast(data.externalConnected
-          ? `💽 HD Externo ativo: ${data.activeExternal.label || data.activeExternal.mountPoint}`
-          : '🔍 Nenhum HD externo USB montado no momento (SSD + PPLZ ativo).', data.externalConnected ? 'success' : 'info');
-      }
-    } catch (e) {
-      if (typeof showToast === 'function') showToast('⚠️ Erro ao escanear HDs externos.', 'error');
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '🔍 Detectar HD'; }
-    }
-  };
-
-  window.syncExternalHdNow = async function() {
-    const btn = document.getElementById('btn-ext-hd-sync');
-    if (btn) { btn.disabled = true; btn.textContent = '⚡ Compactando PPLZ...'; }
-    try {
-      const res = await fetch('/api/storage/sync', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authToken ? { 'Authorization': 'Bearer ' + authToken } : {})
-        },
-        body: '{}'
-      });
-      const data = await res.json();
-      renderExternalStorageStatus(data);
-      const s = data.sync || data.lastSyncSummary || {};
-      if (typeof showToast === 'function') {
-        showToast(`⚡ PPLZ concluído! Economia de ${formatBytesShort(s.savedBytes || 0)} (-${s.savedPct || 0}%) em ${s.elapsedMs || 0}ms.`, 'success');
-      }
-    } catch (e) {
-      if (typeof showToast === 'function') showToast('⚠️ Erro ao sincronizar/compactar PPLZ.', 'error');
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '⚡ Compactar & Sincronizar (PPLZ)'; }
-    }
-  };
-
-  window.selectExternalHdPath = async function(forcedPath) {
-    const inp = document.getElementById('ext-hd-custom-path');
-    const chosen = (typeof forcedPath === 'string') ? forcedPath : (inp ? inp.value.trim() : '');
-    try {
-      const res = await fetch('/api/storage/select', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authToken ? { 'Authorization': 'Bearer ' + authToken } : {})
-        },
-        body: JSON.stringify({ path: chosen || 'auto' })
-      });
-      const data = await res.json();
-      if (!data.ok) {
-        if (typeof showToast === 'function') showToast(`❌ ${data.error || 'Caminho inválido'}`, 'error');
-        return;
-      }
-      if (chosen === 'auto' && inp) inp.value = '';
-      renderExternalStorageStatus(data);
-      if (typeof showToast === 'function') {
-        showToast(data.externalConnected
-          ? `✅ HD Externo configurado em ${data.activeExternal.rootDir}`
-          : '🔄 Modo Plug & Play Automático ativado.', 'success');
-      }
-    } catch (e) {
-      if (typeof showToast === 'function') showToast('⚠️ Erro ao selecionar caminho do HD.', 'error');
-    }
-  };
 
   // ============================================================================
   // MONITOR EM TEMPO REAL: PROCESSADOR (CPU) & MEMÓRIA RAM
@@ -3994,21 +3630,17 @@
 
   setTimeout(function() {
     window.loadAppDownloadsStats();
-    window.loadApkAiTelemetry();
     window.loadNiaraSmartParams();
     window.loadScannerAgentUi();
     window.loadNiaraAdminKnowledge();
-    window.loadExternalStorageStatus();
     restartSysMonTimer();
     if (authToken) { window.loadPplLangPanel(); window.loadPplEditorSource(); }
   }, 500);
   setInterval(function() {
     window.loadAppDownloadsStats();
-    window.loadApkAiTelemetry();
     window.loadNiaraSmartParams();
     window.loadScannerAgentUi();
     window.loadNiaraAdminKnowledge();
-    window.loadExternalStorageStatus();
     if (authToken) window.loadPplLangPanel();
   }, 15000);
 

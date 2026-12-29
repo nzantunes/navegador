@@ -5,6 +5,74 @@
 // Responsável por /api/telegram-bot* e /api/papaleguas/*.
 
 const { swallowed } = require('../logger');
+const { cleanIpToken, isTrustedProxySocket } = require('../security/request-guard');
+
+const TOR_STATUS_TIMEOUT_MS = 2000;
+
+function resolveTrustedProxy(req) {
+  const socketIp = cleanIpToken(req && req.socket && req.socket.remoteAddress);
+  return isTrustedProxySocket(socketIp);
+}
+
+function isHttpsAdminRequest(req, trustedProxy) {
+  if (req && req.socket && req.socket.encrypted) return true;
+  if (!trustedProxy) return false;
+  const headers = (req && req.headers) || {};
+  const xfProto = String(headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return xfProto === 'https' || String(headers['cf-visitor'] || '').includes('https');
+}
+
+function getAdminServerHost(req, trustedProxy, fallbackHost) {
+  const headers = (req && req.headers) || {};
+  const rawHost = trustedProxy
+    ? (headers['x-forwarded-host'] || headers.host || '')
+    : (headers.host || '');
+  return String(rawHost).split(',')[0].trim() || fallbackHost;
+}
+
+function sanitizePublicServerHost(host) {
+  const raw = String(host || '').trim();
+  if (!raw) return 'papaleguas.app';
+  const hostname = raw.startsWith('[')
+    ? raw.slice(1, raw.indexOf(']') > 1 ? raw.indexOf(']') : undefined)
+    : raw.split(':')[0];
+  const lower = hostname.toLowerCase();
+  if (
+    !lower ||
+    lower === 'localhost' ||
+    lower === '::1' ||
+    lower.startsWith('127.') ||
+    lower.startsWith('10.') ||
+    lower.startsWith('192.168.') ||
+    lower.startsWith('169.254.') ||
+    lower.startsWith('fc') ||
+    lower.startsWith('fd') ||
+    lower.startsWith('fe80:')
+  ) {
+    return 'papaleguas.app';
+  }
+  const m172 = lower.match(/^172\.(\d{1,3})\./);
+  if (m172) {
+    const o2 = parseInt(m172[1], 10);
+    if (o2 >= 16 && o2 <= 31) return 'papaleguas.app';
+  }
+  return raw;
+}
+
+async function checkTorStatusBounded(torManager, timeoutMs = TOR_STATUS_TIMEOUT_MS) {
+  if (!torManager || typeof torManager.checkTorStatus !== 'function') return null;
+  let timer = null;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => torManager.checkTorStatus()),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ connected: false, timedOut: true }), timeoutMs);
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 async function handle(req, res, ctx) {
   const {
@@ -62,13 +130,19 @@ async function handle(req, res, ctx) {
       res.end(JSON.stringify({ success: false, error: 'Acesso restrito ao administrador.' }));
       return true;
     }
-    telegramBot.setToken(body.token).then((result) => {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: true, result }));
-    }).catch((err) => {
+    try {
+      const token = body && typeof body.token === 'string' ? body.token : '';
+      Promise.resolve(telegramBot.setToken(token)).then((result) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, result }));
+      }).catch((err) => {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+      });
+    } catch (err) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: false, error: err.message }));
-    });
+    }
     return true;
   }
 
@@ -78,8 +152,8 @@ async function handle(req, res, ctx) {
   const isStrictLocal = typeof isStrictLocalAdminRequest === 'function'
     ? isStrictLocalAdminRequest(req)
     : papaleguasTracker.isPrivateIp(papaleguasTracker.extractClientIp(req));
-  const isHttpsReq = String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https'
-    || String(req.headers['cf-visitor'] || '').includes('https');
+  const trustedProxy = resolveTrustedProxy(req);
+  const isHttpsReq = isHttpsAdminRequest(req, trustedProxy);
   const cookieSuffix = `Path=/; HttpOnly; Max-Age=604800; SameSite=Lax${isHttpsReq ? '; Secure' : ''}`;
 
   const isPublicClientTelemetry = (
@@ -129,12 +203,12 @@ async function handle(req, res, ctx) {
     let torConnected = false;
     if (torOn) {
       try {
-        const torStatus = await torManager.checkTorStatus();
+        const torStatus = await checkTorStatusBounded(torManager);
         torConnected = Boolean(torStatus && torStatus.connected);
       } catch (e) { swallowed(e, 'admin:status@89'); }
     }
     const activePublicUrl = 'https://papaleguas.app';
-    const reqServerHost = (req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim() || `${getLocalNetworkIp()}:${PORT}`;
+    const reqServerHost = sanitizePublicServerHost(getAdminServerHost(req, trustedProxy, 'papaleguas.app'));
     res.end(JSON.stringify({
       hasAdmin,
       authenticated,
@@ -146,7 +220,6 @@ async function handle(req, res, ctx) {
       cloudflareTunnelUrl: activePublicUrl,
       ngrokTunnelUrl: null,
       ngrokTunnelConnecting: false,
-      lanAccessUrl: `http://${getLocalNetworkIp()}:${PORT}`,
       torEnabled: torOn,
       torConnected
     }));
@@ -204,7 +277,7 @@ async function handle(req, res, ctx) {
 
   if (pathname === '/api/papaleguas/metrics') {
     const metrics = papaleguasTracker.calculateAcceptanceAndEvolutionMetrics();
-    const reqServerHost = (req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim() || `${getLocalNetworkIp()}:${PORT}`;
+    const reqServerHost = sanitizePublicServerHost(getAdminServerHost(req, trustedProxy, 'papaleguas.app'));
     res.writeHead(200, {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-cache, no-store, must-revalidate'
@@ -216,7 +289,6 @@ async function handle(req, res, ctx) {
       cloudflareTunnelUrl: 'https://papaleguas.app',
       ngrokTunnelUrl: null,
       ngrokTunnelConnecting: false,
-      lanAccessUrl: `http://${getLocalNetworkIp()}:${PORT}`,
       ...metrics
     }));
     return true;
@@ -251,7 +323,10 @@ async function handle(req, res, ctx) {
       let dbResult = null;
       try {
         const reqOs = (body && (body.targetOs || body.os || body.detectedOs || body.platform)) || '';
-        const reqInstallId = (body && (body.installId || body.install_id)) || '';
+        const rawInstallId = (body && (body.installId || body.install_id)) || '';
+        const reqInstallId = typeof downloadsDb.sanitizeInstallId === 'function'
+          ? downloadsDb.sanitizeInstallId(rawInstallId)
+          : String(rawInstallId).slice(0, 64);
         if (actionType === 'appinstalled' || actionType === 'prompt_accepted') {
           dbResult = downloadsDb.markInstalled({
             installId: reqInstallId,
@@ -274,7 +349,7 @@ async function handle(req, res, ctx) {
             });
           }
         }
-      } catch (e) {}
+      } catch (e) { swallowed(e, 'admin:app-download@277'); }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
         success: true,
@@ -495,7 +570,7 @@ async function handle(req, res, ctx) {
       : { success: false, error: 'Serviço de bloqueio indisponível' };
     const scannerAgent = ctx.scannerShieldAgent || require('../scanner-shield-agent');
     if (result && result.success && scannerAgent && typeof scannerAgent.onManualUnblock === 'function') {
-      try { scannerAgent.onManualUnblock(ip); } catch (e) {}
+      try { scannerAgent.onManualUnblock(ip); } catch (e) { swallowed(e, 'admin:unblock-ip@498'); }
     }
     res.writeHead(result.success ? 200 : 400, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(result));
@@ -540,40 +615,6 @@ async function handle(req, res, ctx) {
     scannerAgent.clearEvents();
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(scannerAgent.getStatus()));
-    return true;
-  }
-
-  // 4. Central de Comando de Robôs & Agentes (Bot Commander)
-  const botCommander = ctx.botCommander || require('../bot-commander');
-  if (pathname === '/api/papaleguas/bot-commander') {
-    res.writeHead(200, {
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-cache, no-store, must-revalidate'
-    });
-    res.end(JSON.stringify({
-      success: true,
-      config: botCommander.getConfig(),
-      connectedBots: botCommander.getConnectedBots(100),
-      stats: botCommander.getStats()
-    }));
-    return true;
-  }
-
-  if (pathname === '/api/papaleguas/bot-commander/set-command' && req.method === 'POST') {
-    const updated = botCommander.setConfig(body);
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({
-      success: true,
-      config: updated,
-      message: 'Comando emitido com sucesso. Todos os robôs que conectarem executarão esta ordem.'
-    }));
-    return true;
-  }
-
-  if (pathname === '/api/papaleguas/bot-commander/clear-bots' && req.method === 'POST') {
-    const resClear = botCommander.clearConnectedBots();
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(resClear));
     return true;
   }
 

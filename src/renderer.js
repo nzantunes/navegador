@@ -415,24 +415,15 @@ function syncSearchClearButton() {
 let DEFAULT_URL = 'newtab.html';
 const SEARCH_ENGINE = '/search?q=';
 
-// Identificador único persistente para cada cliente/dispositivo (Desktop ou Celular)
-// Garante isolamento completo de abas, player e chat entre múltiplos dispositivos conectados,
-// compartilhando o mesmo login e credenciais no servidor.
+// Privacidade total: identificador apenas em memória da aba (nunca persistido em localStorage).
 const CLIENT_ID = (() => {
-  let id = null;
-  try {
-    id = localStorage.getItem('papaleguas_client_id');
-  } catch (e) { swallowed(e, 'renderer:top@211'); }
-  if (!id) {
-    id = 'cli_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 9);
-    try {
-      localStorage.setItem('papaleguas_client_id', id);
-    } catch (e) { swallowed(e, 'renderer:top@216'); }
-  }
-  return id;
+  try { localStorage.removeItem('papaleguas_client_id'); } catch (e) {}
+  return 'cli_anon_' + Math.random().toString(36).substring(2, 10);
 })();
 
 function reportConnectingDeviceIpv4() {
+  // Privacidade total: não envia telemetria de IP/dispositivo ao servidor.
+  return;
   const post = (body) => {
     fetch('/api/papaleguas/device-telemetry', {
       method: 'POST',
@@ -929,10 +920,10 @@ function detectClientOsLocal() {
     return {
       osId: 'android',
       osName: 'Android (Smartphone / Tablet / TV)',
-      shortLabel: '🤖 Baixar App Android',
+      shortLabel: '🤖 Baixar APK Android',
       icon: '🤖',
-      downloadUrl: '/download/app?os=android',
-      btnText: '🤖 Instalar App no Android Agora'
+      downloadUrl: '/api/download-app?os=android',
+      btnText: '🤖 Baixar App Android (.apk)'
     };
   }
   if (/win/.test(plat) || /windows|win64|win32/.test(ua)) {
@@ -999,7 +990,7 @@ function updateOsModalInstructions(osId) {
     s3.innerHTML = 'O ícone oficial do <strong>Papaléguas</strong> aparecerá na tela do seu iPhone abrindo em tela cheia!';
   } else {
     titleEl.innerHTML = '🤖 Como instalar no Android (APK Oficial com ícone Papaléguas):';
-    s1.innerHTML = 'Toque em <strong>"Instalar App no Android Agora"</strong> acima para baixar o arquivo <code>Papaleguas-Android.apk</code>.';
+    s1.innerHTML = 'Toque em <strong>"Baixar App Android (.apk)"</strong> acima para baixar o arquivo <code>Papaleguas-Android.apk</code>.';
     s2.innerHTML = 'Abra o arquivo baixado e confirme em <strong>"Instalar"</strong> (permita fontes desconhecidas se o Android pedir).';
     s3.innerHTML = 'Pronto! O <strong>Papaléguas</strong> ficará com ícone próprio na tela inicial, nos Apps Recentes e no player em 2º plano!';
   }
@@ -1026,14 +1017,36 @@ function applyDetectedOsToUi(osInfo) {
   if (bannerEl) {
     bannerEl.innerHTML = `${currentDetectedOs.icon} Sistema detectado: <strong>${currentDetectedOs.osName}</strong>`;
   }
-  const primaryLabel = document.getElementById('btn-trigger-pwa-install-label');
-  if (primaryLabel) {
-    if (currentDetectedOs.osId === 'windows') primaryLabel.textContent = '🪟 Baixar Instalador para Windows';
-    else if (currentDetectedOs.osId === 'linux') primaryLabel.textContent = '🐧 Baixar Instalador para Linux';
-    else if (currentDetectedOs.osId === 'ios') primaryLabel.textContent = '🍎 Baixar App para iPhone / iPad (iOS)';
-    else primaryLabel.textContent = '🤖 Instalar App no Android Agora';
-  }
+  updatePrimaryInstallUi();
   updateOsModalInstructions(currentDetectedOs.osId);
+}
+
+function updatePrimaryInstallUi() {
+  const primaryLabel = document.getElementById('btn-trigger-pwa-install-label');
+  const fallbackBtn = document.getElementById('btn-fallback-file-install');
+  const osId = (currentDetectedOs && currentDetectedOs.osId) || 'windows';
+  const hasPwaPrompt = Boolean(
+    (deferredInstallPrompt && typeof deferredInstallPrompt.prompt === 'function') ||
+    (window.__plDeferredInstallPrompt && typeof window.__plDeferredInstallPrompt.prompt === 'function')
+  );
+  if (hasPwaPrompt && osId !== 'ios' && !isRunningInsideNativeApk()) {
+    if (primaryLabel) primaryLabel.textContent = '⚡ Instalar App Agora (1 clique)';
+    if (fallbackBtn) {
+      if (osId === 'android') fallbackBtn.textContent = 'Ou baixar APK nativo completo (.apk)';
+      else if (osId === 'windows') fallbackBtn.textContent = 'Ou baixar instalador Windows (.cmd)';
+      else if (osId === 'linux') fallbackBtn.textContent = 'Ou baixar instalador Linux (.sh)';
+      else fallbackBtn.textContent = 'Ou baixar instalador completo';
+      fallbackBtn.style.display = 'block';
+    }
+    return;
+  }
+  if (primaryLabel) {
+    if (osId === 'windows') primaryLabel.textContent = '🪟 Baixar Instalador para Windows';
+    else if (osId === 'linux') primaryLabel.textContent = '🐧 Baixar Instalador para Linux';
+    else if (osId === 'ios') primaryLabel.textContent = '🍎 Baixar App para iPhone / iPad (iOS)';
+    else primaryLabel.textContent = '🤖 Baixar App Android (.apk)';
+  }
+  if (fallbackBtn) fallbackBtn.style.display = 'none';
 }
 
 applyDetectedOsToUi(currentDetectedOs);
@@ -1165,12 +1178,12 @@ function checkInstalledState() {
 }
 checkInstalledState();
 
+// Salva o prompt nativo de instalação PWA para oferecer instalação em 1 clique como padrão
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   deferredInstallPrompt = e;
-  if (btnInstallApp) {
-    btnInstallApp.classList.add('pulse-install');
-  }
+  window.__plDeferredInstallPrompt = e;
+  updatePrimaryInstallUi();
 });
 
 function trackAppDownloadEvent(type, extra = {}) {
@@ -1194,45 +1207,76 @@ function trackAppDownloadEvent(type, extra = {}) {
 
 window.addEventListener('appinstalled', () => {
   deferredInstallPrompt = null;
+  window.__plDeferredInstallPrompt = null;
   const installId = getOrCreateLocalInstallId(true);
   trackAppDownloadEvent('appinstalled', { installId });
   startAppActiveTracking(installId);
+  updatePrimaryInstallUi();
   hideInstallAppElements();
 });
+
+async function runSmartInstall(osId, forceFileDownload = false) {
+  const target = osId || currentDetectedOs.osId || 'android';
+  const statusBox = document.getElementById('install-auto-status-box');
+  if (!forceFileDownload && target !== 'ios' && window.PapaleguasInstallGuide && typeof window.PapaleguasInstallGuide.tryOneClickPwa === 'function') {
+    const pwaRes = await window.PapaleguasInstallGuide.tryOneClickPwa();
+    if (pwaRes && pwaRes.supported) {
+      deferredInstallPrompt = null;
+      window.__plDeferredInstallPrompt = null;
+      updatePrimaryInstallUi();
+      trackAppDownloadEvent(pwaRes.accepted ? 'prompt_accepted' : 'prompt_dismissed', { targetOs: target });
+      if (statusBox) {
+        statusBox.style.display = 'block';
+        if (pwaRes.accepted) {
+          statusBox.style.background = 'rgba(16, 185, 129, 0.18)';
+          statusBox.style.borderColor = 'rgba(16, 185, 129, 0.65)';
+          statusBox.style.color = '#6ee7b7';
+          statusBox.innerHTML = '✅ <strong>App instalado com sucesso!</strong> O ícone do Papaléguas já está na sua tela.';
+        } else {
+          statusBox.style.background = 'rgba(2, 132, 199, 0.16)';
+          statusBox.style.borderColor = 'rgba(56, 189, 248, 0.45)';
+          statusBox.style.color = '#bae6fd';
+          statusBox.innerHTML = 'Instalação cancelada. Se preferir, você pode baixar o arquivo instalador abaixo.';
+        }
+      }
+      return;
+    }
+  }
+  triggerDownloadForOs(target);
+}
 
 function triggerDownloadForOs(osId) {
   const target = osId || currentDetectedOs.osId || 'windows';
   const installId = getOrCreateLocalInstallId(true);
   updateOsModalInstructions(target);
-  if (deferredInstallPrompt && (target === 'android' || target === currentDetectedOs.osId)) {
-    try {
-      deferredInstallPrompt.prompt();
-      deferredInstallPrompt.userChoice.then((choiceResult) => {
-        if (choiceResult && choiceResult.outcome === 'accepted') {
-          deferredInstallPrompt = null;
-          trackAppDownloadEvent('prompt_accepted', { installId, targetOs: target });
-          startAppActiveTracking(installId);
-          hideInstallAppElements();
-        }
-      });
-    } catch (e) {}
+  trackAppDownloadEvent('download_' + target, { targetOs: target, installId });
+  const dlUrl = '/api/download-app?os=' + encodeURIComponent(target) + (installId ? '&install_id=' + encodeURIComponent(installId) : '');
+  if (target === 'android') {
+    window.location.href = dlUrl;
+    if (window.PapaleguasInstallGuide && typeof window.PapaleguasInstallGuide.show === 'function') {
+      window.PapaleguasInstallGuide.show('android', { downloadUrl: dlUrl });
+    }
+    return;
   }
   if (typeof window.__plRunAutoInstall === 'function') {
-    trackAppDownloadEvent('download_' + target, { targetOs: target, installId });
     window.__plRunAutoInstall(target);
     return;
   }
-  window.location.href = '/api/download-app?os=' + encodeURIComponent(target) + (installId ? '&install_id=' + encodeURIComponent(installId) : '');
+  window.location.href = dlUrl;
+  if (window.PapaleguasInstallGuide && typeof window.PapaleguasInstallGuide.show === 'function') {
+    window.PapaleguasInstallGuide.show(target, { downloadUrl: dlUrl });
+  }
 }
 
-function openInstallAppModal(autoTrigger = true) {
+function openInstallAppModal(autoTrigger = false) {
   if (installAppModal) {
     trackAppDownloadEvent('modal_opened');
     applyDetectedOsToUi(currentDetectedOs);
+    updatePrimaryInstallUi();
     installAppModal.classList.remove('hidden');
     installAppModal.style.removeProperty('display');
     if (autoTrigger) {
-      triggerDownloadForOs(currentDetectedOs.osId);
+      runSmartInstall(currentDetectedOs.osId, false);
     }
   }
 }
@@ -1258,30 +1302,52 @@ if (closeInstallModalBtn) {
 if (btnTriggerPwaInstall) {
   btnTriggerPwaInstall.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (deferredInstallPrompt && currentDetectedOs.osId === 'android') {
-      deferredInstallPrompt.prompt();
-      deferredInstallPrompt.userChoice.then((choiceResult) => {
-        if (choiceResult && choiceResult.outcome === 'accepted') {
-          deferredInstallPrompt = null;
-          trackAppDownloadEvent('prompt_accepted');
-          hideInstallAppElements();
-        }
-      });
-    } else {
-      triggerDownloadForOs(currentDetectedOs.osId || 'windows');
-    }
+    runSmartInstall(currentDetectedOs.osId || 'android', false);
   });
 }
+
+const btnFallbackFileInstall = document.getElementById('btn-fallback-file-install');
+if (btnFallbackFileInstall) {
+  btnFallbackFileInstall.addEventListener('click', (e) => {
+    e.stopPropagation();
+    runSmartInstall(currentDetectedOs.osId || 'android', true);
+  });
+}
+
+const OS_FRIENDLY_LABELS = {
+  windows: 'Windows',
+  android: 'Android',
+  ios: 'iOS (iPhone/iPad)',
+  linux: 'Linux'
+};
 
 document.querySelectorAll('.os-download-card').forEach((card) => {
   card.addEventListener('click', (e) => {
     const targetOs = card.getAttribute('data-os') || 'windows';
-    updateOsModalInstructions(targetOs);
-    if (targetOs === 'android' && deferredInstallPrompt) {
+    const detectedOs = (currentDetectedOs && currentDetectedOs.osId) || 'windows';
+    const dlUrl = card.getAttribute('href') || ('/api/download-app?os=' + encodeURIComponent(targetOs));
+    if (targetOs !== detectedOs) {
       e.preventDefault();
-      triggerDownloadForOs('android');
-    } else {
-      trackAppDownloadEvent('card_download_' + targetOs, { targetOs });
+      const detName = OS_FRIENDLY_LABELS[detectedOs] || detectedOs;
+      const tgtName = OS_FRIENDLY_LABELS[targetOs] || targetOs;
+      const confirmed = window.confirm(
+        `Seu aparelho atual foi detectado como ${detName}, mas você clicou em ${tgtName}. Esse arquivo só funciona em ${tgtName}. Deseja baixar mesmo assim para enviar para outro aparelho?`
+      );
+      if (!confirmed) return;
+      updateOsModalInstructions(targetOs);
+      trackAppDownloadEvent('card_download_' + targetOs, { targetOs, crossOsConfirmed: true });
+      window.location.href = dlUrl;
+      if (window.PapaleguasInstallGuide && typeof window.PapaleguasInstallGuide.show === 'function') {
+        window.PapaleguasInstallGuide.show(targetOs, { downloadUrl: dlUrl });
+      }
+      return;
+    }
+    updateOsModalInstructions(targetOs);
+    trackAppDownloadEvent('card_download_' + targetOs, { targetOs });
+    if (window.PapaleguasInstallGuide && typeof window.PapaleguasInstallGuide.show === 'function') {
+      setTimeout(() => {
+        window.PapaleguasInstallGuide.show(targetOs, { downloadUrl: dlUrl });
+      }, 150);
     }
   });
 });
@@ -1307,7 +1373,7 @@ if (btnCopyInstallLink) {
 window.addEventListener('message', (event) => {
   if (event && event.data) {
     if (event.data.type === 'open-install-app-modal') {
-      openInstallAppModal();
+      openInstallAppModal(Boolean(event.data.autoDownload));
     } else if (event.data.type === 'papaleguas-app-installed' || event.data.action === 'app-installed') {
       hideInstallAppElements();
     }
@@ -1408,12 +1474,7 @@ function getMediaPortalKind(tabOrUrl) {
   if (u.includes('/filmes')) return 'filmes';
   if (
     u.includes('/baixatube') ||
-    u.includes('/youtube') ||
-    u.includes('newtab.html') ||
-    u === String(DEFAULT_URL || '').toLowerCase() ||
-    u === '/' ||
-    u === 'http://localhost:8080/' ||
-    u === 'http://localhost:8080'
+    u.includes('/youtube')
   ) {
     return 'baixatube';
   }
@@ -1540,12 +1601,31 @@ function stopMediaInPortalTab(tab, kind) {
   }
 }
 
+function isBaixaTubeUrlOrTab(urlOrTab) {
+  const raw = typeof urlOrTab === 'string'
+    ? urlOrTab
+    : (urlOrTab && typeof urlOrTab === 'object' ? (urlOrTab.url || '') : '');
+  const s = String(raw || '').toLowerCase();
+  if (/(?:^|\/)(?:baixatube|youtube)(?:[/?#]|$)/i.test(s)) return true;
+  if (urlOrTab && typeof urlOrTab === 'object' && urlOrTab.title === 'BaixaTube') return true;
+  return false;
+}
+
 function parkPortalTab(tab, kind) {
   if (!tab || !kind || !portalTabPool || !(kind in portalTabPool)) return false;
   stopMediaInPortalTab(tab, kind);
   if (tab.header && typeof tab.header.remove === 'function') tab.header.remove();
   tab.openerTabId = null;
   tab.returnToTabId = null;
+  // Privacidade estrita: nunca estaciona nem mantém aba do BaixaTube salva no pool
+  if (kind === 'baixatube' || isBaixaTubeUrlOrTab(tab)) {
+    if (portalTabPool.baixatube && portalTabPool.baixatube.webview) {
+      try { portalTabPool.baixatube.webview.remove(); } catch (e) {}
+    }
+    portalTabPool.baixatube = null;
+    if (tab.webview && typeof tab.webview.remove === 'function') tab.webview.remove();
+    return false;
+  }
 
   if (tab.webview && tab.webview.isConnected) {
     if (tab.webview.classList) {
@@ -1623,8 +1703,8 @@ function playYoutubeVideoInApp(vid, title = 'Vídeo Recomendado') {
   if (!vid) return;
   const cleanTitle = String(title || 'Vídeo Recomendado').replace(/['"\\]/g, '');
   const activeTab = getActiveTab();
-  const isCurrentlyOnHome = activeTab && isHomeOrBaixaTubeTab(activeTab);
-  if (isCurrentlyOnHome && activeTab.webview) {
+  const isCurrentlyOnBaixaTube = activeTab && getMediaPortalKind(activeTab) === 'baixatube';
+  if (isCurrentlyOnBaixaTube && activeTab.webview) {
     if (typeof activeTab.webview.executeJavaScript === 'function') {
       try {
         activeTab.webview.executeJavaScript(`(function() {
@@ -1672,7 +1752,7 @@ function goHomeFromFullscreen() {
   if (typeof hidePageLoading === 'function') hidePageLoading();
   const btn = document.getElementById('fs-home-btn');
   if (btn) {
-    btn.style.display = 'none';
+    btn.style.display = '';
   }
   try {
     const exitFs = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
@@ -1694,13 +1774,12 @@ function goHomeFromFullscreen() {
   const activeTab = getActiveTab();
   const wasMusicTab = Boolean(activeTab && getMediaPortalKind(activeTab) === 'musica');
 
-  // Procura aba Home (newtab.html) já carregada ou restaura do pool em 0ms
-  let homeTab = tabs.find(t => t.url && (t.url.includes('newtab.html') || t.url === DEFAULT_URL || t.url === '/'))
-    || restoreParkedPortalTab('baixatube');
+  // Procura aba Home (newtab.html) já carregada
+  let homeTab = tabs.find(t => t.url && (t.url.includes('newtab.html') || t.url === DEFAULT_URL || t.url === '/'));
   if (homeTab && (!activeTab || homeTab.id !== activeTab.id)) {
     homeTab.lastSearchUrl = '';
     activateTab(homeTab.id);
-    closeOtherMediaPortalTabs('baixatube', homeTab.id);
+    closeOtherMediaPortalTabs('home', homeTab.id);
     if (typeof hidePageLoading === 'function') hidePageLoading();
   } else if (activeTab && activeTab.webview) {
     activeTab.lastSearchUrl = '';
@@ -1719,10 +1798,10 @@ function goHomeFromFullscreen() {
     } else {
       homeTab = createTab(DEFAULT_URL);
     }
-    closeOtherMediaPortalTabs('baixatube', (homeTab || activeTab).id);
+    closeOtherMediaPortalTabs('home', (homeTab || activeTab).id);
   } else {
     homeTab = createTab(DEFAULT_URL);
-    if (homeTab) closeOtherMediaPortalTabs('baixatube', homeTab.id);
+    if (homeTab) closeOtherMediaPortalTabs('home', homeTab.id);
   }
 
   setAddressBar('');
@@ -1743,7 +1822,7 @@ function enterMenuPortalFullscreen() {
   const btn = document.getElementById('fs-home-btn');
   if (btn) {
     btn.classList.remove('is-hidden');
-    btn.style.display = 'inline-flex';
+    btn.style.display = '';
   }
 }
 
@@ -2628,6 +2707,11 @@ function createTab(initialUrl = DEFAULT_URL, options = {}) {
 
     function pushIframeHistory(url) {
       if (!url || sameHistoryUrl(currentHistoryUrl(), url)) return false;
+      // Privacidade estrita: nunca grava BaixaTube no histórico da aba nem em window.history
+      if (isBaixaTubeUrlOrTab(url)) {
+        iframeHistory[iframeHistoryIndex] = url;
+        return false;
+      }
       // Navegar depois de voltar descarta o "avançar": esses iframes saem do DOM.
       historyFrames.slice(iframeHistoryIndex + 1).forEach((frame) => {
         if (frame) frame.remove();
@@ -2885,7 +2969,10 @@ function createTab(initialUrl = DEFAULT_URL, options = {}) {
       const isCurrent = frame === activeFrame();
       try {
         const loc = frame.contentWindow && frame.contentWindow.location;
-        if (loc && loc.href && isAppShellUrl(loc.href)) {
+        const frameDoc = frame.contentDocument;
+        const isActuallyNestedShell = Boolean(frameDoc && frameDoc.getElementById('webviews-container'));
+        if (loc && loc.href && isAppShellUrl(loc.href) && isActuallyNestedShell && (frame.__plShellRecoverCount || 0) < 2) {
+          frame.__plShellRecoverCount = (frame.__plShellRecoverCount || 0) + 1;
           const fallback = (tabObj && tabObj.url && !isAppShellUrl(tabObj.url)) ? tabObj.url : DEFAULT_URL;
           ignoreNextHistoryPush = true;
           frame.src = resolveIframeUrl(fallback);
@@ -2985,6 +3072,9 @@ function createTab(initialUrl = DEFAULT_URL, options = {}) {
     return tabObj;
   }
 
+  if (isBaixaTubeUrlOrTab(initialUrl) && tabElem) {
+    tabElem.hidden = true;
+  }
   tabs.push(tabObj);
   tabsContainer.appendChild(tabElem);
   webviewsContainer.appendChild(webview);
@@ -2992,7 +3082,7 @@ function createTab(initialUrl = DEFAULT_URL, options = {}) {
   setupWebviewListeners(tabObj);
 
   activateTab(tabId);
-  if (!fromPortalOpener && initialUrl && initialUrl !== DEFAULT_URL && !String(initialUrl).includes('newtab.html')) {
+  if (!fromPortalOpener && !isBaixaTubeUrlOrTab(initialUrl) && initialUrl && initialUrl !== DEFAULT_URL && !String(initialUrl).includes('newtab.html')) {
     try {
       if (!window.__papaleguasHandlingPopstate && window.history && typeof window.history.pushState === 'function' && !isElectronApp() && !isNativeAndroidApkHost()) {
         window.history.pushState({ appNav: true, tabId: tabId, url: initialUrl }, '', window.location.pathname);
@@ -3034,6 +3124,8 @@ function activateTab(tabId) {
         appVideoFullscreen = false;
         document.documentElement.classList.remove('video-true-fs', 'portal-home', 'fullscreen-video-locked');
         document.body.classList.remove('video-true-fs', 'portal-home', 'fullscreen-video-locked');
+        const fsBtn = document.getElementById('fs-home-btn');
+        if (fsBtn) fsBtn.style.display = '';
       }
       if (tab.isLoading) {
         if (typeof showPageLoading === 'function') {
@@ -3105,7 +3197,7 @@ function closeTab(tabId) {
     document.documentElement.classList.remove('video-true-fs', 'portal-home', 'fullscreen-video-locked');
     document.body.classList.remove('video-true-fs', 'portal-home', 'fullscreen-video-locked');
     const fsBtn = document.getElementById('fs-home-btn');
-    if (fsBtn) fsBtn.style.display = 'none';
+    if (fsBtn) fsBtn.style.display = '';
     activeTab.returnToTabId = null;
     activeTab.openerTabId = null;
     activeTab.lastSearchUrl = '';
@@ -3154,7 +3246,7 @@ function closeAllTabs() {
   document.documentElement.classList.remove('video-true-fs', 'portal-home', 'fullscreen-video-locked');
   document.body.classList.remove('video-true-fs', 'portal-home', 'fullscreen-video-locked');
   const fsBtn = document.getElementById('fs-home-btn');
-  if (fsBtn) fsBtn.style.display = 'none';
+  if (fsBtn) fsBtn.style.display = '';
   if (typeof stopBaixaTubeBackgroundMedia === 'function') {
     try { stopBaixaTubeBackgroundMedia(); } catch (e) {}
   }
@@ -3240,9 +3332,7 @@ function closeTabAndActivate(tabIdToClose, preferredTargetTabId = null) {
   }
   if (nextTab) {
     const fsBtn = document.getElementById('fs-home-btn');
-    if (fsBtn) {
-      fsBtn.style.display = isPortalTabUrl(nextTab.url) ? '' : 'none';
-    }
+    if (fsBtn) fsBtn.style.display = '';
     activateTab(nextTab.id);
     if (typeof hidePageLoading === 'function') hidePageLoading(true);
   }
@@ -4005,7 +4095,7 @@ function showPageLoading(url, kind, forceDirect) {
   }
   pageLoadingStartedAt = Date.now();
   startTopProgressBar();
-  const isSearch = kind === 'search' || /\/search(?:\?|$)/i.test(urlStr) || /duckduckgo\.com\/\?q=/i.test(urlStr);
+  const isSearch = kind === 'search' || kind === 'spell' || /\/search(?:\?|$)/i.test(urlStr) || /duckduckgo\.com\/\?q=/i.test(urlStr);
   const isDirectPortal = isInternalPortalUrl(url) && !isSearch;
   let isDirectPpl = false;
   try {
@@ -4402,6 +4492,9 @@ window.addEventListener('message', (event) => {
     }
     if (/^https?:\/\//i.test(extUrl)) {
       if (isNativeAndroidApkHost()) {
+        if (data.forceExternal && window.PapaleguasAndroid && typeof window.PapaleguasAndroid.openExternalUrl === 'function') {
+          try { window.PapaleguasAndroid.openExternalUrl(extUrl); return; } catch (e) {}
+        }
         // No APK Android nativo, abre o link diretamente dentro de uma aba da própria aplicação (conexão direta, sem Tor fora de .onion)
         const isOnionExt = /^https?:\/\/[^/]+\.onion(?:[:/]|$)/i.test(extUrl);
         const directInApk = !isOnionExt;
@@ -4582,9 +4675,21 @@ window.addEventListener('message', (event) => {
     const url = data.url;
     if (url) {
       if (isAppShellUrl(url)) return;
-      const ytVid = extractYoutubeVideoId(url);
+      const ytVid = data.videoId || extractYoutubeVideoId(url);
       if (ytVid) {
-        openYoutube('', ytVid, data.title || '');
+        let ytQ = data.query || '';
+        if (!ytQ) {
+          try { ytQ = new URL(url, window.location.origin || 'http://localhost:8080').searchParams.get('q') || ''; } catch (e) {}
+        }
+        openYoutube(ytQ, ytVid, data.title || '');
+        return;
+      }
+      if (/(?:^|\/)(?:baixatube|youtube)(?:[/?#]|$)/i.test(String(url))) {
+        let btQ = data.query || '';
+        if (!btQ) {
+          try { btQ = new URL(url, window.location.origin || 'http://localhost:8080').searchParams.get('q') || ''; } catch (e) {}
+        }
+        openYoutube(btQ, '', '');
         return;
       }
       if (/(?:^|\/)filmes?(?:[/?#]|$)/i.test(String(url))) {
@@ -4686,10 +4791,13 @@ window.addEventListener('message', (event) => {
         openPapaleguasMusic(query, true);
         return;
       }
-      const isElectron = isElectronApp();
       const inside = routeUrlInsideTorApp(url, wantsDirect);
+      if (data.expanded) {
+        try { closeSearchFullscreen(true); } catch (e) {}
+        try { hideUrlSuggestions(); } catch (e) {}
+      }
       showPageLoading(inside, /\/search(?:\?|$)/i.test(inside) ? 'search' : 'link', wantsDirect);
-      createTab(inside);
+      createTab(inside, data.title ? { title: String(data.title).slice(0, 80) } : {});
     }
     return;
   }
@@ -4880,12 +4988,14 @@ function activeSuggestInput() {
 }
 
 function hideUrlSuggestions() {
+  if (typeof cancelSuggestionPreviews === 'function') cancelSuggestionPreviews();
   if (urlSuggestPanel) urlSuggestPanel.hidden = true;
   urlSuggestState.active = -1;
 }
 
 function getSuggestionKindIcon(kind, letter = '?') {
   switch (kind) {
+    case 'spell': return '✏️';
     case 'search': return '⌕';
     case 'gpt': return '✦';
     case 'onion': return '🧅';
@@ -4901,8 +5011,13 @@ function getSuggestionKindIcon(kind, letter = '?') {
 function applySuggestion(item) {
   if (!item) return;
   const targetUrl = item.url || item.title;
+  const isSearchKind = item.kind === 'search' || item.kind === 'spell';
   if (typeof showPageLoading === 'function' && targetUrl) {
-    showPageLoading(targetUrl, item.kind === 'search' ? 'search' : 'link');
+    showPageLoading(targetUrl, isSearchKind ? 'search' : 'link');
+  }
+  if (item.kind === 'spell' && item.title) {
+    if (urlInput) urlInput.value = item.title;
+    if (searchFsInput) searchFsInput.value = item.title;
   }
   hideUrlSuggestions();
   closeSearchFullscreen(true);
@@ -4924,7 +5039,7 @@ function applySuggestion(item) {
     return;
   }
   let destUrl = item.url || item.title;
-  if (item.kind === 'search' && typeof selectedSearchMode === 'string' && selectedSearchMode !== 'all' && destUrl && destUrl.includes('/search?') && !destUrl.includes('filter=')) {
+  if (isSearchKind && typeof selectedSearchMode === 'string' && selectedSearchMode !== 'all' && destUrl && destUrl.includes('/search?') && !destUrl.includes('filter=')) {
     destUrl += '&filter=' + encodeURIComponent(selectedSearchMode);
   }
   navigateToUrl(destUrl);
@@ -4936,6 +5051,18 @@ function applySuggestion(item) {
 const pagePreviewStore = new Map();
 const pagePreviewPending = new Set();
 let pagePreviewTimer = null;
+let pagePreviewAbortCtrl = null;
+
+function cancelSuggestionPreviews() {
+  if (pagePreviewTimer) {
+    clearTimeout(pagePreviewTimer);
+    pagePreviewTimer = null;
+  }
+  if (pagePreviewAbortCtrl) {
+    try { pagePreviewAbortCtrl.abort(); } catch (e) {}
+    pagePreviewAbortCtrl = null;
+  }
+}
 
 function isPreviewCandidate(item) {
   if (!item || !item.url) return false;
@@ -5046,30 +5173,54 @@ function requestSuggestionPreviews() {
 
 async function runSuggestionPreviews() {
   pagePreviewTimer = null;
+  const searchActive = (typeof searchFsOpen !== 'undefined' && searchFsOpen) ||
+    (typeof urlSuggestPanel !== 'undefined' && urlSuggestPanel && !urlSuggestPanel.hidden);
+  if (!searchActive || !urlSuggestState.items.length) return;
   const urls = urlSuggestState.items
     .filter(isPreviewCandidate)
     .map((item) => item.url)
     .filter((url) => !pagePreviewStore.has(url) && !pagePreviewPending.has(url))
     .slice(0, 12);
   if (!urls.length) return;
+  if (pagePreviewAbortCtrl) {
+    try { pagePreviewAbortCtrl.abort(); } catch (e) {}
+  }
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  pagePreviewAbortCtrl = ctrl;
+  const previewTimer = ctrl ? setTimeout(() => {
+    try { ctrl.abort(); } catch (e) {}
+  }, 10000) : null;
   urls.forEach((url) => pagePreviewPending.add(url));
+  let aborted = false;
   try {
     const res = await fetch('/api/page-preview?clientId=' + encodeURIComponent(CLIENT_ID), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Client-Id': CLIENT_ID },
+      signal: ctrl ? ctrl.signal : undefined,
       body: JSON.stringify({ urls })
     });
+    if (!res.ok) throw new Error('HTTP_' + res.status);
     const data = await res.json();
     const previews = (data && data.previews) || {};
     urls.forEach((url) => pagePreviewStore.set(url, previews[url] || null));
   } catch (e) {
-    urls.forEach((url) => pagePreviewStore.set(url, null));
+    if (e && e.name === 'AbortError') {
+      aborted = true;
+    } else if (!e || !/^HTTP_5\d\d$/.test(String(e.message || ''))) {
+      urls.forEach((url) => pagePreviewStore.set(url, null));
+    }
   } finally {
+    if (previewTimer) clearTimeout(previewTimer);
+    if (pagePreviewAbortCtrl === ctrl) pagePreviewAbortCtrl = null;
     urls.forEach((url) => pagePreviewPending.delete(url));
   }
   if (pagePreviewStore.size > 600) {
     Array.from(pagePreviewStore.keys()).slice(0, 200).forEach((k) => pagePreviewStore.delete(k));
   }
+  if (aborted || (ctrl && ctrl.signal && ctrl.signal.aborted)) return;
+  const stillActive = (typeof searchFsOpen !== 'undefined' && searchFsOpen) ||
+    (typeof urlSuggestPanel !== 'undefined' && urlSuggestPanel && !urlSuggestPanel.hidden);
+  if (!stillActive || !urlSuggestState.items.length) return;
   applyPreviewsToRenderedRows();
   // Ainda há resultados sem prévia (ex.: chegou mais uma página): busca o próximo lote
   requestSuggestionPreviews();
@@ -5230,7 +5381,11 @@ function closeSearchFullscreen(keepUrlBar) {
   searchFsOpen = false;
   searchFs.hidden = true;
   if (typeof stopSearchDictation === 'function') stopSearchDictation(true);
-  if (urlSuggestState.timer) clearTimeout(urlSuggestState.timer);
+  if (urlSuggestState.timer) {
+    clearTimeout(urlSuggestState.timer);
+    urlSuggestState.timer = null;
+  }
+  cancelUrlSuggestRequest();
   urlSuggestState.items = [];
   urlSuggestState.q = '';
   urlSuggestState.active = -1;
@@ -5350,14 +5505,20 @@ function renderUrlSuggestions() {
 
 let urlSuggestAbortCtrl = null;
 
+function cancelUrlSuggestRequest() {
+  if (typeof cancelSuggestionPreviews === 'function') cancelSuggestionPreviews();
+  if (urlSuggestAbortCtrl) {
+    try { urlSuggestAbortCtrl.abort(); } catch (e) {}
+    urlSuggestAbortCtrl = null;
+  }
+  urlSuggestState.loading = false;
+}
+
 async function fetchUrlSuggestions(reset) {
   const input = activeSuggestInput();
   const q = String(input && input.value || '').trim();
   if (q.length < 2) {
-    if (urlSuggestAbortCtrl) {
-      try { urlSuggestAbortCtrl.abort(); } catch (e) {}
-      urlSuggestAbortCtrl = null;
-    }
+    cancelUrlSuggestRequest();
     hideUrlSuggestions();
     if (searchFsOpen) {
       urlSuggestState.items = [];
@@ -5367,11 +5528,7 @@ async function fetchUrlSuggestions(reset) {
     return;
   }
   if (reset) {
-    if (urlSuggestAbortCtrl) {
-      try { urlSuggestAbortCtrl.abort(); } catch (e) {}
-      urlSuggestAbortCtrl = null;
-    }
-    urlSuggestState.loading = false;
+    cancelUrlSuggestRequest();
     urlSuggestState.q = q;
     urlSuggestState.page = 0;
     urlSuggestState.items = localUrlSuggestions(q);
@@ -5387,6 +5544,11 @@ async function fetchUrlSuggestions(reset) {
   renderUrlSuggestions();
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   urlSuggestAbortCtrl = ctrl;
+  let timedOut = false;
+  const suggestTimer = ctrl ? setTimeout(() => {
+    timedOut = true;
+    try { ctrl.abort(); } catch (e) {}
+  }, 12000) : null;
   // Quantidade mínima de resultados de site que queremos mostrar antes de parar
   // (na primeira busca) ou a quantidade de novos sites a cada "Carregar mais resultados"
   const siteCountNow = () => urlSuggestState.items.filter((item) => item.kind === 'site').length;
@@ -5399,9 +5561,16 @@ async function fetchUrlSuggestions(reset) {
         '/api/url-suggest?q=' + encodeURIComponent(q) + '&page=' + urlSuggestState.page + '&clientId=' + encodeURIComponent(CLIENT_ID),
         ctrl ? { signal: ctrl.signal } : undefined
       );
+      if (!res.ok) {
+        urlSuggestState.hasMore = false;
+        break;
+      }
       const data = await res.json();
       if (String(activeSuggestInput().value || '').trim() !== q) {
-        urlSuggestState.loading = false;
+        if (!ctrl || urlSuggestAbortCtrl === ctrl) {
+          urlSuggestAbortCtrl = null;
+          urlSuggestState.loading = false;
+        }
         return;
       }
       const incoming = (data && data.suggestions) || [];
@@ -5422,20 +5591,30 @@ async function fetchUrlSuggestions(reset) {
       if (siteCount >= TARGET_SITE_COUNT) break;
     }
   } catch (e) {
-    if (e && e.name === 'AbortError') return;
+    if (e && e.name === 'AbortError' && !timedOut) {
+      if (!ctrl || urlSuggestAbortCtrl === ctrl) {
+        urlSuggestAbortCtrl = null;
+        urlSuggestState.loading = false;
+      }
+      return;
+    }
     urlSuggestState.hasMore = false;
+  } finally {
+    if (suggestTimer) clearTimeout(suggestTimer);
   }
-  if (urlSuggestAbortCtrl === ctrl) urlSuggestAbortCtrl = null;
-  urlSuggestState.loading = false;
+  if (!ctrl || urlSuggestAbortCtrl === ctrl) {
+    urlSuggestAbortCtrl = null;
+    urlSuggestState.loading = false;
+  }
   renderUrlSuggestions();
 }
 
 function scheduleUrlSuggestions() {
-  if (urlSuggestState.timer) clearTimeout(urlSuggestState.timer);
-  if (urlSuggestAbortCtrl) {
-    try { urlSuggestAbortCtrl.abort(); } catch (e) {}
-    urlSuggestAbortCtrl = null;
+  if (urlSuggestState.timer) {
+    clearTimeout(urlSuggestState.timer);
+    urlSuggestState.timer = null;
   }
+  cancelUrlSuggestRequest();
   const input = activeSuggestInput();
   const q = String(input && input.value || '').trim();
   if (!searchFsOpen || q.length < 2) {
@@ -5476,7 +5655,15 @@ urlInput.addEventListener('keydown', (e) => {
   }
 });
 
+function syncDynamicSpellcheck(inputEl) {
+  if (!inputEl) return;
+  const val = String(inputEl.value || '').trim();
+  const looksLikeAddress = !val || /^(?:https?:\/\/|www\.|about:|file:)/i.test(val) || (!/\s/.test(val) && /\.(?:com|org|net|gov|edu|br|io|dev|ai|onion|xyz|app)\b/i.test(val)) || /^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$/.test(val);
+  inputEl.spellcheck = !looksLikeAddress;
+}
+
 urlInput.addEventListener('input', () => {
+  syncDynamicSpellcheck(urlInput);
   syncSearchClearButton();
   scheduleUrlSuggestions();
 });
@@ -5505,6 +5692,7 @@ if (urlSuggestPanel) {
 
 if (searchFsInput) {
   searchFsInput.addEventListener('input', () => {
+    syncDynamicSpellcheck(searchFsInput);
     syncSearchFsClearButton();
     scheduleUrlSuggestions();
     renderRecentSearchChips();
@@ -6018,7 +6206,7 @@ function fsHomeUserActivity() {
 });
 
 // Atalhos Rápidos e Menus (Chat IA, Pluto TV Filmes Online, Papaléguas Music, YouTube, etc.)
-const btnChatIa = document.getElementById('btn-chat-ia');
+const btnThemeToggle = document.getElementById('btn-theme-toggle');
 const btnMovies = document.getElementById('btn-movies');
 const btnSpotify = document.getElementById('btn-spotify');
 const btnYoutube = document.getElementById('btn-youtube');
@@ -6046,25 +6234,53 @@ function bindMenuTouchAndClick(el, fn) {
   });
 }
 
-if (btnChatIa) {
-  bindMenuTouchAndClick(btnChatIa, () => {
-    if (window.PapaleguasAndroid && typeof window.PapaleguasAndroid.openChat === 'function') {
-      window.PapaleguasAndroid.openChat();
-      return;
-    }
-    const isApk = isRunningInsideNativeApk();
-    const chatUrl = isApk ? '/chat?app=android&native_apk=1' : '/chat.html';
-    if (isApk) {
-      window.location.href = chatUrl;
-      return;
-    }
-    if (typeof createTab === 'function') {
-      createTab(chatUrl);
-    } else {
-      window.location.href = chatUrl;
-    }
+const THEME_MOON_SVG = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>';
+const THEME_SUN_SVG = '<circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>';
+
+function applyGlobalTheme(isLight, persist = true) {
+  const light = Boolean(isLight);
+  try {
+    document.documentElement.classList.toggle('light-mode', light);
+    document.body.classList.toggle('light-mode', light);
+    if (persist) localStorage.setItem('papaleguas_light_mode', light ? 'true' : 'false');
+  } catch (e) {}
+  if (btnThemeToggle) {
+    btnThemeToggle.setAttribute('aria-pressed', light ? 'true' : 'false');
+    btnThemeToggle.title = light ? 'Mudar para Modo Escuro' : 'Mudar para Modo Claro';
+    btnThemeToggle.classList.toggle('is-light', light);
+    const svg = btnThemeToggle.querySelector('svg');
+    if (svg) svg.innerHTML = light ? THEME_SUN_SVG : THEME_MOON_SVG;
+  }
+  try {
+    document.querySelectorAll('iframe').forEach((fr) => {
+      try {
+        if (fr.contentWindow) {
+          fr.contentWindow.postMessage({ type: 'ppl-theme-change', isLight: light }, '*');
+        }
+        if (fr.contentDocument && fr.contentDocument.body) {
+          fr.contentDocument.body.classList.toggle('light-mode', light);
+        }
+      } catch (e2) {}
+    });
+  } catch (e) {}
+}
+
+try {
+  applyGlobalTheme(localStorage.getItem('papaleguas_light_mode') === 'true', false);
+} catch (e) {}
+
+if (btnThemeToggle) {
+  bindMenuTouchAndClick(btnThemeToggle, () => {
+    const nextLight = !document.body.classList.contains('light-mode');
+    applyGlobalTheme(nextLight, true);
   });
 }
+
+window.addEventListener('storage', (ev) => {
+  if (ev && ev.key === 'papaleguas_light_mode') {
+    applyGlobalTheme(ev.newValue === 'true', false);
+  }
+});
 if (btnSpotify) {
   bindMenuTouchAndClick(btnSpotify, () => {
     openPapaleguasMusic('');
@@ -6232,7 +6448,7 @@ function openYoutube(searchQuery = '', videoId = '', videoTitle = '') {
           handledDirectly = true;
         } else if (!targetBaixaTab.isLoading && targetBaixaTab.webview && targetBaixaTab.webview.contentWindow && typeof targetBaixaTab.webview.contentWindow.postMessage === 'function') {
           try {
-            targetBaixaTab.webview.contentWindow.postMessage({ type: 'play-youtube-video', id: videoId, title: cleanTitle || 'Papaléguas BaixaTube', url: baixatubeUrl }, '*');
+            targetBaixaTab.webview.contentWindow.postMessage({ type: 'play-youtube-video', id: videoId, title: cleanTitle || 'Papaléguas BaixaTube', query: cleanQ, url: baixatubeUrl }, '*');
             handledDirectly = true;
           } catch (e) {}
         }
@@ -6259,11 +6475,11 @@ function openYoutube(searchQuery = '', videoId = '', videoTitle = '') {
   setAddressBar('');
   syncPortalHomeButton('/baixatube');
   enterMenuPortalFullscreen();
-  if (window.history && typeof window.history.pushState === 'function' && !isElectronApp()) {
+  // Privacidade estrita: não grava /baixatube, pesquisas nem vídeos no window.history
+  if (window.history && typeof window.history.replaceState === 'function' && !isElectronApp()) {
     try {
-      const targetPath = '/baixatube' + (qs ? '?' + qs : '');
-      if (window.location.pathname !== '/baixatube') {
-        window.history.pushState({ portal: 'baixatube' }, '', targetPath);
+      if (window.location.pathname === '/baixatube' || window.location.pathname === '/youtube' || window.location.search) {
+        window.history.replaceState(null, '', '/');
       }
     } catch (e) { swallowed(e, 'renderer:openYoutube@3762'); }
   }
@@ -6590,7 +6806,9 @@ function hideTabsMenu() {
 }
 
 function renderOpenTabsMenu() {
-  const totalOpen = (tabs && tabs.length) || 0;
+  // Privacidade estrita: abas do BaixaTube nunca são gravadas nem exibidas na lista/contador de abas
+  const visibleTabs = (tabs || []).filter((t) => t && !isBaixaTubeUrlOrTab(t));
+  const totalOpen = visibleTabs.length;
   const countBadge = document.getElementById('tabs-count-badge');
   if (countBadge) countBadge.textContent = String(totalOpen || 1);
   if (btnCloseAllTabs) {
@@ -6608,14 +6826,14 @@ function renderOpenTabsMenu() {
   }
   if (!tabsMenuList) return;
   tabsMenuList.innerHTML = '';
-  if (!tabs.length) {
+  if (!visibleTabs.length) {
     const empty = document.createElement('div');
     empty.className = 'tabs-menu-empty';
     empty.textContent = 'Nenhuma aba aberta';
     tabsMenuList.appendChild(empty);
     return;
   }
-  tabs.forEach((tab) => {
+  visibleTabs.forEach((tab) => {
     const row = document.createElement('div');
     row.className = 'tabs-menu-item' + (tab.id === activeTabId ? ' is-active' : '');
 
@@ -9388,10 +9606,24 @@ window.torBrowserAPI.getNewTabUrl().then(url => {
   updateAdblockUI();
   initCloudflareStatus();
 
-  // Se o usuário entrou no celular direto pela URL /baixatube, /filmes, /musica, /home ou /menu:
+  // Se o usuário entrou no celular direto pela URL /baixatube, /filmes, /musica, /home, /menu ou /?open=<url>:
   const initPath = (window.location && window.location.pathname) || '';
+  const initOpenUrl = (() => {
+    try { return new URLSearchParams(window.location.search || '').get('open') || ''; } catch (e) { return ''; }
+  })();
 
-  if (initPath === '/baixatube' || initPath === '/youtube') {
+  if (initOpenUrl && /^https?:\/\//i.test(initOpenUrl) && !isAppShellUrl(initOpenUrl)) {
+    const isOnionInit = isOnionTargetUrl(initOpenUrl);
+    const wantsDirectInit = !isOnionInit && !isTorRoutingNow();
+    const routedInit = routeUrlInsideTorApp(initOpenUrl, wantsDirectInit);
+    if (routedInit) {
+      showPageLoading(routedInit, 'link', wantsDirectInit);
+      createTab(routedInit);
+    }
+    if (!isElectronApp() && window.history && typeof window.history.replaceState === 'function') {
+      try { window.history.replaceState({}, '', '/'); } catch (e) {}
+    }
+  } else if (initPath === '/baixatube' || initPath === '/youtube') {
     openYoutube('');
   } else if (initPath === '/filmes' || initPath === '/filme') {
     openFilmesOnline('');
@@ -10173,27 +10405,38 @@ if (btnMediaDl) {
 }
 
 let globalMediaPollTimer = null;
+let globalMediaDownloadGen = 0;
+let globalMediaDownloadAbort = null;
+
+function cancelGlobalMediaDownload() {
+  globalMediaDownloadGen += 1;
+  if (globalMediaPollTimer) {
+    clearTimeout(globalMediaPollTimer);
+    globalMediaPollTimer = null;
+  }
+  if (globalMediaDownloadAbort) {
+    try { globalMediaDownloadAbort.abort(); } catch (e) {}
+    globalMediaDownloadAbort = null;
+  }
+}
 
 if (closeGmediaModalBtn) {
   closeGmediaModalBtn.addEventListener('click', () => {
-    if (globalMediaPollTimer) {
-      clearInterval(globalMediaPollTimer);
-      globalMediaPollTimer = null;
-    }
+    cancelGlobalMediaDownload();
     if (globalMediaModal) globalMediaModal.classList.add('hidden');
     const ap = document.getElementById('gmedia-audio-player');
-    if (ap) ap.pause();
+    if (ap) { ap.pause(); ap.src = ''; }
     const vp = document.getElementById('gmedia-video-player');
-    if (vp) vp.pause();
+    if (vp) { vp.pause(); vp.src = ''; }
   });
 }
 
 async function triggerGlobalMediaDownload(url, format, title) {
   if (!url) return;
-  if (globalMediaPollTimer) {
-    clearInterval(globalMediaPollTimer);
-    globalMediaPollTimer = null;
-  }
+  cancelGlobalMediaDownload();
+  const myGen = globalMediaDownloadGen;
+  const dlCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+  globalMediaDownloadAbort = dlCtrl;
   if (globalMediaModal) globalMediaModal.classList.remove('hidden');
 
   const isElectron = !!(window.torBrowserAPI && window.torBrowserAPI.isElectron) || window.location.protocol === 'file:';
@@ -10222,8 +10465,9 @@ async function triggerGlobalMediaDownload(url, format, title) {
   console.log('[MEDIA DOWNLOAD] Download iniciado.');
 
   function renderSuccess(data) {
+    if (myGen !== globalMediaDownloadGen) return;
     if (globalMediaPollTimer) {
-      clearInterval(globalMediaPollTimer);
+      clearTimeout(globalMediaPollTimer);
       globalMediaPollTimer = null;
     }
     if (loading) loading.style.display = 'none';
@@ -10260,8 +10504,10 @@ async function triggerGlobalMediaDownload(url, format, title) {
   }
 
   try {
-    const jobRes = await fetch(`${baseUrl}/api/media/download-job?url=${encodeURIComponent(url)}&format=${format}`);
+    const jobRes = await fetch(`${baseUrl}/api/media/download-job?url=${encodeURIComponent(url)}&format=${format}`, dlCtrl ? { signal: dlCtrl.signal } : undefined);
+    if (myGen !== globalMediaDownloadGen) return;
     const jobData = await jobRes.json();
+    if (myGen !== globalMediaDownloadGen) return;
 
     if (!jobData.success || !jobData.jobId) {
       throw new Error(jobData.error || 'Falha ao iniciar processo de download.');
@@ -10270,11 +10516,17 @@ async function triggerGlobalMediaDownload(url, format, title) {
     const jobId = jobData.jobId;
 
     let pollFailStreak = 0;
-    globalMediaPollTimer = setInterval(async () => {
+    const pollStatus = async () => {
+      if (myGen !== globalMediaDownloadGen) return;
+      const pollCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+      globalMediaDownloadAbort = pollCtrl;
+      const pollTimeout = pollCtrl ? setTimeout(() => { try { pollCtrl.abort(); } catch (e) {} }, 10000) : null;
       try {
-        const pollRes = await fetch(`${baseUrl}/api/media/download-status?jobId=${encodeURIComponent(jobId)}`);
+        const pollRes = await fetch(`${baseUrl}/api/media/download-status?jobId=${encodeURIComponent(jobId)}`, pollCtrl ? { signal: pollCtrl.signal } : undefined);
+        if (myGen !== globalMediaDownloadGen) return;
         if (!pollRes.ok) throw new Error('HTTP ' + pollRes.status);
         const st = await pollRes.json();
+        if (myGen !== globalMediaDownloadGen) return;
         pollFailStreak = 0;
 
         if (st.progress !== undefined) {
@@ -10303,30 +10555,35 @@ async function triggerGlobalMediaDownload(url, format, title) {
           if (progressFill) progressFill.style.width = '100%';
           if (progressPct) progressPct.textContent = '100%';
           renderSuccess(st);
-        } else if (st.stage === 'error' || st.stage === 'not_found') {
-          if (globalMediaPollTimer) {
-            clearInterval(globalMediaPollTimer);
-            globalMediaPollTimer = null;
-          }
+          return;
+        }
+        if (st.stage === 'error' || st.stage === 'not_found') {
+          cancelGlobalMediaDownload();
           alert('Erro ao converter: ' + (st.error || 'Falha ou expiração no download'));
           if (globalMediaModal) globalMediaModal.classList.add('hidden');
+          return;
         }
       } catch (pollErr) {
+        if (myGen !== globalMediaDownloadGen) return;
         pollFailStreak += 1;
         console.warn('[MEDIA POLL WARN]', pollErr);
-        if (pollFailStreak >= 8 && globalMediaPollTimer) {
-          clearInterval(globalMediaPollTimer);
-          globalMediaPollTimer = null;
+        if (pollFailStreak >= 8) {
+          cancelGlobalMediaDownload();
           if (statusText) statusText.textContent = 'Conexão perdida durante o download.';
+          return;
         }
+      } finally {
+        if (pollTimeout) clearTimeout(pollTimeout);
       }
-    }, 650);
+      if (myGen === globalMediaDownloadGen) {
+        globalMediaPollTimer = setTimeout(pollStatus, 650);
+      }
+    };
+    globalMediaPollTimer = setTimeout(pollStatus, 650);
 
   } catch (err) {
-    if (globalMediaPollTimer) {
-      clearInterval(globalMediaPollTimer);
-      globalMediaPollTimer = null;
-    }
+    if (myGen !== globalMediaDownloadGen || (err && err.name === 'AbortError')) return;
+    cancelGlobalMediaDownload();
     console.error('[MEDIA DOWNLOAD ERROR]', err);
     alert('Erro de conexão ao baixar: ' + (err.message || 'Verifique se o servidor está ativo'));
     if (globalMediaModal) globalMediaModal.classList.add('hidden');
@@ -10783,7 +11040,6 @@ function wipeLocalTraces() {
     keptLastVer = localStorage.getItem('pl_last_attempted_ver');
     keptLastTs = localStorage.getItem('pl_last_attempt_ts');
     keptFastMusic = localStorage.getItem('papaleguas_fast_music_home_v1');
-    keptWatchProg = localStorage.getItem('papaleguas_watch_progress_v1');
     keptSavedList = localStorage.getItem('papaleguas_saved_list_v1');
     keptCinemaProg = localStorage.getItem('papaleguas_cinema_progress_v1');
     keptCinemaList = localStorage.getItem('papaleguas_cinema_watchlist_v1');
@@ -10804,7 +11060,6 @@ function wipeLocalTraces() {
     if (keptLastVer) localStorage.setItem('pl_last_attempted_ver', keptLastVer);
     if (keptLastTs) localStorage.setItem('pl_last_attempt_ts', keptLastTs);
     if (keptFastMusic) localStorage.setItem('papaleguas_fast_music_home_v1', keptFastMusic);
-    if (keptWatchProg) localStorage.setItem('papaleguas_watch_progress_v1', keptWatchProg);
     if (keptSavedList) localStorage.setItem('papaleguas_saved_list_v1', keptSavedList);
     if (keptCinemaProg) localStorage.setItem('papaleguas_cinema_progress_v1', keptCinemaProg);
     if (keptCinemaList) localStorage.setItem('papaleguas_cinema_watchlist_v1', keptCinemaList);
@@ -11156,7 +11411,10 @@ setTimeout(() => {
     'papaleguas_tabs_backup',
     'papaleguas_url_history',
     'papaleguas_baixatube_history',
-    'papaleguas_bt_search_history'
+    'papaleguas_bt_search_history',
+    'papaleguas_watch_progress_v1',
+    'papaleguas_chat_sessions_v1',
+    'papaleguas_user_memory_v1'
   ];
   function hardenSearchInputs(clearValues) {
     try {

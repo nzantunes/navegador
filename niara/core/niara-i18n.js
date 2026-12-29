@@ -155,7 +155,11 @@ function parseLocaleTag(tag) {
   if (!m) return null;
   const lang = m[1].toLowerCase();
   const region = m[2] ? m[2].toUpperCase() : '';
-  if (!LANG_DEFAULTS[lang]) return null;
+  if (!LANG_DEFAULTS[lang]) {
+    // Qualquer idioma estrangeiro fora dos 6 suportados (ex: ja-JP, ko-KR, nl-NL, ru-RU, zh-CN) usa inglês internacional
+    const fallbackCountry = (region && /^[A-Z]{2}$/.test(region)) ? region : 'US';
+    return { lang: 'en', country: fallbackCountry, hl: 'en-US', gl: fallbackCountry, rawLang: lang };
+  }
   if (region && COUNTRY_TO_LOCALE[region] && COUNTRY_TO_LOCALE[region].lang === lang) {
     return Object.assign({}, COUNTRY_TO_LOCALE[region]);
   }
@@ -164,10 +168,11 @@ function parseLocaleTag(tag) {
 }
 
 /**
- * Detecta idioma e país combinando:
+ * Detecta idioma e país priorizando SEMPRE o idioma do dispositivo que está acessando:
  *   1) Override explícito (?ui_lang= / body.forceLang)
- *   2) País real da conexão via Cloudflare (cf-ipcountry — funciona inclusive via Tor/VPN!)
- *   3) Idioma do aparelho (body.lang / ?lang= / Accept-Language)
+ *   2) Idioma do dispositivo (body.lang / Accept-Language) — preservando country/gl do país real da rede quando disponível
+ *   3) País real da conexão via Cloudflare/Geo-IP (cf-ipcountry — quando o dispositivo não informou idioma ou veio via Tor/VPN sem idioma estrangeiro)
+ *   4) Fallback seguro
  */
 function resolveClientLocale(req, body = null, queryLang = '') {
   const forcedLang = String((body && body.forceLang) || queryLang || '').trim();
@@ -181,22 +186,34 @@ function resolveClientLocale(req, body = null, queryLang = '') {
     return fromForced;
   }
 
-  // 2) País real do dispositivo conectado (body.country / cf-ipcountry / x-country) — prioridade máxima sobre idioma do SO!
-  if (cfCountry && /^[A-Z]{2}$/.test(cfCountry) && cfCountry !== 'XX' && cfCountry !== 'T1') {
-    if (COUNTRY_TO_LOCALE[cfCountry]) {
-      return Object.assign({ countryFromNetwork: true }, COUNTRY_TO_LOCALE[cfCountry]);
+  const hasValidCfCountry = Boolean(cfCountry && /^[A-Z]{2}$/.test(cfCountry) && cfCountry !== 'XX' && cfCountry !== 'T1');
+  const netCountryLocale = hasValidCfCountry
+    ? (COUNTRY_TO_LOCALE[cfCountry]
+      ? Object.assign({ countryFromNetwork: true }, COUNTRY_TO_LOCALE[cfCountry])
+      : { lang: 'en', country: cfCountry, hl: 'en-US', gl: cfCountry, countryFromNetwork: true })
+    : null;
+
+  // 2) Idioma explícito do aparelho (navigator.language enviado pelo cliente ou Accept-Language)
+  const fromDevice = parseLocaleTag(explicitLang) || parseLocaleTag(acceptLang);
+  if (fromDevice) {
+    // Se o dispositivo declarou idioma estrangeiro (não-PT), respeita SEMPRE o idioma do dispositivo
+    if (fromDevice.lang !== 'pt') {
+      if (netCountryLocale) {
+        return Object.assign({}, fromDevice, { country: netCountryLocale.country, gl: netCountryLocale.gl });
+      }
+      return fromDevice;
     }
-    // Países internacionais fora da tabela fixa (ex: NL, SE, FI, PL, JP) -> Inglês com gl do país real!
-    return { lang: 'en', country: cfCountry, hl: 'en-US', gl: cfCountry, countryFromNetwork: true };
+    // Se o dispositivo está em PT mas acessando de país não-lusófono via rede (ex: VPN/Tor), respeita país se não houve body.lang explícito
+    if (!explicitLang && netCountryLocale && netCountryLocale.lang !== 'pt') {
+      return netCountryLocale;
+    }
+    return fromDevice;
   }
 
-  // 3) Idioma do aparelho (navigator.language)
-  const fromDevice = parseLocaleTag(explicitLang);
-  if (fromDevice) return fromDevice;
-
-  // 4) Cabeçalho Accept-Language do navegador
-  const fromHeader = parseLocaleTag(acceptLang);
-  if (fromHeader) return fromHeader;
+  // 3) País real da rede quando o cliente não enviou idioma do dispositivo
+  if (netCountryLocale) {
+    return netCountryLocale;
+  }
 
   return Object.assign({}, LANG_DEFAULTS.pt);
 }
@@ -249,20 +266,57 @@ function getUiStrings(lang) {
   return UI_STRINGS[lang] || UI_STRINGS.pt;
 }
 
+const NAMED_HTML_ENTITIES = {
+  quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ', amp: '&',
+  aacute: 'á', eacute: 'é', iacute: 'í', oacute: 'ó', uacute: 'ú', yacute: 'ý',
+  Aacute: 'Á', Eacute: 'É', Iacute: 'Í', Oacute: 'Ó', Uacute: 'Ú', Yacute: 'Ý',
+  acirc: 'â', ecirc: 'ê', icirc: 'î', ocirc: 'ô', ucirc: 'û',
+  Acirc: 'Â', Ecirc: 'Ê', Icirc: 'Î', Ocirc: 'Ô', Ucirc: 'Û',
+  atilde: 'ã', otilde: 'õ', ntilde: 'ñ',
+  Atilde: 'Ã', Otilde: 'Õ', Ntilde: 'Ñ',
+  agrave: 'à', egrave: 'è', igrave: 'ì', ograve: 'ò', ugrave: 'ù',
+  Agrave: 'À', Egrave: 'È', Igrave: 'Ì', Ograve: 'Ò', Ugrave: 'Ù',
+  auml: 'ä', euml: 'ë', iuml: 'ï', ouml: 'ö', uuml: 'ü', szlig: 'ß',
+  Auml: 'Ä', Euml: 'Ë', Iuml: 'Ï', Ouml: 'Ö', Uuml: 'Ü',
+  ccedil: 'ç', Ccedil: 'Ç',
+  oelig: 'œ', OElig: 'Œ', aelig: 'æ', AElig: 'Æ',
+  ndash: '–', mdash: '—', hellip: '…',
+  lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”',
+  laquo: '«', raquo: '»', bull: '•', middot: '·',
+  copy: '©', reg: '®', trade: '™', deg: '°', ordm: 'º', ordf: 'ª',
+  euro: '€', pound: '£', yen: '¥', sect: '§',
+  times: '×', divide: '÷', plusmn: '±',
+  shy: '', zwj: '', zwnj: '', lrm: '', rlm: ''
+};
+
 function decodeAndStripHtml(raw) {
   let s = String(raw || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
-  // Decodifica 2x para tratar &amp;lt;a href=...&amp;gt; e &lt;a href=...&gt; do Google News RSS
+  // Decodifica 2x para tratar dupla codificação (&amp;oacute;, &amp;lt;a href=...&amp;gt;)
   for (let pass = 0; pass < 2; pass++) {
     s = s
-      .replace(/&amp;/gi, '&')
-      .replace(/&lt;/gi, '<')
-      .replace(/&gt;/gi, '>')
-      .replace(/&quot;/gi, '"')
-      .replace(/&#0*39;|&#x0*27;|&apos;/gi, "'")
-      .replace(/&nbsp;|&#160;/gi, ' ')
+      .replace(/&#x([0-9a-f]+);/gi, (full, hex) => {
+        const code = parseInt(hex, 16);
+        if (code >= 32 && code <= 0x10ffff) {
+          try { return String.fromCodePoint(code); } catch (e) { return ' '; }
+        }
+        return ' ';
+      })
       .replace(/&#(\d+);/g, (_, n) => {
         const code = parseInt(n, 10);
-        return (code >= 32 && code < 65535) ? String.fromCharCode(code) : ' ';
+        if (code >= 32 && code <= 0x10ffff) {
+          try { return String.fromCodePoint(code); } catch (e) { return ' '; }
+        }
+        return ' ';
+      })
+      .replace(/&([a-zA-Z]{2,10});/g, (full, name) => {
+        if (Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, name)) {
+          return NAMED_HTML_ENTITIES[name];
+        }
+        const low = name.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, low)) {
+          return NAMED_HTML_ENTITIES[low];
+        }
+        return full;
       })
       .replace(/<[^>]*>/g, ' ')
       .replace(/<\/?[a-z][^>]*$/gi, ' ');

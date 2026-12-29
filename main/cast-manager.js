@@ -38,6 +38,8 @@ class CastManager {
     this.lastSubnetScan = 0;
     this.lastFullScan = 0;
     this.bgScanPromise = null;
+    this._activeDiscoveryPromise = null;
+    this._loungeBindGen = new Map();
   }
 
   isValidLanIp(ip) {
@@ -69,35 +71,148 @@ class CastManager {
     return ips;
   }
 
-  fetchDialFriendlyName(ip, port, timeoutMs) {
+  /**
+   * Lê resposta HTTP/HTTPS com limite de bytes e proteção contra streams truncados/fechados sem 'end'.
+   */
+  _readHttpResponse(target, opts = {}) {
+    const inferredHttps = typeof target === 'string' && /^https:/i.test(target.trim());
+    const useHttps = opts.useHttps !== undefined ? Boolean(opts.useHttps) : inferredHttps;
+    const mod = useHttps ? https : http;
+    const timeoutMs = Math.max(250, Number(opts.timeoutMs) || 1200);
+    const maxBytes = Math.max(512, Number(opts.maxBytes) || 24000);
+    const checkStatus = opts.checkStatus !== false;
     return new Promise((resolve) => {
-      const pathStr = port === 8001 ? '/api/v2/' : '/ssdp/device-desc.xml';
-      const req = http.get(`http://${ip}:${port}${pathStr}`, { timeout: timeoutMs || 900 }, (res) => {
+      let done = false;
+      let req = null;
+      let hardTimer = null;
+      const finish = (resObj) => {
+        if (done) return;
+        done = true;
+        if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+        resolve(resObj);
+      };
+      hardTimer = setTimeout(() => {
+        try { if (req) req.destroy(); } catch (e) {}
+        finish({ ok: false, statusCode: 0, headers: {}, data: '', timeout: true });
+      }, timeoutMs + 800);
+      if (typeof hardTimer.unref === 'function') hardTimer.unref();
+
+      const onRes = (res) => {
+        const statusCode = Number(res.statusCode) || 0;
+        const headers = res.headers || {};
+        if (checkStatus && (statusCode === 0 || statusCode >= 400)) {
+          try { res.resume(); } catch (e) {}
+          return finish({ ok: false, statusCode, headers, data: '' });
+        }
         let data = '';
         res.on('data', (chunk) => {
+          if (done) return;
           data += chunk;
-          if (data.length > 12000) {
+          if (data.length >= maxBytes) {
+            const sliced = data.slice(0, maxBytes);
+            finish({ ok: true, statusCode, headers, data: sliced, truncated: true });
             try { res.destroy(); } catch (e) {}
           }
         });
-        res.on('end', () => {
-          if (port === 8001) {
-            try {
-              const j = JSON.parse(data);
-              const n = j && j.device && (j.device.name || j.device.modelName);
-              if (n) return resolve(String(n).trim());
-            } catch (e) {}
-          }
-          const m = data.match(/<friendlyName>(.*?)<\/friendlyName>/i);
-          resolve(m && m[1] ? String(m[1]).replace(/<[^>]+>/g, '').trim() : '');
+        res.on('end', () => finish({ ok: true, statusCode, headers, data, truncated: false }));
+        res.on('close', () => finish({ ok: !checkStatus || statusCode < 400, statusCode, headers, data, truncated: false }));
+        res.on('error', () => finish({ ok: false, statusCode, headers, data }));
+      };
+
+      try {
+        const reqOpts = { timeout: timeoutMs };
+        if (opts.headers) reqOpts.headers = opts.headers;
+        if (opts.agent) reqOpts.agent = opts.agent;
+        if (opts.rejectUnauthorized !== undefined) reqOpts.rejectUnauthorized = opts.rejectUnauthorized;
+        req = typeof target === 'string'
+          ? mod.get(target, reqOpts, onRes)
+          : mod.get(Object.assign({}, target, reqOpts), onRes);
+        req.on('error', () => finish({ ok: false, statusCode: 0, headers: {}, data: '' }));
+        req.on('timeout', () => {
+          try { req.destroy(); } catch (e) {}
+          finish({ ok: false, statusCode: 0, headers: {}, data: '', timeout: true });
         });
-      });
-      req.on('error', () => resolve(''));
-      req.on('timeout', () => {
-        try { req.destroy(); } catch (e) {}
-        resolve('');
-      });
+      } catch (e) {
+        finish({ ok: false, statusCode: 0, headers: {}, data: '' });
+      }
     });
+  }
+
+  /**
+   * Envia requisição HTTP/HTTPS curta (POST/DELETE) sem leitura de corpo,
+   * com hardTimer, close e timeout garantidos para evitar sockets presos em TVs.
+   */
+  _sendHttpAction(reqOpts, body = null, opts = {}) {
+    const mod = opts.useHttps ? https : http;
+    const timeoutMs = Math.max(250, Number(opts.timeoutMs) || 3500);
+    return new Promise((resolve) => {
+      let done = false;
+      let req = null;
+      let hardTimer = null;
+      const finish = (resObj) => {
+        if (done) return;
+        done = true;
+        if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+        resolve(resObj);
+      };
+      hardTimer = setTimeout(() => {
+        try { if (req) req.destroy(); } catch (e) {}
+        finish({ ok: false, statusCode: 0, timeout: true });
+      }, timeoutMs + 800);
+      if (typeof hardTimer.unref === 'function') hardTimer.unref();
+
+      try {
+        const finalOpts = Object.assign({}, reqOpts, { timeout: timeoutMs });
+        req = mod.request(finalOpts, (res) => {
+          const statusCode = Number(res.statusCode) || 0;
+          const ok = statusCode >= 200 && statusCode < 300;
+          const finalize = () => finish({ ok, statusCode });
+          res.on('error', () => finish({ ok: false, statusCode }));
+          res.on('end', finalize);
+          res.on('close', finalize);
+          try { res.resume(); } catch (e) { finalize(); }
+        });
+        req.on('error', (err) => finish({ ok: false, statusCode: 0, error: err && err.message }));
+        req.on('timeout', () => {
+          try { req.destroy(); } catch (e) {}
+          finish({ ok: false, statusCode: 0, timeout: true });
+        });
+        if (body !== null && body !== undefined) req.write(body);
+        req.end();
+      } catch (e) {
+        finish({ ok: false, statusCode: 0, error: e && e.message });
+      }
+    });
+  }
+
+  _isAllowedSsdpLocation(locationUrl, senderIp) {
+    if (!locationUrl) return false;
+    try {
+      const u = new URL(String(locationUrl).trim());
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+      const host = String(u.hostname || '').replace(/^\[|\]$/g, '');
+      return Boolean(host && (host === senderIp || this.isValidLanIp(host)));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async fetchDialFriendlyName(ip, port, timeoutMs) {
+    const pathStr = port === 8001 ? '/api/v2/' : '/ssdp/device-desc.xml';
+    const res = await this._readHttpResponse(`http://${ip}:${port}${pathStr}`, {
+      timeoutMs: timeoutMs || 900,
+      maxBytes: 12000
+    });
+    if (!res.ok || !res.data) return '';
+    if (port === 8001) {
+      try {
+        const j = JSON.parse(res.data);
+        const n = j && j.device && (j.device.name || j.device.modelName);
+        if (n) return String(n).trim();
+      } catch (e) {}
+    }
+    const m = res.data.match(/<friendlyName>(.*?)<\/friendlyName>/i);
+    return m && m[1] ? String(m[1]).replace(/<[^>]+>/g, '').trim() : '';
   }
 
   getLocalSubnets() {
@@ -175,76 +290,58 @@ class CastManager {
     });
   }
 
-  fetchEurekaName(ip, timeoutMs = 900) {
-    const tryUrl = (proto, port) => new Promise((resolve) => {
-      let done = false;
-      const finish = (v) => { if (!done) { done = true; resolve(v || ''); } };
-      const mod = proto === 'https' ? https : http;
-      const req = mod.get({
+  async fetchEurekaName(ip, timeoutMs = 900) {
+    const tryUrl = async (useHttps, port) => {
+      const res = await this._readHttpResponse({
         hostname: ip,
         port,
-        path: '/setup/eureka_info?options=detail',
-        timeout: timeoutMs,
-        rejectUnauthorized: false
-      }, (res) => {
-        if (res.statusCode !== 200) { res.resume(); return finish(''); }
-        let data = '';
-        res.on('data', (c) => { data += c; if (data.length > 16000) try { res.destroy(); } catch (e) {} });
-        res.on('end', () => {
-          try {
-            const j = JSON.parse(data);
-            finish((j && (j.name || (j.device_info && j.device_info.name))) ? String(j.name || j.device_info.name).trim() : '');
-          } catch (e) { finish(''); }
-        });
-      });
-      req.on('error', () => finish(''));
-      req.on('timeout', () => { try { req.destroy(); } catch (e) {} finish(''); });
-    });
-    return tryUrl('http', 8008).then((n) => n || tryUrl('https', 8443));
+        path: '/setup/eureka_info?options=detail'
+      }, { useHttps, timeoutMs, maxBytes: 16000, rejectUnauthorized: false });
+      if (!res.ok || res.statusCode !== 200 || !res.data) return '';
+      try {
+        const j = JSON.parse(res.data);
+        return (j && (j.name || (j.device_info && j.device_info.name))) ? String(j.name || j.device_info.name).trim() : '';
+      } catch (e) {
+        return '';
+      }
+    };
+    const name = await tryUrl(false, 8008);
+    return name || tryUrl(true, 8443);
   }
 
-  fetchDialDeviceInfo(ip, locationUrl, timeoutMs = 1100) {
-    return new Promise((resolve) => {
-      let done = false;
-      const finish = (v) => { if (!done) { done = true; resolve(v); } };
-      if (!locationUrl) return finish(null);
-      try {
-        const req = http.get(locationUrl, { timeout: timeoutMs }, (res) => {
-          const appUrl = String(res.headers['application-url'] || res.headers['Application-URL'] || '').trim();
-          let data = '';
-          res.on('data', (c) => { data += c; if (data.length > 24000) try { res.destroy(); } catch (e) {} });
-          res.on('end', () => {
-            const friendly = ((data.match(/<friendlyName>([\s\S]*?)<\/friendlyName>/i) || [])[1] || '').replace(/<[^>]+>/g, '').trim();
-            const manufacturer = ((data.match(/<manufacturer>([\s\S]*?)<\/manufacturer>/i) || [])[1] || '').replace(/<[^>]+>/g, '').trim();
-            const modelName = ((data.match(/<modelName>([\s\S]*?)<\/modelName>/i) || [])[1] || '').replace(/<[^>]+>/g, '').trim();
-            if (!friendly && !appUrl && !manufacturer) return finish(null);
-            const lowerMeta = `${friendly} ${manufacturer} ${modelName}`.toLowerCase();
-            const isFireTv = lowerMeta.includes('amazon') || lowerMeta.includes('firetv') || lowerMeta.includes('fire tv') || /^aft[a-z0-9]/i.test(modelName);
-            const normalizedDialUrl = appUrl ? (appUrl.endsWith('/') ? appUrl : `${appUrl}/`) : '';
-            let dialPort = 8008;
-            try { if (normalizedDialUrl) dialPort = parseInt(new URL(normalizedDialUrl).port, 10) || 8008; } catch (e) {}
-            const dev = {
-              id: isFireTv ? `firetv-${ip}` : `cast-${ip}`,
-              name: friendly
-                ? (isFireTv ? `${friendly} (Amazon Fire TV)` : `${friendly} (${ip})`)
-                : (isFireTv ? `Amazon Fire TV (${ip})` : `Smart TV DIAL (${ip})`),
-              type: 'chromecast',
-              protocol: isFireTv ? 'firetv-dial' : 'dial',
-              ip,
-              port: dialPort,
-              dialUrl: normalizedDialUrl || `http://${ip}:${dialPort}/apps/`,
-              location: locationUrl,
-              lastSeen: Date.now()
-            };
-            finish(dev);
-          });
-        });
-        req.on('error', () => finish(null));
-        req.on('timeout', () => { try { req.destroy(); } catch (e) {} finish(null); });
-      } catch (e) {
-        finish(null);
-      }
+  async fetchDialDeviceInfo(ip, locationUrl, timeoutMs = 1100) {
+    if (!locationUrl) return null;
+    const res = await this._readHttpResponse(locationUrl, {
+      timeoutMs,
+      maxBytes: 24000,
+      rejectUnauthorized: false
     });
+    if (!res.ok) return null;
+    const rawAppUrl = String(res.headers['application-url'] || res.headers['Application-URL'] || '').trim();
+    const appUrl = (rawAppUrl && this._isAllowedSsdpLocation(rawAppUrl, ip)) ? rawAppUrl : '';
+    const data = res.data || '';
+    const friendly = ((data.match(/<friendlyName>([\s\S]*?)<\/friendlyName>/i) || [])[1] || '').replace(/<[^>]+>/g, '').trim();
+    const manufacturer = ((data.match(/<manufacturer>([\s\S]*?)<\/manufacturer>/i) || [])[1] || '').replace(/<[^>]+>/g, '').trim();
+    const modelName = ((data.match(/<modelName>([\s\S]*?)<\/modelName>/i) || [])[1] || '').replace(/<[^>]+>/g, '').trim();
+    if (!friendly && !appUrl && !manufacturer) return null;
+    const lowerMeta = `${friendly} ${manufacturer} ${modelName}`.toLowerCase();
+    const isFireTv = lowerMeta.includes('amazon') || lowerMeta.includes('firetv') || lowerMeta.includes('fire tv') || /^aft[a-z0-9]/i.test(modelName);
+    const normalizedDialUrl = appUrl ? (appUrl.endsWith('/') ? appUrl : `${appUrl}/`) : '';
+    let dialPort = 8008;
+    try { if (normalizedDialUrl) dialPort = parseInt(new URL(normalizedDialUrl).port, 10) || 8008; } catch (e) {}
+    return {
+      id: isFireTv ? `firetv-${ip}` : `cast-${ip}`,
+      name: friendly
+        ? (isFireTv ? `${friendly} (Amazon Fire TV)` : `${friendly} (${ip})`)
+        : (isFireTv ? `Amazon Fire TV (${ip})` : `Smart TV DIAL (${ip})`),
+      type: 'chromecast',
+      protocol: isFireTv ? 'firetv-dial' : 'dial',
+      ip,
+      port: dialPort,
+      dialUrl: normalizedDialUrl || `http://${ip}:${dialPort}/apps/`,
+      location: locationUrl,
+      lastSeen: Date.now()
+    };
   }
 
   tcpOpen(ip, port, timeoutMs) {
@@ -269,48 +366,29 @@ class CastManager {
     });
   }
 
-  fetchRokuInfo(ip, timeoutMs) {
-    return new Promise((resolve) => {
-      const req = http.get(`http://${ip}:8060/query/device-info`, { timeout: timeoutMs || 1400 }, (res) => {
-        let data = '';
-        res.on('data', (chunk) => {
-          data += chunk;
-          if (data.length > 12000) {
-            try { res.destroy(); } catch (e) {}
-          }
-        });
-        res.on('end', () => {
-          if (!data || data.indexOf('device-info') === -1 && data.indexOf('<') === -1) {
-            resolve({
-              id: `roku-${ip}`,
-              name: `Smart TV (${ip})`,
-              type: 'roku',
-              ip,
-              port: 8060
-            });
-            return;
-          }
-          const friendly = (data.match(/<user-device-name>(.*?)<\/user-device-name>/) ||
-            data.match(/<friendly-device-name>(.*?)<\/friendly-device-name>/) ||
-            data.match(/<default-device-name>(.*?)<\/default-device-name>/) || [])[1];
-          const model = (data.match(/<friendly-model-name>(.*?)<\/friendly-model-name>/) ||
-            data.match(/<model-name>(.*?)<\/model-name>/) || [])[1];
-          const name = [friendly, model].filter(Boolean).join(' • ') || `Smart TV (${ip})`;
-          resolve({
-            id: `roku-${ip}`,
-            name: String(name).replace(/<[^>]+>/g, '').trim() || `Smart TV (${ip})`,
-            type: 'roku',
-            ip,
-            port: 8060
-          });
-        });
-      });
-      req.on('error', () => resolve(null));
-      req.on('timeout', () => {
-        try { req.destroy(); } catch (e) {}
-        resolve(null);
-      });
+  async fetchRokuInfo(ip, timeoutMs) {
+    const res = await this._readHttpResponse(`http://${ip}:8060/query/device-info`, {
+      timeoutMs: timeoutMs || 1400,
+      maxBytes: 12000
     });
+    if (!res.ok) return null;
+    const data = res.data || '';
+    if (!data || (data.indexOf('device-info') === -1 && data.indexOf('<') === -1)) {
+      return { id: `roku-${ip}`, name: `Smart TV (${ip})`, type: 'roku', ip, port: 8060 };
+    }
+    const friendly = (data.match(/<user-device-name>(.*?)<\/user-device-name>/) ||
+      data.match(/<friendly-device-name>(.*?)<\/friendly-device-name>/) ||
+      data.match(/<default-device-name>(.*?)<\/default-device-name>/) || [])[1];
+    const model = (data.match(/<friendly-model-name>(.*?)<\/friendly-model-name>/) ||
+      data.match(/<model-name>(.*?)<\/model-name>/) || [])[1];
+    const name = [friendly, model].filter(Boolean).join(' • ') || `Smart TV (${ip})`;
+    return {
+      id: `roku-${ip}`,
+      name: String(name).replace(/<[^>]+>/g, '').trim() || `Smart TV (${ip})`,
+      type: 'roku',
+      ip,
+      port: 8060
+    };
   }
 
   async discoverRokuOnThisMachine(options = {}) {
@@ -318,101 +396,118 @@ class CastManager {
     const now = Date.now();
     const force = Boolean(options && options.force);
 
-    // Se já fizemos varredura recente (< 12s) e temos dispositivos, devolve instantaneamente
+    // Se já fizemos varredura recente (< 12s) e temos dispositivos, devolve já podado e ranqueado
     if (!force && this.devices.size > 0 && (now - this.lastFullScan) < 12000) {
-      return Array.from(this.devices.values());
-    }
-
-    const arpIps = this.getArpIps();
-    const priorityHosts = [
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
-      21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 32, 35, 40, 45, 50, 55, 60, 70,
-      80, 90, 100, 101, 110, 120, 150, 200, 254
-    ];
-    const subnets = this.getLocalSubnets();
-    const own = this.getOwnIpv4s();
-    const seenAll = new Set(arpIps);
-    const priorityIps = [];
-    const extraIps = [];
-    subnets.forEach((sub) => {
-      priorityHosts.forEach((h) => {
-        const ip = `${sub}.${h}`;
-        if (!own.has(ip) && !seenAll.has(ip)) {
-          seenAll.add(ip);
-          priorityIps.push(ip);
-        }
-      });
-      for (let h = 1; h <= 254; h++) {
-        const ip = `${sub}.${h}`;
-        if (!own.has(ip) && !seenAll.has(ip)) {
-          seenAll.add(ip);
-          extraIps.push(ip);
-        }
-      }
-    });
-
-    const found = new Map();
-    for (const [, d] of this.devices.entries()) {
-      if (d && d.ip) found.set(d.ip, d);
-    }
-
-    const probeOneIp = async (ip, isArpHit = false) => {
-      if (!ip) return;
-      let tcpTimeout = 280;
-      const castMod = getCastEnginePpl();
-      if (castMod && typeof castMod.optimal_cast_probe_timeout_ms === 'function') {
-        try { tcpTimeout = Number(castMod.optimal_cast_probe_timeout_ms(Boolean(isArpHit), 0)) || 280; } catch (e) {}
-      }
-      const dev = await this._probeAndClassifyIp(ip, { tcpTimeout });
-      if (dev && dev.ip) {
-        found.set(dev.ip, dev);
-        this.devices.set(dev.ip, dev);
-      }
-    };
-
-    const run = async (ips, limit, isArp = false) => {
-      let idx = 0;
-      const worker = async () => {
-        while (idx < ips.length) {
-          const ip = ips[idx++];
-          if (!ip) continue;
-          if (!force && found.has(ip)) continue;
-          await probeOneIp(ip, isArp);
-        }
-      };
-      const n = Math.min(limit || 32, Math.max(4, ips.length));
-      await Promise.all(Array.from({ length: n }, () => worker()));
-    };
-
-    // Fase 1 ultra-rápida: tabela ARP do kernel Linux (< 400ms)
-    if (arpIps.length > 0) {
-      await run(arpIps, 24, true);
-    }
-
-    // Se já encontramos TVs na tabela ARP, devolve rápido e completa o resto da sub-rede em segundo plano
-    if (found.size > 0 && !options.deep) {
-      this.lastFullScan = Date.now();
-      if (!this.bgScanPromise) {
-        this.bgScanPromise = (async () => {
-          try {
-            await run(priorityIps, 28);
-            await run(extraIps, 32);
-            this.lastFullScan = Date.now();
-          } finally {
-            this.bgScanPromise = null;
-          }
-        })();
-      }
       return this._pruneAndRankDevices();
     }
 
-    // Fase 2: IPs prioritários + resto da sub-rede
-    await run(priorityIps, 32);
-    if (found.size === 0 || options.deep) {
-      await run(extraIps, 36);
+    // Coalesce chamadas simultâneas não-forçadas para evitar tempestade de sockets TCP na sub-rede
+    if (!force && this._activeDiscoveryPromise) {
+      return this._activeDiscoveryPromise;
     }
-    this.lastFullScan = Date.now();
-    return this._pruneAndRankDevices();
+
+    const runDiscovery = async () => {
+      const arpIps = this.getArpIps();
+      const priorityHosts = [
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+        21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 32, 35, 40, 45, 50, 55, 60, 70,
+        80, 90, 100, 101, 110, 120, 150, 200, 254
+      ];
+      const subnets = this.getLocalSubnets();
+      const own = this.getOwnIpv4s();
+      const seenAll = new Set(arpIps);
+      const priorityIps = [];
+      const extraIps = [];
+      subnets.forEach((sub) => {
+        priorityHosts.forEach((h) => {
+          const ip = `${sub}.${h}`;
+          if (!own.has(ip) && !seenAll.has(ip)) {
+            seenAll.add(ip);
+            priorityIps.push(ip);
+          }
+        });
+        for (let h = 1; h <= 254; h++) {
+          const ip = `${sub}.${h}`;
+          if (!own.has(ip) && !seenAll.has(ip)) {
+            seenAll.add(ip);
+            extraIps.push(ip);
+          }
+        }
+      });
+
+      const found = new Map();
+      for (const [, d] of this.devices.entries()) {
+        if (d && d.ip) found.set(d.ip, d);
+      }
+
+      const probeOneIp = async (ip, isArpHit = false) => {
+        if (!ip) return;
+        let tcpTimeout = 280;
+        const castMod = getCastEnginePpl();
+        if (castMod && typeof castMod.optimal_cast_probe_timeout_ms === 'function') {
+          try { tcpTimeout = Number(castMod.optimal_cast_probe_timeout_ms(Boolean(isArpHit), 0)) || 280; } catch (e) {}
+        }
+        const dev = await this._probeAndClassifyIp(ip, { tcpTimeout });
+        if (dev && dev.ip) {
+          found.set(dev.ip, dev);
+          this.devices.set(dev.ip, dev);
+        }
+      };
+
+      const run = async (ips, limit, isArp = false) => {
+        let idx = 0;
+        const worker = async () => {
+          while (idx < ips.length) {
+            const ip = ips[idx++];
+            if (!ip) continue;
+            if (!force && found.has(ip)) continue;
+            await probeOneIp(ip, isArp);
+          }
+        };
+        const n = Math.min(limit || 32, Math.max(4, ips.length));
+        await Promise.all(Array.from({ length: n }, () => worker()));
+      };
+
+      // Fase 1 ultra-rápida: tabela ARP do kernel Linux (< 400ms)
+      if (arpIps.length > 0) {
+        await run(arpIps, 24, true);
+      }
+
+      // Se já encontramos TVs na tabela ARP, devolve rápido e completa o resto da sub-rede em segundo plano
+      if (found.size > 0 && !options.deep) {
+        this.lastFullScan = Date.now();
+        if (!this.bgScanPromise) {
+          this.bgScanPromise = (async () => {
+            try {
+              await run(priorityIps, 28);
+              await run(extraIps, 32);
+              this.lastFullScan = Date.now();
+            } finally {
+              this.bgScanPromise = null;
+            }
+          })();
+        }
+        return this._pruneAndRankDevices();
+      }
+
+      // Fase 2: IPs prioritários + resto da sub-rede
+      await run(priorityIps, 32);
+      if (found.size === 0 || options.deep) {
+        await run(extraIps, 36);
+      }
+      this.lastFullScan = Date.now();
+      return this._pruneAndRankDevices();
+    };
+
+    const discoveryPromise = runDiscovery();
+    this._activeDiscoveryPromise = discoveryPromise;
+    try {
+      return await discoveryPromise;
+    } finally {
+      if (this._activeDiscoveryPromise === discoveryPromise) {
+        this._activeDiscoveryPromise = null;
+      }
+    }
   }
 
   scanLocalSubnets() {
@@ -428,7 +523,10 @@ class CastManager {
     ];
     for (const sub of this.getLocalSubnets()) {
       for (const h of hosts) {
-        this.probeRoku(`${sub}.${h}`);
+        const ip = `${sub}.${h}`;
+        const prev = this.devices.get(ip);
+        if (prev && (now - (prev.lastSeen || 0)) < 60000) continue;
+        this.probeRoku(ip);
       }
     }
   }
@@ -477,6 +575,7 @@ class CastManager {
 
     const keepExtras = (dev) => {
       if (existing && existing.dlnaLocation && !dev.dlnaLocation) dev.dlnaLocation = existing.dlnaLocation;
+      if (existing && existing.dlnaControlUrl && !dev.dlnaControlUrl) dev.dlnaControlUrl = existing.dlnaControlUrl;
       if (isManual) dev.isManual = true;
       return dev;
     };
@@ -621,9 +720,11 @@ class CastManager {
     }
 
     const lowerBlob = blob.toLowerCase();
-    const isDialService = lowerBlob.includes('dial-multiscreen') || (location && !location.includes(':8060') && /dd\.xml|device-desc\.xml/i.test(location));
+    const safeLocation = this._isAllowedSsdpLocation(location, ip) ? location : '';
+    const isDialService = lowerBlob.includes('dial-multiscreen') || (safeLocation && !safeLocation.includes(':8060') && /dd\.xml|device-desc\.xml/i.test(safeLocation));
     if (isDialService && !lowerBlob.includes('roku')) {
-      this.fetchDialDeviceInfo(ip, location, 1200).then((dialDev) => {
+      if (!safeLocation) return;
+      this.fetchDialDeviceInfo(ip, safeLocation, 1200).then((dialDev) => {
         if (!dialDev) return;
         const prev = this.devices.get(ip);
         // Não sobrescreve Chromecast CastV2, Fire TV, Samsung, LG ou Roku já identificados
@@ -650,12 +751,13 @@ class CastManager {
               protocol: 'samsung-tizen',
               ip,
               port: 8001,
-              location,
+              location: safeLocation,
               lastSeen: Date.now()
             });
           }
         }).catch(() => {});
       } else {
+        if (safeLocation && !prev.location) prev.location = safeLocation;
         prev.lastSeen = Date.now();
       }
     } else if (devCode === 5) {
@@ -668,14 +770,15 @@ class CastManager {
           protocol: 'lg-webos',
           ip,
           port: 3000,
-          location,
+          location: safeLocation,
           lastSeen: Date.now()
         });
       } else {
+        if (safeLocation && !prev.location) prev.location = safeLocation;
         prev.lastSeen = Date.now();
       }
     } else if (devCode === 2) {
-      if (location) this.fetchDlnaDeviceInfo(ip, location);
+      if (safeLocation) this.fetchDlnaDeviceInfo(ip, safeLocation);
     } else if (devCode === 3 || devCode === 6) {
       const prev = this.devices.get(ip);
       const isProtected = prev && (
@@ -765,70 +868,62 @@ class CastManager {
     };
   }
 
+  _mergeRokuDevice(ip, data) {
+    const parsed = this.parseRokuXmlDevice(ip, data, 8060);
+    if (!parsed) return;
+    const prev = this.devices.get(ip);
+    if (prev && (prev.type === 'samsung' || prev.type === 'lg' || prev.protocol === 'castv2' || prev.protocol === 'firetv-dial')) {
+      prev.lastSeen = Date.now();
+      return;
+    }
+    if (prev) {
+      if (prev.dlnaLocation) parsed.dlnaLocation = prev.dlnaLocation;
+      if (prev.dlnaControlUrl) parsed.dlnaControlUrl = prev.dlnaControlUrl;
+      if (prev.dialUrl) parsed.dialUrl = prev.dialUrl;
+      if (prev.isManual) parsed.isManual = true;
+    }
+    this.devices.set(ip, parsed);
+  }
+
   fetchRokuDeviceInfo(ip, locationUrl) {
-    const queryUrl = `http://${ip}:8060/query/device-info`;
-    try {
-      if (locationUrl) new URL(locationUrl);
-    } catch (e) {}
-    try {
-      const req = http.get(queryUrl, { timeout: 2800 }, (res) => {
-        if ((res.statusCode || 500) >= 400) { res.resume(); return; }
-        let data = '';
-        res.on('data', (chunk) => {
-          data += chunk;
-          if (data.length > 24000) try { res.destroy(); } catch (e) {}
-        });
-        res.on('end', () => {
-          const parsed = this.parseRokuXmlDevice(ip, data, 8060);
-          if (parsed) this.devices.set(ip, parsed);
-        });
-      });
-      req.on('error', () => {});
-      req.on('timeout', () => { try { req.destroy(); } catch (e) {} });
-    } catch (e) {}
+    try { if (locationUrl) new URL(locationUrl); } catch (e) {}
+    this._readHttpResponse(`http://${ip}:8060/query/device-info`, { timeoutMs: 2800, maxBytes: 24000 })
+      .then((res) => { if (res.ok && res.data) this._mergeRokuDevice(ip, res.data); })
+      .catch(() => {});
   }
 
   fetchDlnaDeviceInfo(ip, locationUrl) {
-    try {
-      const req = http.get(locationUrl, { timeout: 2800 }, (res) => {
-        if ((res.statusCode || 500) >= 400) { res.resume(); return; }
-        let data = '';
-        res.on('data', (chunk) => {
-          data += chunk;
-          if (data.length > 32768) try { res.destroy(); } catch (e) {}
-        });
-        res.on('end', () => {
-          const friendlyNameMatch = data.match(/<friendlyName>([\s\S]*?)<\/friendlyName>/i);
-          const name = friendlyNameMatch && friendlyNameMatch[1]
-            ? String(friendlyNameMatch[1]).replace(/<[^>]+>/g, '').trim()
-            : `Smart TV (${ip})`;
+    if (!locationUrl) return;
+    this._readHttpResponse(locationUrl, { timeoutMs: 2800, maxBytes: 32768 }).then((res) => {
+      if (!res.ok) return;
+      const data = res.data || '';
+      const friendlyNameMatch = data.match(/<friendlyName>([\s\S]*?)<\/friendlyName>/i);
+      const name = friendlyNameMatch && friendlyNameMatch[1]
+        ? String(friendlyNameMatch[1]).replace(/<[^>]+>/g, '').trim()
+        : `Smart TV (${ip})`;
 
-          const existing = this.devices.get(ip);
-          // Preserva dispositivos especializados (Fire TV, Chromecast, Samsung, LG, Roku, AirPlay)
-          // e anexa apenas o endpoint DLNA para fallback sem perder o protocolo principal.
-          if (existing && existing.type && existing.type !== 'dlna') {
-            existing.dlnaLocation = locationUrl;
-            if (friendlyNameMatch && friendlyNameMatch[1] && !existing.name) {
-              existing.name = name;
-            }
-            existing.lastSeen = Date.now();
-            return;
-          }
+      const existing = this.devices.get(ip);
+      // Preserva dispositivos especializados (Fire TV, Chromecast, Samsung, LG, Roku, AirPlay)
+      // e anexa apenas o endpoint DLNA para fallback sem perder o protocolo principal.
+      if (existing && existing.type && existing.type !== 'dlna') {
+        existing.dlnaLocation = locationUrl;
+        if (friendlyNameMatch && friendlyNameMatch[1] && !existing.name) {
+          existing.name = name;
+        }
+        existing.lastSeen = Date.now();
+        return;
+      }
 
-          this.devices.set(ip, {
-            id: `dlna-${ip}`,
-            name: name || `Smart TV (${ip})`,
-            type: 'dlna',
-            ip,
-            location: locationUrl,
-            dlnaLocation: locationUrl,
-            lastSeen: Date.now()
-          });
-        });
+      this.devices.set(ip, {
+        id: `dlna-${ip}`,
+        name: name || `Smart TV (${ip})`,
+        type: 'dlna',
+        ip,
+        location: locationUrl,
+        dlnaLocation: locationUrl,
+        lastSeen: Date.now()
       });
-      req.on('error', () => {});
-      req.on('timeout', () => { try { req.destroy(); } catch (e) {} });
-    } catch (e) {}
+    }).catch(() => {});
   }
 
   _pruneAndRankDevices() {
@@ -872,23 +967,9 @@ class CastManager {
   }
 
   probeRoku(ip) {
-    const queryUrl = `http://${ip}:8060/query/device-info`;
-    try {
-      const req = http.get(queryUrl, { timeout: 2000 }, (res) => {
-        if ((res.statusCode || 500) >= 400) { res.resume(); return; }
-        let data = '';
-        res.on('data', (chunk) => {
-          data += chunk;
-          if (data.length > 24000) try { res.destroy(); } catch (e) {}
-        });
-        res.on('end', () => {
-          const parsed = this.parseRokuXmlDevice(ip, data, 8060);
-          if (parsed) this.devices.set(ip, parsed);
-        });
-      });
-      req.on('error', () => {});
-      req.on('timeout', () => { try { req.destroy(); } catch (e) {} });
-    } catch (e) {}
+    this._readHttpResponse(`http://${ip}:8060/query/device-info`, { timeoutMs: 2000, maxBytes: 24000 })
+      .then((res) => { if (res.ok && res.data) this._mergeRokuDevice(ip, res.data); })
+      .catch(() => {});
   }
 
   // Extrai um ID de vídeo do YouTube (11 caracteres) de qualquer formato de URL/ID,
@@ -984,65 +1065,33 @@ class CastManager {
   }
 
   // Inicia YouTube em TVs Samsung Tizen via REST API local (porta 8001)
-  castViaSamsungTizen(ip, port = 8001) {
-    return new Promise((resolve) => {
-      let done = false;
-      const finish = (res) => { if (!done) { done = true; resolve(res); } };
-      try {
-        const req = http.request({
-          hostname: ip,
-          port: Number(port) || 8001,
-          path: '/api/v2/applications/111299001912',
-          method: 'POST',
-          timeout: 3000,
-          headers: { 'Content-Length': 0 }
-        }, (res) => {
-          res.resume();
-          const ok = res.statusCode >= 200 && res.statusCode < 300;
-          finish({ success: ok, statusCode: res.statusCode });
-        });
-        req.on('error', (err) => finish({ success: false, error: err && err.message }));
-        req.on('timeout', () => { try { req.destroy(); } catch (e) {} finish({ success: false, timeout: true }); });
-        req.end();
-      } catch (e) {
-        finish({ success: false, error: e && e.message });
-      }
-    });
+  async castViaSamsungTizen(ip, port = 8001) {
+    const res = await this._sendHttpAction({
+      hostname: ip,
+      port: Number(port) || 8001,
+      path: '/api/v2/applications/111299001912',
+      method: 'POST',
+      headers: { 'Content-Length': 0 }
+    }, null, { timeoutMs: 3000 });
+    return { success: Boolean(res.ok), statusCode: res.statusCode, timeout: res.timeout, error: res.error };
   }
 
   // Transmissão direta HTTP AirPlay (/play) para mídia direta (MP4 / HLS / MP3)
-  castViaAirPlay(ip, mediaUrl, port = 7000) {
-    return new Promise((resolve) => {
-      let done = false;
-      const finish = (res) => { if (!done) { done = true; resolve(res); } };
-      if (!mediaUrl) return finish({ success: false, error: 'URL de mídia ausente para AirPlay' });
-      try {
-        const body = `Content-Location: ${mediaUrl}\nStart-Position: 0\n`;
-        const buf = Buffer.from(body, 'utf8');
-        const req = http.request({
-          hostname: ip,
-          port: Number(port) || 7000,
-          path: '/play',
-          method: 'POST',
-          timeout: 4000,
-          headers: {
-            'Content-Type': 'text/parameters',
-            'User-Agent': 'MediaControl/1.0',
-            'Content-Length': buf.length
-          }
-        }, (res) => {
-          res.resume();
-          const ok = res.statusCode >= 200 && res.statusCode < 300;
-          finish({ success: ok, statusCode: res.statusCode });
-        });
-        req.on('error', (err) => finish({ success: false, error: err && err.message }));
-        req.on('timeout', () => { try { req.destroy(); } catch (e) {} finish({ success: false, timeout: true }); });
-        req.write(buf);
-        req.end();
-      } catch (e) {
-        finish({ success: false, error: e && e.message });
+  async castViaAirPlay(ip, mediaUrl, port = 7000) {
+    if (!mediaUrl) return { success: false, error: 'URL de mídia ausente para AirPlay' };
+    const buf = Buffer.from(`Content-Location: ${mediaUrl}\nStart-Position: 0\n`, 'utf8');
+    const res = await this._sendHttpAction({
+      hostname: ip,
+      port: Number(port) || 7000,
+      path: '/play',
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/parameters',
+        'User-Agent': 'MediaControl/1.0',
+        'Content-Length': buf.length
       }
-    });
+    }, buf, { timeoutMs: 4000 });
+    return { success: Boolean(res.ok), statusCode: res.statusCode, timeout: res.timeout, error: res.error };
   }
 
   // Transmissão para a TV: Roku (837), Chromecast real via CastV2 TLS (porta 8009), Fire TV / DIAL, Samsung, LG, AirPlay e DLNA.
@@ -1134,11 +1183,17 @@ class CastManager {
           }
           lastErr = (v2Res && v2Res.error) || '';
         }
-        // Fallback: DIAL 8008 (app nativo do YouTube)
+        // Fallback: DIAL (app nativo do YouTube, respeitando dialUrl descoberto)
         if (directId) {
-          const dialRes = await this.castViaDial(`http://${device.ip}:8008/apps/`, directId);
-          if (dialRes && dialRes.success) {
-            return { success: true, protocol: 'dial', message: `Transmitido para ${device.name}!` };
+          const dialBases = Array.from(new Set([
+            device.dialUrl,
+            `http://${device.ip}:8008/apps/`
+          ].filter(Boolean)));
+          for (const base of dialBases) {
+            const dialRes = await this.castViaDial(base, directId);
+            if (dialRes && dialRes.success) {
+              return { success: true, protocol: 'dial', message: `Transmitido para ${device.name}!` };
+            }
           }
         }
         // Fallback DLNA caso CastV2/DIAL falhem e a TV anuncie AVTransport
@@ -1304,44 +1359,55 @@ class CastManager {
   }
 
   castViaDlna(device, mediaUrl, contentType = 'video/mp4', title = 'Papaléguas') {
-    const fetchXml = (u) => new Promise((resolve) => {
-      try {
-        const rq = http.get(u, { timeout: 2200 }, (rs) => {
-          if ((rs.statusCode || 500) >= 400) { rs.resume(); return resolve(''); }
-          let d = '';
-          rs.on('data', (c) => { d += c; if (d.length > 65536) try { rs.destroy(); } catch (e) {} });
-          rs.on('end', () => resolve(d));
-        });
-        rq.on('error', () => resolve(''));
-        rq.on('timeout', () => { try { rq.destroy(); } catch (e) {} resolve(''); });
-      } catch (e) { resolve(''); }
-    });
+    const fetchXml = async (u) => {
+      const res = await this._readHttpResponse(u, { timeoutMs: 2200, maxBytes: 65536 });
+      return res.ok ? res.data : '';
+    };
 
-    const sendSoap = (controlUrl, action, bodyXml) => new Promise((resolve) => {
+    const extractControlUrl = (xml, baseLoc) => {
+      if (!xml) return null;
+      let baseHost = '';
+      try { baseHost = new URL(baseLoc).hostname; } catch (e) { return null; }
+      const svcRegex = /<(?:\w+:)?service\b[^>]*>([\s\S]*?)<\/(?:\w+:)?service>/gi;
+      let m;
+      while ((m = svcRegex.exec(xml)) !== null) {
+        const block = m[1];
+        const verMatch = block.match(/urn:schemas-upnp-org:service:AVTransport:(1|2)\b/i);
+        if (!verMatch) continue;
+        const ctrlMatch = block.match(/<(?:\w+:)?controlURL\b[^>]*>([^<]+)<\/(?:\w+:)?controlURL>/i);
+        if (!ctrlMatch || !ctrlMatch[1]) continue;
+        const rawCtrl = ctrlMatch[1].trim().replace(/&amp;/g, '&');
+        try {
+          const resolved = new URL(rawCtrl, baseLoc);
+          if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') continue;
+          if (resolved.hostname !== baseHost && !this.isValidLanIp(resolved.hostname)) continue;
+          return { url: resolved.href, serviceVersion: verMatch[1] };
+        } catch (e) {}
+      }
+      return null;
+    };
+
+    const sendSoap = async (controlUrl, action, bodyXml, serviceVersion = '1') => {
       try {
         const parsed = new URL(controlUrl);
+        const useHttps = parsed.protocol === 'https:';
         const buf = Buffer.from(bodyXml, 'utf8');
-        const rq = http.request({
+        const res = await this._sendHttpAction({
           hostname: parsed.hostname,
-          port: parseInt(parsed.port, 10) || 80,
+          port: parseInt(parsed.port, 10) || (useHttps ? 443 : 80),
           path: parsed.pathname + (parsed.search || ''),
           method: 'POST',
-          timeout: 3500,
           headers: {
             'Content-Type': 'text/xml; charset="utf-8"',
-            'SOAPAction': `"urn:schemas-upnp-org:service:AVTransport:1#${action}"`,
+            'SOAPAction': `"urn:schemas-upnp-org:service:AVTransport:${serviceVersion}#${action}"`,
             'Content-Length': buf.length
           }
-        }, (rs) => {
-          rs.resume();
-          resolve(rs.statusCode >= 200 && rs.statusCode < 300);
-        });
-        rq.on('error', () => resolve(false));
-        rq.on('timeout', () => { try { rq.destroy(); } catch (e) {} resolve(false); });
-        rq.write(buf);
-        rq.end();
-      } catch (e) { resolve(false); }
-    });
+        }, buf, { useHttps, timeoutMs: 3500 });
+        return Boolean(res.ok);
+      } catch (e) {
+        return false;
+      }
+    };
 
     const escXml = (s) => String(s || '')
       .replace(/&/g, '&amp;')
@@ -1349,24 +1415,49 @@ class CastManager {
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
 
-    return (async () => {
-      const candidates = Array.from(new Set([
+    const discoverControlUrl = async () => {
+      const primary = Array.from(new Set([
         device && device.dlnaLocation,
-        device && device.location,
-        `http://${device.ip}:49152/description.xml`,
-        `http://${device.ip}:7676/smp_2_`,
-        `http://${device.ip}:9197/dmr`,
-        `http://${device.ip}:1400/xml/device_description.xml`,
-        `http://${device.ip}:60000/upnp/dev/dd.xml`
+        device && device.location
       ].filter(Boolean)));
+      const fallbacks = (device && device.ip)
+        ? Array.from(new Set([
+            `http://${device.ip}:49152/description.xml`,
+            `http://${device.ip}:7676/smp_2_`,
+            `http://${device.ip}:9197/dmr`,
+            `http://${device.ip}:1400/xml/device_description.xml`,
+            `http://${device.ip}:60000/upnp/dev/dd.xml`
+          ].filter((u) => !primary.includes(u))))
+        : [];
 
-      let controlUrl = '';
-      for (const loc of candidates) {
-        const xml = await fetchXml(loc);
-        if (!xml) continue;
-        const svcMatch = xml.match(/<service>[\s\S]*?urn:schemas-upnp-org:service:AVTransport:1[\s\S]*?<controlURL>([^<]+)<\/controlURL>[\s\S]*?<\/service>/i);
-        if (svcMatch && svcMatch[1]) {
-          try { controlUrl = new URL(svcMatch[1].trim(), loc).href; break; } catch (e) {}
+      const probeBatch = async (locs) => {
+        if (!locs.length) return null;
+        const results = await Promise.all(locs.map(async (loc) => {
+          const xml = await fetchXml(loc);
+          const ctrlInfo = extractControlUrl(xml, loc);
+          return ctrlInfo ? { loc, ctrl: ctrlInfo.url, serviceVersion: ctrlInfo.serviceVersion } : null;
+        }));
+        return results.find(Boolean) || null;
+      };
+
+      const found = (await probeBatch(primary)) || (await probeBatch(fallbacks));
+      if (found && device && typeof device === 'object') {
+        device.dlnaControlUrl = found.ctrl;
+        device.dlnaServiceVersion = found.serviceVersion;
+        if (!device.dlnaLocation) device.dlnaLocation = found.loc;
+      }
+      return found ? { ctrl: found.ctrl, serviceVersion: found.serviceVersion } : null;
+    };
+
+    return (async () => {
+      let usedCachedControlUrl = Boolean(device && device.dlnaControlUrl);
+      let controlUrl = usedCachedControlUrl ? String(device.dlnaControlUrl) : '';
+      let serviceVersion = (device && device.dlnaServiceVersion) || '1';
+      if (!controlUrl) {
+        const discovered = await discoverControlUrl();
+        if (discovered) {
+          controlUrl = discovered.ctrl;
+          serviceVersion = discovered.serviceVersion || '1';
         }
       }
       if (!controlUrl) return { success: false, error: 'Serviço DLNA AVTransport não encontrado' };
@@ -1374,12 +1465,45 @@ class CastManager {
       const isAudio = String(contentType || '').startsWith('audio/');
       const upnpClass = isAudio ? 'object.item.audioItem.musicTrack' : 'object.item.videoItem';
       const didl = `<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>${escXml(title)}</dc:title><upnp:class>${upnpClass}</upnp:class><res protocolInfo="http-get:*:${escXml(contentType)}:*">${escXml(mediaUrl)}</res></item></DIDL-Lite>`;
-      const setUriXml = `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:SetAVTransportURI xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><CurrentURI>${escXml(mediaUrl)}</CurrentURI><CurrentURIMetaData>${escXml(didl)}</CurrentURIMetaData></u:SetAVTransportURI></s:Body></s:Envelope>`;
-      const playXml = `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:Play xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><Speed>1</Speed></u:Play></s:Body></s:Envelope>`;
+      const buildSoapEnvelopes = (ver) => {
+        const urn = `urn:schemas-upnp-org:service:AVTransport:${ver}`;
+        return {
+          stopXml: `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:Stop xmlns:u="${urn}"><InstanceID>0</InstanceID></u:Stop></s:Body></s:Envelope>`,
+          setUriXml: `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:SetAVTransportURI xmlns:u="${urn}"><InstanceID>0</InstanceID><CurrentURI>${escXml(mediaUrl)}</CurrentURI><CurrentURIMetaData>${escXml(didl)}</CurrentURIMetaData></u:SetAVTransportURI></s:Body></s:Envelope>`,
+          playXml: `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:Play xmlns:u="${urn}"><InstanceID>0</InstanceID><Speed>1</Speed></u:Play></s:Body></s:Envelope>`
+        };
+      };
 
-      const okSet = await sendSoap(controlUrl, 'SetAVTransportURI', setUriXml);
+      let { stopXml, setUriXml, playXml } = buildSoapEnvelopes(serviceVersion);
+
+      const sendStopAndSetUri = async (targetCtrl, ver, envelopes) => {
+        // Muitas Smart TVs (Samsung/LG/TCL/Fire TV) recusam SetAVTransportURI enquanto outro vídeo está tocando.
+        await sendSoap(targetCtrl, 'Stop', envelopes.stopXml, ver);
+        let ok = await sendSoap(targetCtrl, 'SetAVTransportURI', envelopes.setUriXml, ver);
+        if (!ok) {
+          await new Promise((r) => setTimeout(r, 350));
+          ok = await sendSoap(targetCtrl, 'SetAVTransportURI', envelopes.setUriXml, ver);
+        }
+        return ok;
+      };
+
+      let okSet = await sendStopAndSetUri(controlUrl, serviceVersion, { stopXml, setUriXml });
+      if (!okSet && usedCachedControlUrl) {
+        // Endpoint cacheado pode ter mudado após reboot da TV: invalida cache e re-descobre.
+        if (device && typeof device === 'object') {
+          delete device.dlnaControlUrl;
+          delete device.dlnaServiceVersion;
+        }
+        const fresh = await discoverControlUrl();
+        if (fresh && fresh.ctrl && fresh.ctrl !== controlUrl) {
+          controlUrl = fresh.ctrl;
+          serviceVersion = fresh.serviceVersion || '1';
+          ({ stopXml, setUriXml, playXml } = buildSoapEnvelopes(serviceVersion));
+          okSet = await sendStopAndSetUri(controlUrl, serviceVersion, { stopXml, setUriXml });
+        }
+      }
       if (!okSet) return { success: false, error: 'TV recusou SetAVTransportURI DLNA' };
-      const okPlay = await sendSoap(controlUrl, 'Play', playXml);
+      const okPlay = await sendSoap(controlUrl, 'Play', playXml, serviceVersion);
       if (!okPlay) return { success: false, error: 'TV recusou comando Play DLNA' };
       return {
         success: true,
@@ -1390,9 +1514,21 @@ class CastManager {
   }
 
   castViaCastV2(ip, mediaUrl, contentType = 'video/mp4', title = 'Papaléguas', coverUrl = '') {
+    if (!this._activeCastClients) this._activeCastClients = new Map();
+    const prevClient = this._activeCastClients.get(ip);
+    if (prevClient) {
+      try { prevClient.close(); } catch (e) {}
+      this._activeCastClients.delete(ip);
+    }
     return new Promise((resolve) => {
       let done = false;
       let client = null;
+      const closeClient = () => {
+        if (this._activeCastClients && this._activeCastClients.get(ip) === client) {
+          this._activeCastClients.delete(ip);
+        }
+        try { if (client) client.close(); } catch (e) {}
+      };
       const finish = (res) => {
         if (done) return;
         done = true;
@@ -1400,47 +1536,95 @@ class CastManager {
         resolve(res);
       };
       const timer = setTimeout(() => {
-        try { if (client) client.close(); } catch (e) {}
+        closeClient();
         finish({ success: false, error: 'Tempo esgotado conectando ao Chromecast (porta 8009)' });
-      }, 9500);
+      }, 11500);
 
       try {
         const { Client, DefaultMediaReceiver } = require('castv2-client');
         client = new Client();
+        this._activeCastClients.set(ip, client);
         client.on('error', (err) => {
-          try { client.close(); } catch (e) {}
+          closeClient();
           finish({ success: false, error: (err && err.message) || 'Erro CastV2' });
         });
-        client.connect(ip, () => {
+
+        const isLive = String(contentType || '').toLowerCase().includes('mpegurl') && !String(mediaUrl || '').includes('/api/stream-video');
+        const media = {
+          contentId: mediaUrl,
+          contentType: contentType || 'video/mp4',
+          streamType: isLive ? 'LIVE' : 'BUFFERED',
+          metadata: {
+            type: 0,
+            metadataType: 0,
+            title: String(title || 'Papaléguas').slice(0, 120),
+            images: coverUrl ? [{ url: coverUrl }] : []
+          }
+        };
+
+        const loadOnPlayer = (player, onFail) => {
+          player.load(media, { autoplay: true }, (loadErr) => {
+            if (loadErr) {
+              if (onFail) return onFail(loadErr);
+              setTimeout(closeClient, 400);
+              return finish({ success: false, error: (loadErr && loadErr.message) || 'Falha ao carregar mídia no Chromecast' });
+            }
+            // Fecha o socket de controle após o Chromecast confirmar carregamento (a TV continua reproduzindo normalmente)
+            setTimeout(closeClient, 1200);
+            finish({ success: true });
+          });
+        };
+
+        const launchAndLoad = () => {
+          if (done) return closeClient();
           client.launch(DefaultMediaReceiver, (launchErr, player) => {
+            if (done) return closeClient();
             if (launchErr || !player) {
-              try { client.close(); } catch (e) {}
+              closeClient();
               return finish({ success: false, error: (launchErr && launchErr.message) || 'Falha ao abrir DefaultMediaReceiver' });
             }
-            const isLive = String(contentType || '').toLowerCase().includes('mpegurl') && !String(mediaUrl || '').includes('/api/stream-video');
-            const media = {
-              contentId: mediaUrl,
-              contentType: contentType || 'video/mp4',
-              streamType: isLive ? 'LIVE' : 'BUFFERED',
-              metadata: {
-                type: 0,
-                metadataType: 0,
-                title: String(title || 'Papaléguas').slice(0, 120),
-                images: coverUrl ? [{ url: coverUrl }] : []
-              }
-            };
-            player.load(media, { autoplay: true }, (loadErr) => {
-              // Fecha o socket de controle após o Chromecast confirmar carregamento (a TV continua reproduzindo normalmente)
-              setTimeout(() => { try { client.close(); } catch (e) {} }, 1200);
-              if (loadErr) {
-                return finish({ success: false, error: (loadErr && loadErr.message) || 'Falha ao carregar mídia no Chromecast' });
-              }
-              finish({ success: true });
-            });
+            loadOnPlayer(player);
           });
+        };
+
+        const stopThenLaunch = (session) => {
+          if (typeof client.stop === 'function' && session) {
+            try {
+              client.stop(session, () => {
+                setTimeout(() => { if (!done) launchAndLoad(); }, 350);
+              });
+              return;
+            } catch (e) {}
+          }
+          launchAndLoad();
+        };
+
+        client.connect(ip, () => {
+          if (done) return closeClient();
+          if (typeof client.getSessions === 'function') {
+            client.getSessions((sessErr, sessions) => {
+              if (done) return;
+              const list = (!sessErr && Array.isArray(sessions)) ? sessions : [];
+              const activeMedia = list.find((s) => s && s.appId === DefaultMediaReceiver.APP_ID);
+              if (activeMedia && typeof client.join === 'function') {
+                // Troca instantânea reaproveitando a sessão já ativa do DefaultMediaReceiver!
+                client.join(activeMedia, DefaultMediaReceiver, (joinErr, player) => {
+                  if (done) return;
+                  if (joinErr || !player) return stopThenLaunch(activeMedia);
+                  loadOnPlayer(player, () => stopThenLaunch(activeMedia));
+                });
+                return;
+              }
+              const otherApp = list.find((s) => s && s.appId && s.appId !== 'E8C28D3C'); // ignora Backdrop
+              if (otherApp) return stopThenLaunch(otherApp);
+              launchAndLoad();
+            });
+            return;
+          }
+          launchAndLoad();
         });
       } catch (e) {
-        try { if (client) client.close(); } catch (err) {}
+        closeClient();
         finish({ success: false, error: e && e.message ? e.message : 'Erro interno CastV2' });
       }
     });
@@ -1448,45 +1632,70 @@ class CastManager {
 
   bindYoutubeLoungeAndPlay(pairingCode, videoId, dialAppUrl = '') {
     if ((!pairingCode && !dialAppUrl) || !videoId) return Promise.resolve(false);
+    if (!this._loungeBindGen) this._loungeBindGen = new Map();
+    let bindKey = `pair:${pairingCode}`;
+    if (dialAppUrl) {
+      try { bindKey = `host:${new URL(dialAppUrl).host}`; } catch (e) { bindKey = `url:${dialAppUrl}`; }
+    }
+    const gen = (this._loungeBindGen.get(bindKey) || 0) + 1;
+    this._loungeBindGen.set(bindKey, gen);
+    const isSuperseded = () => Boolean(this._loungeBindGen && this._loungeBindGen.get(bindKey) !== gen);
+    const deadline = Date.now() + 22000;
     const directAgent = new https.Agent({ keepAlive: false });
-    const getJson = (u) => new Promise((resolve) => {
-      try {
-        const rq = https.get(u, { agent: directAgent, timeout: 3500, headers: { 'User-Agent': 'Mozilla/5.0' } }, (rs) => {
-          let d = '';
-          rs.on('data', (c) => { d += c; if (d.length > 32768) try { rs.destroy(); } catch (e) {} });
-          rs.on('end', () => { try { resolve(JSON.parse(d)); } catch (e) { resolve(null); } });
-        });
-        rq.on('error', () => resolve(null));
-        rq.on('timeout', () => { try { rq.destroy(); } catch (e) {} resolve(null); });
-      } catch (e) { resolve(null); }
-    });
-    const getDialScreenId = (u) => new Promise((resolve) => {
-      if (!u) return resolve('');
+    const getJson = async (u) => {
+      const res = await this._readHttpResponse(u, {
+        useHttps: true,
+        agent: directAgent,
+        timeoutMs: 3500,
+        maxBytes: 32768,
+        checkStatus: false,
+        headers: { 'User-Agent': 'Mozilla/5.0' }
+      });
+      if (!res.data) return null;
+      try { return JSON.parse(res.data); } catch (e) { return null; }
+    };
+    const getDialScreenId = async (u) => {
+      if (!u) return '';
       try {
         const parsed = new URL(u);
-        const rq = http.get({
+        const useHttps = parsed.protocol === 'https:';
+        const res = await this._readHttpResponse({
           hostname: parsed.hostname,
-          port: parseInt(parsed.port, 10) || 8008,
-          path: parsed.pathname + (parsed.search || ''),
-          timeout: 2200,
+          port: parseInt(parsed.port, 10) || (useHttps ? 443 : 8008),
+          path: parsed.pathname + (parsed.search || '')
+        }, {
+          useHttps,
+          rejectUnauthorized: false,
+          timeoutMs: 2200,
+          maxBytes: 16384,
+          checkStatus: false,
           headers: { 'Origin': 'https://www.youtube.com' }
-        }, (rs) => {
-          let d = '';
-          rs.on('data', (c) => { d += c; if (d.length > 16384) try { rs.destroy(); } catch (e) {} });
-          rs.on('end', () => {
-            const m = d.match(/<screenId>([^<]+)<\/screenId>/i);
-            resolve(m ? m[1].trim() : '');
-          });
         });
-        rq.on('error', () => resolve(''));
-        rq.on('timeout', () => { try { rq.destroy(); } catch (e) {} resolve(''); });
-      } catch (e) { resolve(''); }
-    });
+        const m = (res.data || '').match(/<screenId>([^<]+)<\/screenId>/i);
+        return m ? m[1].trim() : '';
+      } catch (e) {
+        return '';
+      }
+    };
     const postFormText = (u, bodyStr) => new Promise((resolve) => {
+      let done = false;
+      let rq = null;
+      let hardTimer = null;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+        resolve(v);
+      };
+      hardTimer = setTimeout(() => {
+        try { if (rq) rq.destroy(); } catch (e) {}
+        finish({ ok: false, status: 0, text: '' });
+      }, 5500);
+      if (typeof hardTimer.unref === 'function') hardTimer.unref();
       try {
         const parsed = new URL(u);
         const buf = Buffer.from(bodyStr, 'utf8');
-        const rq = https.request({
+        rq = https.request({
           hostname: parsed.hostname,
           port: 443,
           path: parsed.pathname + (parsed.search || ''),
@@ -1501,102 +1710,190 @@ class CastManager {
           }
         }, (rs) => {
           let d = '';
-          rs.on('data', (c) => { d += c; if (d.length > 65536) try { rs.destroy(); } catch (e) {} });
-          rs.on('end', () => resolve({ ok: rs.statusCode >= 200 && rs.statusCode < 300, status: rs.statusCode, text: d }));
+          const ok = rs.statusCode >= 200 && rs.statusCode < 300;
+          rs.on('data', (c) => {
+            if (done) return;
+            d += c;
+            if (d.length >= 65536) {
+              finish({ ok, status: rs.statusCode, text: d.slice(0, 65536) });
+              try { rs.destroy(); } catch (e) {}
+            }
+          });
+          rs.on('end', () => finish({ ok, status: rs.statusCode, text: d }));
+          rs.on('close', () => finish({ ok, status: rs.statusCode, text: d }));
+          rs.on('error', () => finish({ ok: false, status: rs.statusCode || 0, text: d }));
         });
-        rq.on('error', () => resolve({ ok: false, status: 0, text: '' }));
-        rq.on('timeout', () => { try { rq.destroy(); } catch (e) {} resolve({ ok: false, status: 0, text: '' }); });
+        rq.on('error', () => finish({ ok: false, status: 0, text: '' }));
+        rq.on('timeout', () => { try { rq.destroy(); } catch (e) {} finish({ ok: false, status: 0, text: '' }); });
         rq.write(buf);
         rq.end();
-      } catch (e) { resolve({ ok: false, status: 0, text: '' }); }
+      } catch (e) { finish({ ok: false, status: 0, text: '' }); }
     });
     return (async () => {
-      let loungeToken = '';
-      for (let i = 0; i < 14; i++) {
-        await new Promise((r) => setTimeout(r, i === 0 ? 1200 : 950));
-        if (pairingCode) {
-          const res = await getJson(`https://www.youtube.com/api/lounge/pairing/get_screen?pairing_code=${encodeURIComponent(pairingCode)}`);
-          if (res && res.screen && res.screen.loungeToken) {
-            loungeToken = res.screen.loungeToken;
-            break;
+      try {
+        let loungeToken = '';
+        for (let i = 0; i < 14; i++) {
+          if (isSuperseded() || Date.now() >= deadline) return false;
+          await new Promise((r) => setTimeout(r, i === 0 ? 1200 : 950));
+          if (isSuperseded() || Date.now() >= deadline) return false;
+          if (pairingCode) {
+            const res = await getJson(`https://www.youtube.com/api/lounge/pairing/get_screen?pairing_code=${encodeURIComponent(pairingCode)}`);
+            if (isSuperseded()) return false;
+            if (res && res.screen && res.screen.loungeToken) {
+              loungeToken = res.screen.loungeToken;
+              break;
+            }
           }
-        }
-        if (dialAppUrl) {
-          const sid = await getDialScreenId(dialAppUrl);
-          if (sid) {
-            const batch = await postFormText('https://www.youtube.com/api/lounge/pairing/get_lounge_token_batch', `screen_ids=${encodeURIComponent(sid)}`);
-            if (batch && batch.ok && batch.text) {
-              try {
-                const parsed = JSON.parse(batch.text);
-                const scr = parsed && Array.isArray(parsed.screens) && parsed.screens[0];
-                if (scr && scr.loungeToken) {
-                  loungeToken = scr.loungeToken;
-                  break;
-                }
-              } catch (e) {}
+          if (dialAppUrl) {
+            const sid = await getDialScreenId(dialAppUrl);
+            if (isSuperseded()) return false;
+            if (sid) {
+              const batch = await postFormText('https://www.youtube.com/api/lounge/pairing/get_lounge_token_batch', `screen_ids=${encodeURIComponent(sid)}`);
+              if (isSuperseded()) return false;
+              if (batch && batch.ok && batch.text) {
+                try {
+                  const parsed = JSON.parse(batch.text);
+                  const scr = parsed && Array.isArray(parsed.screens) && parsed.screens[0];
+                  if (scr && scr.loungeToken) {
+                    loungeToken = scr.loungeToken;
+                    break;
+                  }
+                } catch (e) {}
+              }
             }
           }
         }
-      }
-      if (!loungeToken) return false;
-      const baseQs = `device=REMOTE_CONTROL&id=papaleguas&name=Papaleguas&app=youtube-desktop&mdx-version=3&loungeIdToken=${encodeURIComponent(loungeToken)}&VER=8&v=2&CVER=1`;
-      // Passo 1: Handshake Lounge MDX (obtém SID + gsessionid) e envia setPlaylist
-      const cmdBody = `count=1&ofs=0&req0__sc=setPlaylist&req0_videoId=${encodeURIComponent(videoId)}&req0_currentTime=0&req0_currentIndex=0`;
-      const step1 = await postFormText(`https://www.youtube.com/api/lounge/bc/bind?${baseQs}&RID=1`, cmdBody);
-      if (step1 && step1.text) {
-        const sidMatch = step1.text.match(/\["c","([^"]+)"/);
-        const gsessMatch = step1.text.match(/\["S","([^"]+)"/);
-        if (sidMatch && sidMatch[1]) {
-          const sid = sidMatch[1];
-          const gsess = (gsessMatch && gsessMatch[1]) ? `&gsessionid=${encodeURIComponent(gsessMatch[1])}` : '';
-          const step2 = await postFormText(
-            `https://www.youtube.com/api/lounge/bc/bind?${baseQs}&SID=${encodeURIComponent(sid)}${gsess}&RID=2&AID=1`,
-            cmdBody
-          );
-          if (step2 && step2.ok) return true;
+        if (!loungeToken || isSuperseded()) return false;
+        const baseQs = `device=REMOTE_CONTROL&id=papaleguas&name=Papaleguas&app=youtube-desktop&mdx-version=3&loungeIdToken=${encodeURIComponent(loungeToken)}&VER=8&v=2&CVER=1`;
+        // Passo 1: Handshake Lounge MDX (obtém SID + gsessionid) e envia setPlaylist
+        const cmdBody = `count=1&ofs=0&req0__sc=setPlaylist&req0_videoId=${encodeURIComponent(videoId)}&req0_currentTime=0&req0_currentIndex=0`;
+        const step1 = await postFormText(`https://www.youtube.com/api/lounge/bc/bind?${baseQs}&RID=1`, cmdBody);
+        if (isSuperseded()) return false;
+        if (step1 && step1.text) {
+          const sidMatch = step1.text.match(/\["c","([^"]+)"/);
+          const gsessMatch = step1.text.match(/\["S","([^"]+)"/);
+          if (sidMatch && sidMatch[1]) {
+            const sid = sidMatch[1];
+            const gsess = (gsessMatch && gsessMatch[1]) ? `&gsessionid=${encodeURIComponent(gsessMatch[1])}` : '';
+            const step2 = await postFormText(
+              `https://www.youtube.com/api/lounge/bc/bind?${baseQs}&SID=${encodeURIComponent(sid)}${gsess}&RID=2&AID=1`,
+              cmdBody
+            );
+            if (step2 && step2.ok) return true;
+          }
         }
+        return Boolean(step1 && step1.ok);
+      } finally {
+        if (this._loungeBindGen && this._loungeBindGen.get(bindKey) === gen) {
+          this._loungeBindGen.delete(bindKey);
+        }
+        try { directAgent.destroy(); } catch (e) {}
       }
-      return Boolean(step1 && step1.ok);
     })().catch(() => false);
   }
 
   castViaDial(dialBaseUrl, videoId = '') {
+    const getDialAppRunUrl = async (appUrl) => {
+      try {
+        const u = new URL(appUrl);
+        const useHttps = u.protocol === 'https:';
+        const res = await this._readHttpResponse({
+          hostname: u.hostname,
+          port: parseInt(u.port, 10) || (useHttps ? 443 : 8008),
+          path: u.pathname + (u.search || '')
+        }, {
+          useHttps,
+          rejectUnauthorized: false,
+          timeoutMs: 1200,
+          maxBytes: 16384,
+          headers: { 'Origin': 'https://www.youtube.com' }
+        });
+        if (!res.ok || !res.data) return '';
+        const xml = res.data;
+        if (!/<state>\s*running\s*<\/state>/i.test(xml)) return '';
+        const linkM = xml.match(/<link[^>]*rel=["']run["'][^>]*href=["']([^"']+)["']/i)
+          || xml.match(/<link[^>]*href=["']([^"']+)["'][^>]*rel=["']run["']/i);
+        if (!linkM || !linkM[1]) return `${appUrl.replace(/\/$/, '')}/run`;
+        try { return new URL(linkM[1].trim(), appUrl).href; } catch (e) { return ''; }
+      } catch (e) {
+        return '';
+      }
+    };
+
+    const deleteDialRun = async (runUrl, baseHost) => {
+      if (!runUrl || !this._isAllowedSsdpLocation(runUrl, baseHost)) return false;
+      try {
+        const u = new URL(runUrl);
+        const useHttps = u.protocol === 'https:';
+        const reqOpts = {
+          hostname: u.hostname,
+          port: parseInt(u.port, 10) || (useHttps ? 443 : 8008),
+          path: u.pathname + (u.search || ''),
+          method: 'DELETE',
+          headers: { 'Origin': 'https://www.youtube.com' }
+        };
+        if (useHttps) reqOpts.rejectUnauthorized = false;
+        const res = await this._sendHttpAction(reqOpts, null, { useHttps, timeoutMs: 1800 });
+        return Boolean(res.ok);
+      } catch (e) { return false; }
+    };
+
     return new Promise((resolve) => {
       let done = false;
-      const finish = (res) => { if (!done) { done = true; resolve(res); } };
-      try {
-        const crypto = require('crypto');
-        const cleanBase = String(dialBaseUrl || '').endsWith('/') ? String(dialBaseUrl) : `${dialBaseUrl}/`;
-        const target = new URL('YouTube', cleanBase);
-        const pairingCode = videoId ? (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`) : '';
-        const dialBody = videoId ? `pairingCode=${encodeURIComponent(pairingCode)}&v=${encodeURIComponent(videoId)}&t=0` : '';
-        const req = http.request({
-          hostname: target.hostname,
-          port: parseInt(target.port, 10) || 8008,
-          path: target.pathname + (target.search || ''),
-          method: 'POST',
-          timeout: 3500,
-          headers: {
-            'Origin': 'https://www.youtube.com',
-            'Content-Type': 'text/plain; charset=utf-8',
-            'Content-Length': Buffer.byteLength(dialBody)
+      let hardTimer = null;
+      const finish = (res) => {
+        if (done) return;
+        done = true;
+        if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+        resolve(res);
+      };
+      hardTimer = setTimeout(() => {
+        finish({ success: false, timeout: true });
+      }, 6000);
+      if (typeof hardTimer.unref === 'function') hardTimer.unref();
+
+      (async () => {
+        try {
+          const crypto = require('crypto');
+          const cleanBase = String(dialBaseUrl || '').endsWith('/') ? String(dialBaseUrl) : `${dialBaseUrl}/`;
+          const target = new URL('YouTube', cleanBase);
+          const useHttps = target.protocol === 'https:';
+          // Se o YouTube já estiver rodando na TV, encerra a instância anterior para o novo vídeo realmente abrir!
+          if (videoId) {
+            const runUrl = await getDialAppRunUrl(target.href);
+            if (runUrl) {
+              const stopped = await deleteDialRun(runUrl, target.hostname);
+              if (stopped) await new Promise((r) => setTimeout(r, 450));
+            }
           }
-        }, (res) => {
-          res.resume();
-          const ok = res.statusCode >= 200 && res.statusCode < 300;
-          if (ok && videoId) {
+          if (done) return;
+          const pairingCode = videoId ? (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`) : '';
+          const dialBody = videoId ? `pairingCode=${encodeURIComponent(pairingCode)}&v=${encodeURIComponent(videoId)}&t=0` : '';
+          const reqOpts = {
+            hostname: target.hostname,
+            port: parseInt(target.port, 10) || (useHttps ? 443 : 8008),
+            path: target.pathname + (target.search || ''),
+            method: 'POST',
+            headers: {
+              'Origin': 'https://www.youtube.com',
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Content-Length': Buffer.byteLength(dialBody)
+            }
+          };
+          if (useHttps) reqOpts.rejectUnauthorized = false;
+          const postRes = await this._sendHttpAction(reqOpts, dialBody || null, { useHttps, timeoutMs: 3500 });
+          if (done) return;
+          if (postRes.ok && videoId) {
             // Aciona também o YouTube Lounge MDX em segundo plano para TVs (Fire TV / Roku 16+) que ignoram apenas v=
             this.bindYoutubeLoungeAndPlay(pairingCode, videoId, target.href).catch(() => {});
           }
-          finish({ success: ok, statusCode: res.statusCode });
-        });
-        req.on('error', (err) => finish({ success: false, error: err && err.message }));
-        req.on('timeout', () => { try { req.destroy(); } catch (e) {} finish({ success: false, timeout: true }); });
-        if (dialBody) req.write(dialBody);
-        req.end();
-      } catch (e) {
-        finish({ success: false, error: e && e.message });
-      }
+          if (postRes.timeout) return finish({ success: false, timeout: true });
+          if (!postRes.ok && postRes.error && !postRes.statusCode) return finish({ success: false, error: postRes.error });
+          finish({ success: Boolean(postRes.ok), statusCode: postRes.statusCode || 0 });
+        } catch (e) {
+          finish({ success: false, error: e && e.message });
+        }
+      })();
     });
   }
 
@@ -1622,44 +1919,61 @@ class CastManager {
     });
   }
 
-  getRokuActiveAppId(ip, port = 8060, timeoutMs = 800) {
-    return new Promise((resolve) => {
-      let done = false;
-      const finish = (id) => { if (!done) { done = true; resolve(id || ''); } };
-      try {
-        const rq = http.get({ hostname: ip, port: Number(port) || 8060, path: '/query/active-app', timeout: timeoutMs }, (rs) => {
-          let d = '';
-          rs.on('data', (c) => { d += c; });
-          rs.on('end', () => {
-            const m = d.match(/<app[^>]*\bid=["']([^"']+)["']/i);
-            finish(m ? m[1].trim() : '');
-          });
-        });
-        rq.on('error', () => finish(''));
-        rq.on('timeout', () => { try { rq.destroy(); } catch (e) {} finish(''); });
-      } catch (e) { finish(''); }
-    });
+  async getRokuActiveAppId(ip, port = 8060, timeoutMs = 800) {
+    const res = await this._readHttpResponse({
+      hostname: ip,
+      port: Number(port) || 8060,
+      path: '/query/active-app'
+    }, { timeoutMs, maxBytes: 16384, checkStatus: false });
+    const m = (res.data || '').match(/<app[^>]*\bid=["']([^"']+)["']/i);
+    return m ? m[1].trim() : '';
   }
 
   postRokuEcp(ip, port, reqPath, timeoutMs = 4000) {
+    const maxBytes = 32768;
+    const waitMs = Math.max(400, Number(timeoutMs) || 4000);
     return new Promise((resolve) => {
       let done = false;
-      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      let rq = null;
+      let hardTimer = null;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+        resolve(v);
+      };
+      hardTimer = setTimeout(() => {
+        try { if (rq) rq.destroy(); } catch (e) {}
+        finish({ ok: false, statusCode: 0, error: 'tempo esgotado (TV desligada ou inacessível)' });
+      }, waitMs + 1000);
+      if (typeof hardTimer.unref === 'function') hardTimer.unref();
+
       try {
-        const rq = http.request({
+        rq = http.request({
           hostname: ip,
           port: Number(port) || 8060,
           path: reqPath,
           method: 'POST',
-          timeout: timeoutMs,
+          timeout: waitMs,
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
             'Content-Length': 0
           }
         }, (rs) => {
           let body = '';
-          rs.on('data', (chunk) => { body += chunk; });
-          rs.on('end', () => finish({ ok: rs.statusCode >= 200 && rs.statusCode < 300, statusCode: rs.statusCode, body }));
+          const statusCode = Number(rs.statusCode) || 0;
+          const ok = statusCode >= 200 && statusCode < 300;
+          rs.on('data', (chunk) => {
+            if (done) return;
+            body += chunk;
+            if (body.length >= maxBytes) {
+              finish({ ok, statusCode, body: body.slice(0, maxBytes), truncated: true });
+              try { rs.destroy(); } catch (e) {}
+            }
+          });
+          rs.on('end', () => finish({ ok, statusCode, body }));
+          rs.on('close', () => finish({ ok, statusCode, body }));
+          rs.on('error', () => finish({ ok: false, statusCode, body }));
         });
         rq.on('error', (err) => finish({ ok: false, statusCode: 0, error: err && err.message ? err.message : 'erro de conexão' }));
         rq.on('timeout', () => { try { rq.destroy(); } catch (e) {} finish({ ok: false, statusCode: 0, error: 'tempo esgotado (TV desligada ou inacessível)' }); });
@@ -1699,11 +2013,12 @@ class CastManager {
       contentQs = `?contentId=${encodedId}&mediaType=${encodeURIComponent(mediaType || 'live')}`;
     }
 
-    // Se o YouTube (837) JÁ estiver aberto na Roku TV, usa o endpoint ECP oficial /input?contentId=... (troca instantânea sem reiniciar o app!)
+    // Se o YouTube (837) JÁ estiver aberto na Roku TV, fecha rapidamente (Home) antes de relançar com o novo contentId
+    // pois várias versões do Roku OS / app YouTube ignoram /input e /launch repetido enquanto o vídeo anterior toca.
     if (contentQs) {
       const activeAppId = await this.getRokuActiveAppId(device.ip, port, 700);
       if (String(activeAppId) === String(channelId)) {
-        const inputRes = await this.postRokuEcp(device.ip, port, `/input${contentQs}`, 3500);
+        const inputRes = await this.postRokuEcp(device.ip, port, `/input${contentQs}`, 2500);
         if (inputRes && inputRes.ok && !(inputRes.body || '').includes('Limited mode')) {
           return {
             success: true,
@@ -1711,6 +2026,8 @@ class CastManager {
             message: `Transmitindo em ${device.name}! Vídeo atualizado no YouTube da TV.`
           };
         }
+        await this.postRokuEcp(device.ip, port, '/keypress/Home', 1500);
+        await new Promise((r) => setTimeout(r, 280));
       }
     }
 

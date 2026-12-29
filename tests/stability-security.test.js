@@ -139,11 +139,15 @@ test('RequestGuard não limita streams simultâneos por dispositivo e mantém bl
       const res = mockRes();
       assert.equal(guard.check(req, res, '/api/stream-audio'), false);
     }
-    // Bloqueio manual de IP pelo administrador continua retornando 403
-    const bannedReq = mockReq({ cfIp: '203.0.113.99' });
+    // Bloqueio manual de IP pelo administrador continua retornando 403 (direto e via túnel Cloudflare)
+    const bannedReq = mockReq({ ip: '127.0.0.1', cfIp: '203.0.113.99' });
     const bannedRes = mockRes();
     assert.equal(guard.check(bannedReq, bannedRes, '/'), true);
     assert.equal(bannedRes.statusCode, 403);
+    const bannedDirectReq = mockReq({ ip: '203.0.113.99' });
+    const bannedDirectRes = mockRes();
+    assert.equal(guard.check(bannedDirectReq, bannedDirectRes, '/'), true);
+    assert.equal(bannedDirectRes.statusCode, 403);
   } finally {
     guard.stop();
   }
@@ -190,7 +194,7 @@ test('Transmissão para Smart TV: menu home e página música limpos e descobert
   assert.doesNotMatch(newtabHtml, /id="btn-home-top-cast"/, 'newtab.html não deve ter botão de transmissão nos chips do topo');
   assert.doesNotMatch(musicaHtml, /id="btn-sp-cast"/, 'musica.html não deve ter botão de transmissão no player');
   assert.doesNotMatch(musicaHtml, /id="btn-sp-chip-cast"/, 'musica.html não deve ter botão de transmissão nos chips');
-  assert.match(clientCast, /await apiDiscover\(report\)/, 'client-cast.js deve consultar /api/cast-devices na LAN');
+  assert.match(clientCast, /await apiDiscover\(report(?:,|\))/, 'client-cast.js deve consultar /api/cast-devices na LAN');
 });
 
 test('Bloqueador de IPs (Firewall): bloqueia, protege IP local e rejeita com 403 Forbidden', () => {
@@ -214,15 +218,19 @@ test('Bloqueador de IPs (Firewall): bloqueia, protege IP local e rejeita com 403
   assert.ok(found, 'IP deve estar na lista de bloqueados');
   assert.ok(found.hitsBlocked >= 1, 'hitsBlocked deve ser contabilizado');
 
-  // 4. RequestGuard rejeita com 403 Forbidden
+  // 4. RequestGuard rejeita com 403 Forbidden (via túnel Cloudflare e conexão direta)
   const guard = createRequestGuard({
     isIpBlocked: (ip) => papaleguasTracker.isIpBlocked(ip)
   });
-  const req = mockReq({ cfIp: badIp });
+  const req = mockReq({ ip: '127.0.0.1', cfIp: badIp });
   const res = mockRes();
   const blocked = guard.check(req, res, '/');
   assert.equal(blocked, true, 'RequestGuard deve bloquear o IP da lista negra');
   assert.equal(res.statusCode, 403, 'Deve retornar HTTP 403 Forbidden');
+  const directReq = mockReq({ ip: badIp });
+  const directRes = mockRes();
+  assert.equal(guard.check(directReq, directRes, '/'), true, 'RequestGuard deve bloquear socket público direto na lista negra');
+  assert.equal(directRes.statusCode, 403);
   guard.stop();
 
   // 5. Desbloqueia com sucesso
@@ -234,6 +242,16 @@ test('Bloqueador de IPs (Firewall): bloqueia, protege IP local e rejeita com 403
   const root = path.resolve(__dirname, '..');
   assert.ok(fs.existsSync(path.join(root, 'src', 'binance_pay_qr.jpg')), 'binance_pay_qr.jpg deve existir em src/');
   assert.ok(fs.existsSync(path.join(root, 'papaleguas', 'binance_pay_qr.jpg')), 'binance_pay_qr.jpg deve existir em papaleguas/');
+
+  // 7. Garante escrita atômica de blocked_ips.json (sem truncamento / JSON parcial nem sobras .tmp.)
+  const dataDir = path.join(root, 'papaleguas', 'data');
+  const blockedJson = JSON.parse(fs.readFileSync(path.join(dataDir, 'blocked_ips.json'), 'utf8'));
+  assert.ok(Array.isArray(blockedJson), 'blocked_ips.json deve permanecer JSON válido após ciclos de bloqueio/desbloqueio');
+  const leftoverTmp = fs.readdirSync(dataDir).filter((f) => f.startsWith('blocked_ips.json.tmp.'));
+  assert.equal(leftoverTmp.length, 0, 'Não deve restar arquivo temporário de blocked_ips.json');
+  const trackerSrc = fs.readFileSync(path.join(root, 'papaleguas', 'tracker.js'), 'utf8');
+  assert.match(trackerSrc, /fs\.promises\.rename\(tmpFile,\s*BLOCKED_IPS_FILE\)/, 'tracker.js deve persistir blocked_ips.json atomicamente via rename');
+  assert.match(trackerSrc, /if\s*\(!raw\s*\|\|\s*!raw\.trim\(\)\)\s*return;/, 'loadBlockedIps deve ignorar leitura vazia sem corromper o mapa');
 });
 
 test('Super Navegador Rust v2.0: Índice BM25 próprio, extrator de links e limpeza de rastreadores sem cookies', () => {
@@ -276,7 +294,7 @@ test('Super Navegador Rust v2.0: Índice BM25 próprio, extrator de links e limp
 
   const android = nativeCore.detectOsPlatform('Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 Chrome/134.0.0.0 Mobile', '"Android"');
   assert.equal(android.osId || android.os_id, 'android');
-  assert.equal(android.downloadUrl || android.download_url, '/download/app?os=android');
+  assert.equal(android.downloadUrl || android.download_url, '/api/download-app?os=android');
 
   const windows = nativeCore.detectOsPlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0', '"Windows"');
   assert.equal(windows.osId || windows.os_id, 'windows');
@@ -568,7 +586,8 @@ test('voltar preserva página em cache e posição de rolagem sem recarregar', (
   const serverCode = fs.readFileSync(path.join(__dirname, '../main/server.js'), 'utf8');
 
   assert.ok(rendererCode.includes('const VIEW_CACHE_DISTANCE = 4;'), 'VIEW_CACHE_DISTANCE deve manter múltiplas views em cache');
-  assert.ok(rendererCode.includes('const FRAME_CACHE_DISTANCE = 5;'), 'FRAME_CACHE_DISTANCE deve manter múltiplos iframes em cache');
+  const frameCacheMatch = rendererCode.match(/const FRAME_CACHE_DISTANCE = (\d+);/);
+  assert.ok(frameCacheMatch && Number(frameCacheMatch[1]) >= 5, 'FRAME_CACHE_DISTANCE deve manter múltiplos iframes em cache');
   assert.ok(rendererCode.includes('webview.goToCachedUrl ='), 'webview deve expor goToCachedUrl para restaurar sem recarregar');
   assert.ok(rendererCode.includes('__plInFrameSteps'), 'navegação interna em iframe deve usar histórico nativo (bfcache)');
   assert.ok(rendererCode.includes('saveFrameScroll') && rendererCode.includes('restoreFrameScroll'), 'showFrame deve salvar e restaurar rolagem');
@@ -589,4 +608,81 @@ test('routes/ipcam-live.js e AbortController em ipcam-search.js', () => {
 
   const ipcamSearchCode = fs.readFileSync(path.join(__dirname, '../main/ipcam-search.js'), 'utf8');
   assert.ok(ipcamSearchCode.includes('AbortController'), 'ipcam-search.js deve abortar sockets pendentes via AbortController');
+});
+
+test('ScannerShieldAgent valida sessão pl_sid assinada e rejeita cookie forjado', () => {
+  const scannerAgent = require('../main/scanner-shield-agent');
+  const prevGuard = scannerAgent.requestGuard;
+  const guard = createRequestGuard({ secret: 'b'.repeat(64) });
+  try {
+    scannerAgent.requestGuard = guard;
+    const validCookie = `pl_sid=${guard.makeSessionCookieValue()}`;
+    const extIp = '198.51.100.42';
+    assert.equal(scannerAgent.isProtectedIp(extIp, 'Mozilla/5.0', mockReq({ cfIp: extIp, headers: { cookie: validCookie } })), 'has_session');
+    assert.equal(scannerAgent.isProtectedIp(extIp, 'Mozilla/5.0', mockReq({ cfIp: extIp, headers: { cookie: 'papaleguas_session=1' } })), false);
+    assert.equal(scannerAgent.isProtectedIp(extIp, 'Mozilla/5.0', mockReq({ cfIp: extIp, headers: { cookie: 'pl_sid=1700000000.forged' } })), false);
+  } finally {
+    scannerAgent.requestGuard = prevGuard;
+    guard.stop();
+  }
+});
+
+test('ScannerShieldAgent bloqueia probes percent-encoded sem banir /proxy ou busca legítima com URL WordPress', () => {
+  const scannerAgent = require('../main/scanner-shield-agent');
+  // Bypass URL-encoded deve ser bloqueado
+  assert.equal(scannerAgent.isScannerPath('/%2eenv', '/%2eenv'), true);
+  assert.equal(scannerAgent.isScannerPath('/%252e%2567it/config', '/%252e%2567it/config'), true);
+  assert.equal(scannerAgent.isScannerPath('/wp%2dadmin/index.php', '/wp%2dadmin/index.php'), true);
+  assert.equal(scannerAgent.isScannerPath('/%2e%2e/%2e%2e/etc/passwd', '/%2e%2e/%2e%2e/etc/passwd'), true);
+  // Log4Shell continua bloqueado mesmo em query string de rotas seguras
+  assert.equal(scannerAgent.isScannerPath('/api/search', '/api/search?q=${jndi:ldap://evil.test/a}'), true);
+
+  // URLs legítimas em /proxy, /api/preview-img e /api/search NÃO devem disparar scanner_path
+  assert.equal(scannerAgent.isScannerPath('/proxy', '/proxy?url=https://exemplo.com/wp-content/uploads/2026/foto.jpg'), false);
+  assert.equal(scannerAgent.isScannerPath('/api/preview-img', '/api/preview-img?url=https://blog.test/wp-includes/img.png'), false);
+  assert.equal(scannerAgent.isScannerPath('/api/search', '/api/search?q=union+select+sql+<script>'), false);
+  assert.equal(scannerAgent.isScannerPath('/', '/?q=como+proteger+wp-admin+e+config.php'), false);
+  // Mas em rota não-listada, injection em query string continua bloqueada
+  assert.equal(scannerAgent.isScannerPath('/login', '/login?next=../../etc/passwd'), true);
+});
+
+test('RequestGuard impede spoofing local via cabeçalhos de proxy e bloqueia scanner paths percent-encoded', () => {
+  const guard = createRequestGuard({ secret: 'd'.repeat(64) });
+  try {
+    // 1. Proxy/túnel local (127.0.0.1) com cabeçalho de forwarding privado/forjado nunca recebe isLocal=true
+    const spoofCf = mockReq({ ip: '127.0.0.1', cfIp: '127.0.0.1' });
+    assert.equal(identifyRequester(spoofCf).isLocal, false);
+
+    const spoofXff = mockReq({ ip: '127.0.0.1', headers: { 'x-forwarded-for': '127.0.0.1, 192.168.1.10' } });
+    assert.equal(identifyRequester(spoofXff).isLocal, false);
+
+    // 2. Conexão direta local/LAN sem cabeçalhos de forwarding segue isLocal=true
+    const directLocal = mockReq({ ip: '127.0.0.1' });
+    assert.equal(identifyRequester(directLocal).isLocal, true);
+
+    // 3. Cookie pl_sid malformado com pontos extras ou timestamp não-numérico é rejeitado
+    const validCookie = `pl_sid=${guard.makeSessionCookieValue()}`;
+    assert.equal(guard.hasValidSession(mockReq({ headers: { cookie: validCookie } })), true);
+    assert.equal(guard.hasValidSession(mockReq({ headers: { cookie: `${validCookie}.extra` } })), false);
+
+    // 4. RequestGuard.check decodifica percent-encoding antes de chamar shield_guard.is_scanner_path
+    for (const encodedPath of ['/%2eenv', '/%252e%2567it/config', '/wp%2dadmin/index.php', '/%2eenv%ZZ', '/%252e%2567it/config%c0%af', '/wp%2dadmin%']) {
+      const req = mockReq({ cfIp: '198.51.100.77' });
+      const res = mockRes();
+      assert.equal(guard.check(req, res, encodedPath), true, `deveria bloquear ${encodedPath}`);
+      assert.equal(res.statusCode, 403);
+    }
+  } finally {
+    guard.stop();
+  }
+});
+
+test('ScannerShieldAgent resiste a percent-encoding malformado, parâmetros matriz (;), e normaliza IPv6 com colchetes/zona', () => {
+  const scannerAgent = require('../main/scanner-shield-agent');
+  for (const bypassPath of ['/%2eenv%ZZ', '/%252e%2567it/config%c0%af', '/wp%2dadmin%', '/api/..;/.env', '/./.env', '/assets/wp-admin;jsessionid=1/login']) {
+    assert.equal(scannerAgent.isScannerPath(bypassPath, bypassPath), true, `deveria bloquear ${bypassPath}`);
+  }
+  assert.equal(scannerAgent.isScannerPath('/proxy', '/proxy?url=https://exemplo.com/a%ZZ'), false);
+  assert.equal(scannerAgent.normalizeIp('[::ffff:198.51.100.9]%eth0'), '198.51.100.9');
+  assert.equal(scannerAgent.getIpv6Prefix48('[2001:0db8:00ab::1]%eth0'), '2001:db8:ab::/48');
 });

@@ -29,6 +29,8 @@ let niaraLearner = null;
 try { niaraLearner = require('./niara-learner'); } catch (e) {}
 let pplReasoning = null;
 try { pplReasoning = require('./ppl-reasoning'); } catch (e) {}
+let pplEvo = null;
+try { pplEvo = require('./ppl-evo'); } catch (e) {}
 let pplFewShotRag = null;
 try { pplFewShotRag = require('./ppl-fewshot-rag'); } catch (e) {}
 let aiSmartParams = null;
@@ -97,16 +99,30 @@ function detectNiaraAction(message) {
     return { type: 'music', query: '', isGenre: false, url: '/musica', autoOpen: true, label: '🎧 Abrindo DJ Música' };
   }
 
-  // 2. BaixaTube / Vídeos YouTube
-  const mYt = raw.match(/(?:baixatube|youtube|v[ií]deo(?:s)?(?:\s+de|\s+sobre)?)\s+(?:de\s+|sobre\s+)?(.{2,60})/i);
+  // 2. BaixaTube / Vídeos YouTube (pedidos explícitos de vídeos, canais, podcasts, gameplays, trailers, clipes)
+  const mYtRec = raw.match(/(?:me\s+)?(?:recomenda|indica|mostra|traz|busca|procura|suger[ei]|quero\s+(?:ver|assistir))\s+(?:uns?\s+|alguns?\s+|os\s+melhores\s+|bons?\s+|um\s+)?(?:v[ií]deos?|canais|clipes?|podcasts?|trailers?|gameplays?)\s+(?:de\s+|sobre\s+|do\s+|da\s+|para\s+)?(.{2,65})/i);
+  const mYtMedia = raw.match(/(?:^|\b)(?:trailer|gameplay|clipe|podcast|melhores\s+momentos|highlights|document[aá]rio)\s+(?:de\s+|sobre\s+|do\s+|da\s+)?(.{2,60})/i);
+  const mYt = mYtRec || raw.match(/(?:baixatube|youtube|v[ií]deo(?:s)?(?:\s+de|\s+sobre)?)\s+(?:de\s+|sobre\s+|do\s+|da\s+)?(.{2,65})/i) || mYtMedia;
   if (mYt && !/^sem\s+an[uú]ncio/i.test(mYt[1].trim())) {
-    const query = mYt[1].replace(/(?:no\s+baixatube|no\s+youtube|sem\s+an[uú]ncios?|[?!.]+$)/gi, '').trim();
+    const rawTerm = mYtMedia && !mYtRec ? `${mYt[0]}` : mYt[1];
+    const query = rawTerm
+      .replace(/(?:no\s+baixatube|no\s+youtube|sem\s+an[uú]ncios?|por\s+favor|pra\s+mim|para\s+mim|pfv|[?!.]+$)/gi, '')
+      .replace(/^(?:de|do|da|sobre|para|um|uma|uns|umas|os|as)\s+/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (query.length >= 2) {
-      return { type: 'youtube', query, url: '/baixatube', autoOpen: wantsOpenNow, label: `📺 BaixaTube: "${query}"` };
+      return {
+        type: 'youtube',
+        mode: 'direct',
+        query,
+        url: `/baixatube?q=${encodeURIComponent(query)}`,
+        autoOpen: wantsOpenNow,
+        label: `📺 BaixaTube: "${query}"`
+      };
     }
   }
   if (/(?:abre|abrir|ir\s+para|acessar?)\s+(?:o\s+)?(?:baixatube|youtube)/i.test(q)) {
-    return { type: 'youtube', query: '', url: '/baixatube', autoOpen: true, label: '📺 Abrindo BaixaTube' };
+    return { type: 'youtube', mode: 'direct', query: '', url: '/baixatube', autoOpen: true, label: '📺 Abrindo BaixaTube' };
   }
 
   // 3. Filmes Online (qualquer pedido sobre filmes/cinema/séries no site)
@@ -125,30 +141,156 @@ function detectNiaraAction(message) {
   return null;
 }
 
-function fetchLocalJson(apiPath, timeoutMs = 2800) {
+// Detecta temas práticos/visuais no chat onde vídeos + recomendações do BaixaTube agregam valor
+// SEM cortar nem atrasar a resposta normal da Niara (roda em paralelo como companion).
+function detectNiaraVideoCompanion(message) {
+  const raw = String(message || '').trim();
+  if (raw.length < 8 || raw.length > 160) return null;
+  if (/https?:\/\/|www\./i.test(raw)) return null;
+  if (/[+\-*/^=]\s*\d|\b(?:quanto\s+(?:e|é|custa|vale|da|dá)|porcentagem|desconto|raiz\s+quadrada|equa[cç][aã]o|hor[aá]rio|que\s+horas|que\s+dia|cota[cç][aã]o|pre[cç]o\s+do\s+(?:d[oó]lar|bitcoin|euro))\b/i.test(raw)) return null;
+  if (/\b(?:papal[eé]guas|niara|apk|smart\s*tv|rob[oô]s?\s+no\s+site|traduza|traduzir|escreva\s+um\s+c[oó]digo|crie\s+uma\s+fun[cç][aã]o|corrija\s+(?:este|esse)\s+c[oó]digo)\b/i.test(raw)) return null;
+
+  let query = '';
+  const mHowTo = raw.match(/^(?:como\s+(?:fazer|preparar|consertar|trocar|instalar|montar|configurar|usar|tocar|desenhar|treinar|limpar|pintar|cortar|editar|jogar|aprender|come[cç]ar\s+(?:a|em|no|na)))\s+(.{3,70})/i);
+  if (mHowTo) {
+    query = raw.replace(/[?!.]+$/g, '').trim();
+  } else {
+    const mVisual = raw.match(/(?:^|\b)(?:tutorial|passo\s+a\s+passo|aula(?:s)?|curso(?:s)?|receita(?:s)?|review|unboxing|comparativo|dicas?\s+(?:de|para)|exerc[ií]cios?\s+(?:de|para)|treino\s+(?:de|para)|gols?\s+(?:de|do|da))\s+(?:de\s+|do\s+|da\s+|sobre\s+|para\s+)?(.{2,60})/i);
+    if (mVisual) {
+      query = mVisual[0].replace(/[?!.]+$/g, '').trim();
+    }
+  }
+  if (!query || query.length < 5) return null;
+  query = query.replace(/\s+/g, ' ').slice(0, 72);
+  return {
+    type: 'youtube',
+    mode: 'companion',
+    query,
+    url: `/baixatube?q=${encodeURIComponent(query)}`,
+    autoOpen: false,
+    label: `📺 Vídeos & Recomendações: "${query}"`
+  };
+}
+
+function buildYoutubeActionReply(action) {
+  if (!action || action.type !== 'youtube') return '';
+  const items = Array.isArray(action.items) ? action.items : [];
+  const recTopics = Array.isArray(action.recommendedTopics) ? action.recommendedTopics : [];
+  if (items.length === 0) {
+    return action.query
+      ? `📺 Abrindo o **BaixaTube** com a busca por **${action.query}** (sem anúncios)!`
+      : `📺 Abrindo o **BaixaTube** (YouTube sem propagandas) para você!`;
+  }
+  const topTitle = items[0] && items[0].title ? `"${items[0].title}"` : '';
+  const topChannel = items[0] && items[0].subtitle ? ` (${items[0].subtitle})` : '';
+  const recHint = recTopics.length > 0
+    ? `\n✨ Também separei **recomendações relacionadas** logo abaixo para você explorar no BaixaTube.`
+    : '';
+  return `📺 Encontrei vídeos sobre **${action.query}** no BaixaTube (sem anúncios)${topTitle ? `, começando por ${topTitle}${topChannel}` : ''}.${recHint}\n\nClique em **📺 Ver** para assistir direto ou explore as recomendações abaixo:`;
+}
+
+function requestBoundedText({ protocol = 'https:', hostname, port, path: reqPath, headers = {}, timeoutMs = 2800, maxBytes = 220000 } = {}) {
   return new Promise((resolve) => {
+    if (!hostname || !reqPath) return resolve(null);
     let settled = false;
-    const done = (val) => { if (!settled) { settled = true; resolve(val); } };
-    const timer = setTimeout(() => done(null), timeoutMs);
+    let req = null;
+    let activeRes = null;
+    let timer = null;
+    const done = (val) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(val);
+    };
+    const abortHandles = () => {
+      try { if (activeRes) activeRes.destroy(); } catch (e) {}
+      try { if (req) req.destroy(); } catch (e) {}
+    };
+    timer = setTimeout(() => {
+      abortHandles();
+      done(null);
+    }, Math.max(150, Number(timeoutMs) || 2800));
     if (timer.unref) timer.unref();
     try {
-      const req = http.get({
-        hostname: '127.0.0.1',
-        port: Number(process.env.PORT) || 8080,
-        path: apiPath,
-        headers: { 'Accept': 'application/json' }
-      }, (res) => {
-        let body = '';
-        res.on('data', (c) => { if (body.length < 220000) body += c.toString('utf8'); });
-        res.on('end', () => {
-          clearTimeout(timer);
-          try { done(JSON.parse(body)); } catch (e) { done(null); }
+      const transport = protocol === 'http:' ? http : https;
+      const opts = { hostname, path: reqPath, headers };
+      if (port) opts.port = port;
+      req = transport.get(opts, (res) => {
+        activeRes = res;
+        const status = res.statusCode || 0;
+        if (status < 200 || status >= 400) {
+          try { res.resume(); } catch (e) {}
+          return done(null);
+        }
+        const chunks = [];
+        let total = 0;
+        res.on('data', (c) => {
+          if (settled) return;
+          const buf = Buffer.isBuffer(c) ? c : Buffer.from(String(c));
+          const remaining = maxBytes - total;
+          if (remaining <= 0) return;
+          if (buf.length >= remaining) {
+            chunks.push(buf.subarray(0, remaining));
+            total += remaining;
+            try { res.destroy(); } catch (e) {}
+            done(Buffer.concat(chunks).toString('utf8'));
+            return;
+          }
+          chunks.push(buf);
+          total += buf.length;
         });
+        res.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
+        res.on('close', () => {
+          if (!settled) done(chunks.length > 0 ? Buffer.concat(chunks).toString('utf8') : null);
+        });
+        res.on('error', () => done(null));
       });
-      req.on('error', () => { clearTimeout(timer); done(null); });
+      req.on('error', () => done(null));
       req.end();
-    } catch (e) { clearTimeout(timer); done(null); }
+    } catch (e) {
+      abortHandles();
+      done(null);
+    }
   });
+}
+
+async function fetchLocalJson(apiPath, timeoutMs = 2800) {
+  const body = await requestBoundedText({
+    protocol: 'http:',
+    hostname: '127.0.0.1',
+    port: Number(process.env.PORT) || 8080,
+    path: apiPath,
+    headers: { 'Accept': 'application/json' },
+    timeoutMs,
+    maxBytes: 512000
+  });
+  if (!body) return null;
+  try { return JSON.parse(body); } catch (e) { return null; }
+}
+
+function extractValidYoutubeId(v) {
+  if (!v || typeof v !== 'object') return '';
+  if (v._origin === 'dailymotion' || v.isYoutube === false) return '';
+  const rawId = String(v.id || '').trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(rawId)) return rawId;
+  const rawUrl = String(v.url || '').trim();
+  if (rawUrl) {
+    const m = rawUrl.match(/(?:youtube\.com\/(?:watch\?[^#\s]*v=|shorts\/|embed\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i);
+    if (m && m[1]) return m[1];
+  }
+  return '';
+}
+
+function simplifyVideoFallbackQuery(q) {
+  const stop = new Set(['como', 'fazer', 'sobre', 'para', 'com', 'sem', 'dos', 'das', 'uns', 'umas', 'uma', 'que', 'qual', 'quais', 'video', 'videos', 'melhor', 'melhores', 'ver', 'assistir']);
+  const words = String(q || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !stop.has(w));
+  return words.slice(0, 4).join(' ').trim();
 }
 
 async function enrichActionWithMedia(action) {
@@ -165,16 +307,99 @@ async function enrichActionWithMedia(action) {
       }));
     }
   } else if (action.type === 'youtube') {
-    const data = await fetchLocalJson(`/api/search-videos?q=${encodeURIComponent(action.query)}`, 3200);
-    if (data && Array.isArray(data.videos) && data.videos.length > 0) {
-      action.items = data.videos.slice(0, 4).map((v) => ({
-        id: v.id || '',
-        title: String(v.title || '').slice(0, 90),
+    const mapYtItem = (v) => {
+      const ytId = extractValidYoutubeId(v);
+      if (!ytId) return null;
+      return {
+        id: ytId,
+        title: String(v.title || 'Vídeo no BaixaTube').slice(0, 90),
         subtitle: String(v.channel || v.source || 'YouTube').slice(0, 60),
-        cover: v.thumbnail || '',
+        cover: v.thumbnail || `/api/yt-thumb?v=${encodeURIComponent(ytId)}`,
         duration: String(v.duration || ''),
-        url: v.url || ''
-      }));
+        url: `/baixatube?v=${encodeURIComponent(ytId)}&q=${encodeURIComponent(action.query || '')}`
+      };
+    };
+    const buildTopicsFallback = (baseQ) => {
+      const out = [];
+      const seen = new Set([String(baseQ || '').toLowerCase()]);
+      const add = (t) => {
+        const clean = String(t || '').replace(/\s+/g, ' ').trim();
+        if (!clean || clean.length < 3 || clean.length > 64) return;
+        const k = clean.toLowerCase();
+        if (seen.has(k)) return;
+        seen.add(k);
+        out.push(clean);
+      };
+      try {
+        const nc = require('./niara-concepts');
+        if (nc && typeof nc.expandQuery === 'function') {
+          for (const term of (nc.expandQuery(baseQ, 4) || [])) {
+            if (term && term.length >= 4) add(`${baseQ} ${term}`);
+          }
+        }
+      } catch (e) {}
+      for (const mod of ['completo', 'passo a passo', 'dicas', 'análise']) {
+        if (out.length >= 4) break;
+        add(`${baseQ} ${mod}`);
+      }
+      return out.slice(0, 5);
+    };
+
+    // Roda motor BaixaTube (/api/youtube-recent) e fallback (/api/search-videos) EM PARALELO:
+    // preferência total ao BaixaTube + niaraRecommendations, com resposta rápida (~1,5–2,5s) sem esperar 2 timeouts sequenciais.
+    const [recentDataRes, svDataRes] = await Promise.all([
+      fetchLocalJson(
+        `/api/youtube-recent?q=${encodeURIComponent(action.query)}&time=none&custom=1&includeLiked=0`,
+        3200
+      ),
+      fetchLocalJson(`/api/search-videos?q=${encodeURIComponent(action.query)}&limit=16`, 3200)
+    ]);
+    let recentData = recentDataRes;
+    let ytVideos = (recentData && Array.isArray(recentData.videos))
+      ? recentData.videos.map(mapYtItem).filter(Boolean)
+      : [];
+
+    if (ytVideos.length === 0 && svDataRes && Array.isArray(svDataRes.videos)) {
+      ytVideos = svDataRes.videos.map(mapYtItem).filter(Boolean);
+    }
+
+    // Fallback final: se a frase longa não trouxe resultados em nenhuma fonte, simplifica para palavras-chave principais
+    if (ytVideos.length === 0) {
+      const shortQ = simplifyVideoFallbackQuery(action.query);
+      if (shortQ && shortQ.toLowerCase() !== String(action.query || '').toLowerCase()) {
+        const [shortRecent, shortSv] = await Promise.all([
+          fetchLocalJson(`/api/youtube-recent?q=${encodeURIComponent(shortQ)}&time=none&custom=1&includeLiked=0`, 2800),
+          fetchLocalJson(`/api/search-videos?q=${encodeURIComponent(shortQ)}&limit=16`, 2800)
+        ]);
+        if (shortRecent && Array.isArray(shortRecent.videos)) {
+          ytVideos = shortRecent.videos.map(mapYtItem).filter(Boolean);
+          if (ytVideos.length > 0) recentData = shortRecent;
+        }
+        if (ytVideos.length === 0 && shortSv && Array.isArray(shortSv.videos)) {
+          ytVideos = shortSv.videos.map(mapYtItem).filter(Boolean);
+        }
+      }
+    }
+
+    if (ytVideos.length > 0) {
+      const seenIds = new Set();
+      const uniqueYt = [];
+      for (const item of ytVideos) {
+        if (seenIds.has(item.id)) continue;
+        seenIds.add(item.id);
+        uniqueYt.push(item);
+      }
+      action.items = uniqueYt.slice(0, 4);
+      const shownIds = new Set(action.items.map((x) => x.id));
+      const niaraRecs = (recentData && recentData.niaraRecommendations) || null;
+      const relRaw = (niaraRecs && Array.isArray(niaraRecs.videos) && niaraRecs.videos.length > 0)
+        ? niaraRecs.videos.map(mapYtItem).filter(Boolean)
+        : uniqueYt.slice(4, 10);
+      action.recommendedItems = relRaw.filter((v) => v && !shownIds.has(v.id)).slice(0, 3);
+      action.recommendedTopics = (niaraRecs && Array.isArray(niaraRecs.topics) && niaraRecs.topics.length > 0)
+        ? niaraRecs.topics.slice(0, 5)
+        : buildTopicsFallback(action.query);
+      action.url = `/baixatube?q=${encodeURIComponent(action.query)}`;
     }
   } else if (action.type === 'movies') {
     const movieQ = action.query ? `filme completo dublado ${action.query}` : 'filme completo dublado hd';
@@ -218,66 +443,220 @@ function extractEncyclopedicQuery(message) {
   return q.slice(0, 90);
 }
 
-function fetchWikipediaPtFact(message, timeoutMs = 1800, lang = 'pt') {
-  return new Promise((resolve) => {
-    const searchTerm = extractEncyclopedicQuery(message);
-    if (!searchTerm || searchTerm.length < 3 || searchTerm.split(/\s+/).length > 5) return resolve(null);
-    const rawLang = String(lang || 'pt').toLowerCase().slice(0, 2);
-    const wikiLang = ['pt', 'en', 'es', 'de', 'fr', 'it'].includes(rawLang) ? rawLang : 'en';
-    let settled = false;
-    const done = (val) => { if (!settled) { settled = true; resolve(val); } };
-    const timer = setTimeout(() => done(null), timeoutMs);
-    if (timer.unref) timer.unref();
-    const reqPath = `/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=3&prop=extracts|info&exintro=1&explaintext=1&exsentences=3&inprop=url&format=json&redirects=1`;
+async function fetchWikipediaPtFact(message, timeoutMs = 1800, lang = 'pt') {
+  const searchTerm = extractEncyclopedicQuery(message);
+  if (!searchTerm || searchTerm.length < 3 || searchTerm.split(/\s+/).length > 5) return null;
+  const rawLang = String(lang || 'pt').toLowerCase().slice(0, 2);
+  const wikiLang = ['pt', 'en', 'es', 'de', 'fr', 'it'].includes(rawLang) ? rawLang : 'en';
+  const reqPath = `/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=3&prop=extracts|info&exintro=1&explaintext=1&exsentences=3&inprop=url&format=json&redirects=1`;
+  const body = await requestBoundedText({
+    protocol: 'https:',
+    hostname: `${wikiLang}.wikipedia.org`,
+    path: reqPath,
+    headers: {
+      'User-Agent': 'PapaleguasIA/1.0 (https://papaleguas.app)',
+      'Accept': 'application/json'
+    },
+    timeoutMs,
+    maxBytes: 120000
+  });
+  if (!body) return null;
+  try {
+    const j = JSON.parse(body);
+    const pagesObj = j && j.query && j.query.pages ? j.query.pages : null;
+    if (!pagesObj) return null;
+    const pages = Object.values(pagesObj).sort((a, b) => (a.index || 99) - (b.index || 99));
+    const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const qStop = new Set(['como', 'funciona', 'porque', 'quem', 'qual', 'onde', 'quais', 'para', 'sobre', 'mais', 'muito', 'fale', 'explique', 'significa', 'uma', 'uns', 'umas', 'dos', 'das', 'que', 'what', 'how', 'does', 'work', 'about', 'explain', 'who', 'the', 'was', 'wer', 'wie', 'quien', 'qui', 'quoi', 'comment', 'che', 'cosa', 'come']);
+    const qNorm = norm(searchTerm);
+    const qWords = qNorm.split(/\s+/).filter((w) => w.length >= 3 && !qStop.has(w));
+    if (qWords.length === 0) return null;
+    for (const pg of pages) {
+      const title = String(pg && pg.title || '').trim();
+      const extract = String(pg && pg.extract || '').replace(/\s+/g, ' ').trim();
+      if (!title || extract.length < 60 || /desambigua[cç][aã]o|pode\s+referir-se\s+a|may\s+refer\s+to|puede\s+referirse\s+a|bezeichnet|peut\s+d[eé]signer|pu[oò]\s+riferirsi\s+a/i.test(extract.slice(0, 140))) continue;
+      const titleNorm = norm(title);
+      // Exige que TODAS as palavras-chave principais apareçam no TÍTULO do artigo (ou radical >=5 chars) — evita artigos errados!
+      const titleWordsMatched = qWords.filter((w) => titleNorm.includes(w) || (w.length >= 6 && titleNorm.includes(w.slice(0, 5)))).length;
+      const exactOrStrongTitle = (titleNorm === qNorm) || (titleWordsMatched === qWords.length && titleNorm.split(/\s+/).length <= qWords.length + 2);
+      if (!exactOrStrongTitle) continue;
+      const url = String(pg.fullurl || pg.canonicalurl || `https://${wikiLang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, '_'))}`);
+      return {
+        title,
+        extract: extract.slice(0, 560),
+        text: `${title}: ${extract.slice(0, 260)}`,
+        url,
+        lang: wikiLang
+      };
+    }
+    return null;
+  } catch (e) { return null; }
+}
+
+function fetchRandomWikipediaCuriosity(lang = 'pt', timeoutMs = 1800) {
+  const rawLang = String(lang || 'pt').toLowerCase().slice(0, 2);
+  const wikiLang = ['pt', 'en', 'es', 'de', 'fr', 'it'].includes(rawLang) ? rawLang : 'en';
+  const deadline = Date.now() + Math.max(800, Number(timeoutMs) || 1800);
+
+  const requestJsonWithRedirects = (targetUrl, hopsLeft) => new Promise((resolve) => {
+    const remaining = deadline - Date.now();
+    if (remaining < 150 || hopsLeft < 0) return resolve(null);
+    let parsed;
     try {
-      const req = https.get({
-        hostname: `${wikiLang}.wikipedia.org`,
-        path: reqPath,
+      parsed = new URL(targetUrl);
+      if (parsed.protocol !== 'https:' || !/^[a-z-]+\.wikipedia\.org$/i.test(parsed.hostname)) return resolve(null);
+    } catch (e) {
+      return resolve(null);
+    }
+    let settled = false;
+    let req = null;
+    let timer = null;
+    const done = (val) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(val);
+    };
+    timer = setTimeout(() => {
+      try { if (req) req.destroy(); } catch (e) {}
+      done(null);
+    }, remaining);
+    if (timer.unref) timer.unref();
+    try {
+      req = https.get({
+        hostname: parsed.hostname,
+        path: `${parsed.pathname}${parsed.search}`,
         headers: {
           'User-Agent': 'PapaleguasIA/1.0 (https://papaleguas.app)',
           'Accept': 'application/json'
         }
       }, (res) => {
-        let body = '';
-        res.on('data', (c) => { if (body.length < 120000) body += c.toString('utf8'); });
-        res.on('end', () => {
-          clearTimeout(timer);
+        const status = res.statusCode || 0;
+        if (status >= 300 && status < 400 && res.headers && res.headers.location && hopsLeft > 0) {
+          res.resume();
           try {
-            const j = JSON.parse(body);
-            const pagesObj = j && j.query && j.query.pages ? j.query.pages : null;
-            if (!pagesObj) return done(null);
-            const pages = Object.values(pagesObj).sort((a, b) => (a.index || 99) - (b.index || 99));
-            const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-            const qStop = new Set(['como', 'funciona', 'porque', 'quem', 'qual', 'onde', 'quais', 'para', 'sobre', 'mais', 'muito', 'fale', 'explique', 'significa', 'uma', 'uns', 'umas', 'dos', 'das', 'que', 'what', 'how', 'does', 'work', 'about', 'explain', 'who', 'the', 'was', 'wer', 'wie', 'was', 'que', 'como', 'quien', 'qui', 'quoi', 'comment', 'che', 'cosa', 'come']);
-            const qNorm = norm(searchTerm);
-            const qWords = qNorm.split(/\s+/).filter((w) => w.length >= 3 && !qStop.has(w));
-            if (qWords.length === 0) return done(null);
-            for (const pg of pages) {
-              const title = String(pg && pg.title || '').trim();
-              const extract = String(pg && pg.extract || '').replace(/\s+/g, ' ').trim();
-              if (!title || extract.length < 60 || /desambigua[cç][aã]o|pode\s+referir-se\s+a|may\s+refer\s+to|puede\s+referirse\s+a|bezeichnet|peut\s+d[eé]signer|pu[oò]\s+riferirsi\s+a/i.test(extract.slice(0, 140))) continue;
-              const titleNorm = norm(title);
-              // Exige que TODAS as palavras-chave principais apareçam no TÍTULO do artigo (ou radical >=5 chars) — evita artigos errados!
-              const titleWordsMatched = qWords.filter((w) => titleNorm.includes(w) || (w.length >= 6 && titleNorm.includes(w.slice(0, 5)))).length;
-              const exactOrStrongTitle = (titleNorm === qNorm) || (titleWordsMatched === qWords.length && titleNorm.split(/\s+/).length <= qWords.length + 2);
-              if (!exactOrStrongTitle) continue;
-              const url = String(pg.fullurl || pg.canonicalurl || `https://${wikiLang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, '_'))}`);
-              return done({
-                title,
-                extract: extract.slice(0, 560),
-                text: `${title}: ${extract.slice(0, 260)}`,
-                url,
-                lang: wikiLang
-              });
-            }
+            const nextUrl = new URL(res.headers.location, targetUrl).toString();
+            requestJsonWithRedirects(nextUrl, hopsLeft - 1).then(done);
+          } catch (e) {
             done(null);
-          } catch (e) { done(null); }
+          }
+          return;
+        }
+        if (status !== 200) {
+          res.resume();
+          return done(null);
+        }
+        let body = '';
+        res.on('data', (c) => {
+          if (body.length < 80000) body += c.toString('utf8');
+          else {
+            try { res.destroy(); } catch (e) {}
+          }
         });
+        res.on('end', () => {
+          try { done(JSON.parse(body)); } catch (e) { done(null); }
+        });
+        res.on('error', () => done(null));
       });
-      req.on('error', () => { clearTimeout(timer); done(null); });
+      req.on('error', () => done(null));
       req.end();
-    } catch (e) { clearTimeout(timer); done(null); }
+    } catch (e) {
+      try { if (req) req.destroy(); } catch (e2) {}
+      done(null);
+    }
   });
+
+  return (async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (deadline - Date.now() < 200) break;
+      const data = await requestJsonWithRedirects(`https://${wikiLang}.wikipedia.org/api/rest_v1/page/random/summary`, 2);
+      if (!data || data.type === 'disambiguation') continue;
+      const title = String(data.title || '').trim();
+      const extract = String(data.extract || '').replace(/\s+/g, ' ').trim();
+      if (!title || extract.length < 70) continue;
+      if (/^(?:lista\s+de|list\s+of|anexo:|categoria:|category:|predefini[cç][aã]o:|\d{3,4}(?:\s|$))/i.test(title)) continue;
+      if (/desambigua[cç][aã]o|pode\s+referir-se\s+a|may\s+refer\s+to|puede\s+referirse\s+a/i.test(extract.slice(0, 140))) continue;
+      const url = String(
+        (data.content_urls && data.content_urls.desktop && data.content_urls.desktop.page) ||
+        `https://${wikiLang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, '_'))}`
+      );
+      return { title, extract: extract.slice(0, 560), url, lang: wikiLang };
+    }
+    return null;
+  })();
+}
+
+// Classificação semântica leve (sem palavras rígidas únicas) para descoberta ao vivo: novidades e curiosidades.
+function classifyLiveDiscoveryIntent(message) {
+  const raw = String(message || '').trim();
+  const q = raw.toLowerCase();
+  if (q.length < 4) return { kind: 'none', isOpen: false, query: raw };
+  if (/^(?:oi|ol[aá]|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|obrigad[oa]|valeu|vlw|tchau|ok|sim|n[aã]o|beleza|blz|legal|show|top)[!?.]*$/i.test(q)) {
+    return { kind: 'none', isOpen: false, query: raw };
+  }
+  if (isSocialOrIdentityChat(raw) || isPapaleguasSelfQuestion(raw) || (papaleguasArchKb && papaleguasArchKb.isPapaleguasTechQuestion(raw))) {
+    return { kind: 'none', isOpen: false, query: raw };
+  }
+  // Evita disparar busca quando o usuário pede código, continuação ou criação fictícia/pessoal.
+  if (/\b(?:c[oó]digo|script|fun[cç][aã]o|sql|regex|python|javascript|nome\s+para|arquivo|pasta|continue|continua|prossiga|explique\s+melhor|sobre\s+isso|esse\s+(?:ponto|passo|assunto))\b/i.test(q)) {
+    return { kind: 'none', isOpen: false, query: raw };
+  }
+  const qNorm = q.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s']/g, ' ').replace(/\s+/g, ' ').trim();
+
+  // 1) Curiosidades / fatos interessantes aleatórios (Wikipédia random/summary no idioma do cliente)
+  const curiosityRe = /(?:\bcuriosidad(?:e|es)?\b|\bfatos?\s+(?:curios|interessant|surpreendent|aleatori)\w*|\bsabia\s+que\b|\balgo\s+(?:interessante|curioso|legal|diferente|surpreendente)\b|\bme\s+(?:surpreend\w*|ensin[ae]\s+algo)\b|\b(?:fun|random|interesting)\s+facts?\b|\bdid\s+you\s+know\b|\btell\s+me\s+something\s+(?:interesting|cool|fun)\b|\bdato\s+curioso\b|\bwusstest\s+du\b|\bfait\s+interessant\b|\blo\s+sapevi\b)/i;
+  if (curiosityRe.test(qNorm)) {
+    return { kind: 'curiosity', isOpen: true, query: raw };
+  }
+
+  // 2) Pedidos de novidades / atualidades (com ou sem tema específico)
+  const newsExplicitRe = TODAY_NEWS_MULTI_RE;
+  const openNewsRe = /(?:^(?:conte|conta|fala|fale|diga|diz|traga|mande|manda|mostra|mostre|tem|ha)?\s*(?:me\s+)?(?:algo|alguma\s+coisa|novas?)?\s*(?:de\s+)?nov(?:o|a|idade|idades)\b|\b(?:conte|conta|fala|fale|diga|traga|mande|manda|mostre|tem|ha)\s+(?:me\s+)?(?:algo|alguma\s+coisa)\s+(?:novo|nova|recente|atual)\b|\bo\s+que\s+(?:tem|ha)\s+de\s+novo\b|\bme\s+atualiz[ae]\b|\bo\s+que\s+(?:esta|ta)\s+(?:acontecendo|rolando)(?:\s+hoje|\s+agora|\s+no\s+mundo|\s+no\s+brasil)?\b|\bnovidades?\b|\bwhat'?s\s+new\b|\btell\s+me\s+something\s+new\b|\banything\s+new\b|\bque\s+hay\s+de\s+nuevo\b|\bwas\s+gibt\s+es\s+neues\b|\bquoi\s+de\s+neuf\b|\bnovita\b)/i;
+  if (newsExplicitRe.test(raw) || openNewsRe.test(qNorm)) {
+    const topicStop = new Set([
+      'conte', 'conta', 'contar', 'fala', 'fale', 'diga', 'diz', 'traga', 'mande', 'manda', 'mostra', 'mostre',
+      'me', 'algo', 'alguma', 'algum', 'coisa', 'novo', 'nova', 'novos', 'novas', 'novidade', 'novidades',
+      'noticia', 'noticias', 'principais', 'ultimas', 'recente', 'recentes', 'hoje', 'dia', 'agora',
+      'tem', 'ha', 'que', 'esta', 'ta', 'acontecendo', 'rolando', 'atualiza', 'atualize', 'atualizar',
+      'sobre', 'para', 'pra', 'com', 'dos', 'das', 'nos', 'nas', 'por', 'favor', 'aqui', 'brasil', 'mundo',
+      'tell', 'something', 'new', 'anything', 'whats', 'what', 'latest', 'news', 'today', 'todays', 'breaking', 'world'
+    ]);
+    const topicWords = qNorm.replace(/'/g, '').split(/\s+/).filter((w) => w.length >= 3 && !topicStop.has(w));
+    const isOpen = topicWords.length === 0;
+    return { kind: 'news', isOpen, query: isOpen ? '' : raw, topic: isOpen ? '' : topicWords.slice(0, 4).join(' ') };
+  }
+
+  return { kind: 'none', isOpen: false, query: raw, topic: '' };
+}
+
+function getLocalizedOpenNewsQuery(clientLocale) {
+  const lang = String((clientLocale && clientLocale.lang) || 'pt').toLowerCase().slice(0, 2);
+  return ({
+    pt: 'principais notícias de hoje no Brasil',
+    en: 'latest world news today',
+    es: 'noticias de hoy',
+    de: 'aktuelle nachrichten heute',
+    fr: 'actualites aujourd hui',
+    it: 'notizie di oggi'
+  }[lang] || 'latest news today');
+}
+
+function formatOpenNewsReply(webSnippets, topic = '') {
+  const nowBr = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short' });
+  const heading = topic
+    ? `📰 **Últimas novidades sobre ${topic} (${nowBr}):**`
+    : `📰 **Principais notícias de hoje (${nowBr}):**`;
+  return `${heading}\n\n` + webSnippets.map((w, i) => {
+    const txt = typeof w === 'string' ? w : (w.text || '');
+    const linkLine = (w && w.url) ? `\n🔗 ${w.url}` : '';
+    return `**${i + 1}.** ${txt}${linkLine}`;
+  }).join('\n\n') + `\n\n⚡ *Pesquisado em tempo real com fontes (modo privado — conversa não gravada).*`;
+}
+
+function formatCuriosityReply(fact, clientLocale, clientUiStr) {
+  const srcLbl = (clientUiStr && clientUiStr.sourceLabel) || (clientLocale && clientLocale.lang === 'pt' ? 'Fonte' : 'Source');
+  const headLbl = (clientLocale && clientLocale.lang === 'pt') ? 'Curiosidade' : 'Did you know?';
+  return `💡 **${headLbl}: ${fact.title}**\n\n${fact.extract}\n\n🔗 **${srcLbl}:** ${fact.url}`;
 }
 
 // Busca ao vivo na Web apenas para fatos atuais/tempo real/entidades (evita poluir explicações, código e chat multi-turno!)
@@ -287,6 +666,8 @@ function shouldUseLiveWebSearch(message, hasHistory = false) {
   if (/^(?:oi|ol[aá]|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|obrigad[oa]|valeu|vlw|tchau|ok|sim|n[aã]o|beleza|blz|legal|show|top)[!?.]*$/i.test(q)) {
     return false;
   }
+  const discovery = classifyLiveDiscoveryIntent(message);
+  if (discovery.kind !== 'none') return true;
   const explicitLiveIntent = /(?:not[ií]cia|manchete|clima|temperatura|previs[aã]o|placar|campeonato|jogo|futebol|pesquis[ae]|busque|procure|cota[cç][aã]o|d[oó]lar|euro|bitcoin|btc|selic|pre[cç]o\s+do|quanto\s+(?:est[aá]|custa|vale)|o\s+que\s+aconteceu|que\s+dia|que\s+horas|tempo\s+real|hoje|agora|atual|2025|2026|2027|resultado|quem\s+ganhou|latest\s+news|today'?s?\s+news|weather|score|price\s+of)/i.test(q);
   if (!explicitLiveIntent) {
     if (isSocialOrIdentityChat(message) || isPapaleguasSelfQuestion(message) || (papaleguasArchKb && papaleguasArchKb.isPapaleguasTechQuestion(message))) {
@@ -367,29 +748,17 @@ function parseRssXmlItems(xml, maxItems = 4) {
   return items;
 }
 
-function fetchHttpsRssFeed(hostname, reqPath, timeoutMs = 2800, maxItems = 4) {
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (items) => { if (!settled) { settled = true; resolve(items); } };
-    const timer = setTimeout(() => done([]), timeoutMs);
-    if (timer.unref) timer.unref();
-    try {
-      const req = https.get({
-        hostname,
-        path: reqPath,
-        headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/124.0.0.0 Safari/537.36' }
-      }, (res) => {
-        let xml = '';
-        res.on('data', (c) => { if (xml.length < 220000) xml += c.toString('utf8'); });
-        res.on('end', () => {
-          clearTimeout(timer);
-          try { done(parseRssXmlItems(xml, maxItems)); } catch (e) { done([]); }
-        });
-      });
-      req.on('error', () => { clearTimeout(timer); done([]); });
-      req.end();
-    } catch (e) { clearTimeout(timer); done([]); }
+async function fetchHttpsRssFeed(hostname, reqPath, timeoutMs = 2800, maxItems = 4) {
+  const xml = await requestBoundedText({
+    protocol: 'https:',
+    hostname,
+    path: reqPath,
+    headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/124.0.0.0 Safari/537.36' },
+    timeoutMs,
+    maxBytes: 220000
   });
+  if (!xml) return [];
+  try { return parseRssXmlItems(xml, maxItems); } catch (e) { return []; }
 }
 
 async function fetchGoogleNewsRss(query, timeoutMs = 2800) {
@@ -418,8 +787,8 @@ async function fetchGoogleNewsRss(query, timeoutMs = 2800) {
   }
 
   // Fallback JS caso o binário nativo PPL esteja em recompilação
-  const isGeneralBrazilNews = /(?:not[ií]cias?\s+(?:de\s+hoje|do\s+dia|recentes?|agora|no\s+brasil)|principais\s+not[ií]cias|[uú]ltimas\s+not[ií]cias)/i.test(rawQ);
-  const stop = new Set(['quais', 'qual', 'como', 'onde', 'quem', 'sobre', 'para', 'com', 'das', 'dos', 'nos', 'nas', 'hoje', 'agora', 'ultimas', 'principais', 'noticias', 'noticia', 'novidades', 'me', 'fale', 'diga', 'mostre', 'ver']);
+  const isGeneralBrazilNews = /(?:not[ií]cias?\s+(?:de\s+hoje|do\s+dia|recentes?|agora|no\s+brasil)|principais\s+not[ií]cias|[uú]ltimas\s+not[ií]cias|algo\s+novo|novidades?)/i.test(rawQ);
+  const stop = new Set(['quais', 'qual', 'como', 'onde', 'quem', 'sobre', 'para', 'com', 'das', 'dos', 'nos', 'nas', 'hoje', 'agora', 'ultimas', 'principais', 'noticias', 'noticia', 'novidade', 'novidades', 'me', 'fale', 'fala', 'diga', 'mostre', 'ver', 'conte', 'conta', 'algo', 'novo', 'nova', 'novos', 'novas', 'rolando', 'acontecendo', 'atualiza', 'atualize', 'recente', 'recentes', 'interessante', 'curiosidade']);
   const keywords = rawQ
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -457,50 +826,38 @@ async function fetchGoogleNewsRss(query, timeoutMs = 2800) {
   return items;
 }
 
-function fetchLocalRichSearch(query, timeoutMs = 3000) {
-  return new Promise((resolve) => {
-    const cleanQ = String(query || '').trim().slice(0, 140);
-    if (!cleanQ) return resolve([]);
-    let settled = false;
-    const done = (items) => { if (!settled) { settled = true; resolve(items); } };
-    const timer = setTimeout(() => done([]), timeoutMs);
-    if (timer.unref) timer.unref();
-    try {
-      const req = http.get({
-        hostname: '127.0.0.1',
-        port: Number(process.env.PORT) || 8080,
-        path: `/api/search-rich?q=${encodeURIComponent(cleanQ)}`,
-        headers: { 'Accept': 'application/json' }
-      }, (res) => {
-        let body = '';
-        res.on('data', (c) => { if (body.length < 220000) body += c.toString('utf8'); });
-        res.on('end', () => {
-          clearTimeout(timer);
-          try {
-            const j = JSON.parse(body);
-            const items = [];
-            if (j && j.wiki && j.wiki.extract) {
-              items.push({
-                text: `${j.wiki.title || ''}: ${String(j.wiki.extract).slice(0, 320)}`,
-                url: j.wiki.url || ''
-              });
-            }
-            const webList = (j && Array.isArray(j.web)) ? j.web : ((j && Array.isArray(j.results)) ? j.results : []);
-            for (const r of webList) {
-              if (items.length >= 4) break;
-              const txt = `${r.title || ''}${r.snippet ? ' — ' + r.snippet : ''}`.replace(/\s+/g, ' ').trim();
-              if (txt.length > 15) {
-                items.push({ text: txt.slice(0, 320), url: r.url || r.link || '' });
-              }
-            }
-            done(items);
-          } catch (e) { done([]); }
-        });
-      });
-      req.on('error', () => { clearTimeout(timer); done([]); });
-      req.end();
-    } catch (e) { clearTimeout(timer); done([]); }
+async function fetchLocalRichSearch(query, timeoutMs = 3000) {
+  const cleanQ = String(query || '').trim().slice(0, 140);
+  if (!cleanQ) return [];
+  const body = await requestBoundedText({
+    protocol: 'http:',
+    hostname: '127.0.0.1',
+    port: Number(process.env.PORT) || 8080,
+    path: `/api/search-rich?q=${encodeURIComponent(cleanQ)}`,
+    headers: { 'Accept': 'application/json' },
+    timeoutMs,
+    maxBytes: 220000
   });
+  if (!body) return [];
+  try {
+    const j = JSON.parse(body);
+    const items = [];
+    if (j && j.wiki && j.wiki.extract) {
+      items.push({
+        text: `${j.wiki.title || ''}: ${String(j.wiki.extract).slice(0, 320)}`,
+        url: j.wiki.url || ''
+      });
+    }
+    const webList = (j && Array.isArray(j.web)) ? j.web : ((j && Array.isArray(j.results)) ? j.results : []);
+    for (const r of webList) {
+      if (items.length >= 4) break;
+      const txt = `${r.title || ''}${r.snippet ? ' — ' + r.snippet : ''}`.replace(/\s+/g, ' ').trim();
+      if (txt.length > 15) {
+        items.push({ text: txt.slice(0, 320), url: r.url || r.link || '' });
+      }
+    }
+    return items;
+  } catch (e) { return []; }
 }
 
 let _webSweepPplMod = null;
@@ -565,18 +922,27 @@ async function fetchLiveWebSnippets(query, timeoutMs = 1700) {
 
   const combined = [];
   if (collected.wiki && collected.wiki.extract) {
-    combined.push({ text: `${collected.wiki.title || rawQ}: ${collected.wiki.extract}`, url: collected.wiki.url || '' });
+    combined.push({ text: `${collected.wiki.title || rawQ}: ${collected.wiki.extract}`, url: collected.wiki.url || '', _src: 'wiki' });
   }
-  for (const it of [...collected.news, ...collected.rich]) combined.push(it);
+  for (const it of collected.news) {
+    combined.push(typeof it === 'string' ? { text: it, url: '', _src: 'news' } : { ...it, _src: 'news' });
+  }
+  for (const it of collected.rich) {
+    combined.push(typeof it === 'string' ? { text: it, url: '', _src: 'rich' } : { ...it, _src: 'rich' });
+  }
 
+  const isNewsQuery = /(?:not[ií]cias?\s+(?:de\s+hoje|do\s+dia|recentes?|agora|no\s+brasil)|principais\s+not[ií]cias|[uú]ltimas\s+not[ií]cias|novidades?)/i.test(rawQ);
   const sweepMod = getWebSweepPplMod();
   const seen = new Set();
   const scored = [];
   const qNormWords = rawQ.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+  const hasDatedNewsRe = /(?:\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|fev|abr|mai|ago|set|out|dez)\s+202\d\b|\b\d{2}\/\d{2}\/202\d\b|\b(?:gmt|utc)\b)/i;
+  const genericPortalRe = /(?:veja as principais not[ií]cias|not[ií]cias do dia no brasil e no mundo|leia textos e assista a v[ií]deos|[uú]ltimas not[ií]cias do brasil e do mundo|portal de not[ií]cias)/i;
 
   for (const item of combined) {
     const rawTxt = typeof item === 'string' ? item : (item && item.text ? item.text : '');
     const url = (item && typeof item === 'object' && item.url) ? item.url : '';
+    const srcKind = (item && typeof item === 'object' && item._src) ? item._src : '';
     if (!rawTxt) continue;
     let cleanTxt = rawTxt;
     let score = 20;
@@ -600,6 +966,23 @@ async function fetchLiveWebSnippets(query, timeoutMs = 1700) {
       if (sn.length >= 4 && low.includes(sn)) score += 10;
     }
 
+    // Em buscas de notícias, prioriza manchetes RSS datadas sobre capas institucionais genéricas (ex.: home do UOL/G1).
+    if (isNewsQuery) {
+      if (srcKind === 'news') score += 45;
+      if (hasDatedNewsRe.test(cleanTxt)) score += 20;
+      let isHomepage = false;
+      if (url) {
+        try {
+          const u = new URL(url);
+          isHomepage = (u.pathname === '/' || u.pathname === '');
+        } catch (e) {}
+      }
+      if (isHomepage || genericPortalRe.test(cleanTxt)) {
+        score -= 70;
+      }
+      if (srcKind === 'rich' && isHomepage && collected.news.length >= 2) continue;
+    }
+
     const dedupKey = low.slice(0, 60);
     if (seen.has(dedupKey)) continue;
     seen.add(dedupKey);
@@ -616,62 +999,45 @@ async function fetchLiveWebSnippets(query, timeoutMs = 1700) {
   }
 
   const topOut = scored.slice(0, 5).map(({ text, url }) => ({ text, url }));
-  // Retroalimenta a memória .pplmem da IA em segundo plano com os fatos limpos da varredura
-  if (topOut.length > 0 && niaraLearner && typeof niaraLearner.learnFromSnippets === 'function') {
-    try {
-      niaraLearner.learnFromSnippets(rawQ.slice(0, 70), topOut.map((x) => ({ text: x.text, url: x.url, lang: 'pt' })), 'web');
-    } catch (e) {}
-  }
+  // Privacidade estrita: consultas de pesquisa do usuário não são gravadas na memória .pplmem.
   return topOut;
 }
 
 const resolvedSourceUrlCache = new Map();
 
-function fetchGoogleNewsRssDirectLinks(query, timeoutMs = 2400) {
-  return new Promise((resolve) => {
-    const cleanQ = String(query || '').trim().slice(0, 140);
-    if (!cleanQ) return resolve([]);
-    let settled = false;
-    const done = (items) => { if (!settled) { settled = true; resolve(items); } };
-    const timer = setTimeout(() => done([]), timeoutMs);
-    if (timer.unref) timer.unref();
-    try {
-      const req = https.get({
-        hostname: 'news.google.com',
-        path: `/rss/search?q=${encodeURIComponent(cleanQ)}&hl=pt-BR&gl=BR&ceid=BR:pt-419`,
-        headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/124.0.0.0 Safari/537.36' }
-      }, (res) => {
-        let xml = '';
-        res.on('data', (c) => { if (xml.length < 160000) xml += c.toString('utf8'); });
-        res.on('end', () => {
-          clearTimeout(timer);
-          const items = [];
-          const re = /<item>([\s\S]*?)<\/item>/gi;
-          const dec = (s) => String(s || '')
-            .replace(/<!\[CDATA\[|\]\]>/g, ' ')
-            .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
-            .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-          let m;
-          while ((m = re.exec(xml)) !== null && items.length < 5) {
-            const blk = m[1];
-            const tM = blk.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
-            const lM = blk.match(/<link>([\s\S]*?)<\/link>/i);
-            const sM = blk.match(/<source(?:\s+url=["']([^"']+)["'])?[^>]*>([\s\S]*?)<\/source>/i);
-            const title = tM ? dec(tM[1]) : '';
-            const url = lM ? String(lM[1]).replace(/&amp;/g, '&').trim() : '';
-            const sourceUrl = (sM && sM[1]) ? String(sM[1]).replace(/&amp;/g, '&').trim() : '';
-            const sourceName = (sM && sM[2]) ? dec(sM[2]) : '';
-            if (title && (url || sourceUrl)) {
-              items.push({ text: title, url: url || sourceUrl, sourceUrl, sourceName });
-            }
-          }
-          done(items);
-        });
-      });
-      req.on('error', () => { clearTimeout(timer); done([]); });
-      req.end();
-    } catch (e) { clearTimeout(timer); done([]); }
+async function fetchGoogleNewsRssDirectLinks(query, timeoutMs = 2400) {
+  const cleanQ = String(query || '').trim().slice(0, 140);
+  if (!cleanQ) return [];
+  const xml = await requestBoundedText({
+    protocol: 'https:',
+    hostname: 'news.google.com',
+    path: `/rss/search?q=${encodeURIComponent(cleanQ)}&hl=pt-BR&gl=BR&ceid=BR:pt-419`,
+    headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/124.0.0.0 Safari/537.36' },
+    timeoutMs,
+    maxBytes: 160000
   });
+  if (!xml) return [];
+  const items = [];
+  const re = /<item>([\s\S]*?)<\/item>/gi;
+  const dec = (s) => String(s || '')
+    .replace(/<!\[CDATA\[|\]\]>/g, ' ')
+    .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  let m;
+  while ((m = re.exec(xml)) !== null && items.length < 5) {
+    const blk = m[1];
+    const tM = blk.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
+    const lM = blk.match(/<link>([\s\S]*?)<\/link>/i);
+    const sM = blk.match(/<source(?:\s+url=["']([^"']+)["'])?[^>]*>([\s\S]*?)<\/source>/i);
+    const title = tM ? dec(tM[1]) : '';
+    const url = lM ? String(lM[1]).replace(/&amp;/g, '&').trim() : '';
+    const sourceUrl = (sM && sM[1]) ? String(sM[1]).replace(/&amp;/g, '&').trim() : '';
+    const sourceName = (sM && sM[2]) ? dec(sM[2]) : '';
+    if (title && (url || sourceUrl)) {
+      items.push({ text: title, url: url || sourceUrl, sourceUrl, sourceName });
+    }
+  }
+  return items;
 }
 
 async function resolveNewsSourceUrlForFact(factBody, askedTopic = '') {
@@ -855,11 +1221,6 @@ async function enrichShortNewsWithFullArticle(items, topic = '') {
       // Preserva o título original do RSS + adiciona os parágrafos completos extraídos da página!
       const titleMatch = String(it.cleanBody || '').match(/^([^—\n]{15,170}?)\s*—\s+/);
       it.cleanBody = titleMatch ? `${titleMatch[1].trim()} — ${fullBody}` : fullBody;
-      if (niaraLearner && typeof niaraLearner.learnFromSnippets === 'function') {
-        try {
-          niaraLearner.learnFromSnippets(String(topic || 'notícias').slice(0, 70), [`${it.cleanBody} | Fonte: ${it.url}`], 'chat-enrichment', { fresh24h: true });
-        } catch (e) {}
-      }
     }
   }));
   return items;
@@ -1067,6 +1428,24 @@ function stripSeoTitlePrefix(text) {
   return s.trim();
 }
 
+const SOURCE_TITLE_BY_LANG = {
+  pt: 'Fontes',
+  en: 'Sources',
+  es: 'Fuentes',
+  de: 'Quellen',
+  fr: 'Sources',
+  it: 'Fonti'
+};
+
+const LEARNED_TOPIC_PROMPT_BY_LANG = {
+  pt: (topic, notes) => `Com base nas anotações abaixo, explique de forma direta e didática o que você aprendeu sobre "${topic}" em 1 frase curta e até 3 tópicos objetivos. Comece direto pela explicação (sem dizer "Aqui está uma explicação...") e não copie nomes de sites/PDFs.\n\nAnotações:\n${notes}`,
+  en: (topic, notes) => `Based on your study notes below, explain what you learned about "${topic}" in 1 short intro sentence and 3 concise bullet points. Start directly with the explanation (no meta intro like "Here is..."), and do NOT copy website/PDF titles.\n\nNotes:\n${notes}`,
+  es: (topic, notes) => `Con base en las notas siguientes, explica de forma directa lo que aprendiste sobre "${topic}" en 1 frase breve y hasta 3 puntos claros. Empieza directo con la explicación y no copies títulos de sitios ni PDFs.\n\nNotas:\n${notes}`,
+  de: (topic, notes) => `Erkläre anhand der folgenden Notizen direkt und kompakt, was du über "${topic}" gelernt hast, in 1 kurzen Satz und bis zu 3 Stichpunkten. Beginne direkt mit der Erklärung.\n\nNotizen:\n${notes}`,
+  fr: (topic, notes) => `À partir des notes ci-dessous, explique directement ce que tu as appris sur "${topic}" en 1 phrase courte et jusqu'à 3 points concis. Commence directement par l'explication sans copier de titres de sites ou PDF.\n\nNotes:\n${notes}`,
+  it: (topic, notes) => `In base agli appunti qui sotto, spiega in modo diretto cosa hai imparato su "${topic}" in 1 frase breve e fino a 3 punti chiari. Inizia subito con la spiegazione senza copiare titoli di siti o PDF.\n\nAppunti:\n${notes}`
+};
+
 async function buildLearnedTopicReply(askedTopic, sendStatus = null, clientLocale = null, onToken = null, options = null) {
   if (!niaraLearner) return '';
   const targetLang = (clientLocale && clientLocale.lang) ? String(clientLocale.lang).toLowerCase().slice(0, 2) : 'pt';
@@ -1164,8 +1543,9 @@ async function buildLearnedTopicReply(askedTopic, sendStatus = null, clientLocal
     if (item.url && !uniqueUrls.includes(item.url)) uniqueUrls.push(item.url);
     if (uniqueUrls.length >= 3) break;
   }
+  const sourceTitle = SOURCE_TITLE_BY_LANG[targetLang] || 'Sources';
   const linksBlock = uniqueUrls.length > 0
-    ? `\n\n🔗 **${targetLang === 'en' ? 'Sources' : 'Fontes'}:**\n${uniqueUrls.map((u) => `• ${u}`).join('\n')}`
+    ? `\n\n🔗 **${sourceTitle}:**\n${uniqueUrls.map((u) => `• ${u}`).join('\n')}`
     : '';
 
   // Síntese real com a Papaléguas PPL-AI (1.5B Q8_4) usando a memória .pplmem como base — natural, didática e em streaming!
@@ -1178,10 +1558,9 @@ async function buildLearnedTopicReply(askedTopic, sendStatus = null, clientLocal
       .slice(0, 3)
       .map((item, i) => `${i + 1}. ${item.cleanBody.slice(0, 220)}`)
       .join('\n');
-    const sysText = PPL_NIARA_SYSTEM_BY_LANG[targetLang] || PPL_NIARA_SYSTEM_BY_LANG.pt;
-    const userPrompt = targetLang === 'en'
-      ? `Based on your study notes below, explain what you learned about "${askedTopic}" in 1 short intro sentence and 3 concise bullet points. Start directly with the explanation (no meta intro like "Here is..."), and do NOT copy website/PDF titles.\n\nNotes:\n${notesBlock}`
-      : `Com base nas anotações abaixo, explique de forma direta e didática o que você aprendeu sobre "${askedTopic}" em 1 frase curta e até 3 tópicos objetivos. Comece direto pela explicação (sem dizer "Aqui está uma explicação...") e não copie nomes de sites/PDFs.\n\nAnotações:\n${notesBlock}`;
+    const sysText = PPL_NIARA_SYSTEM_BY_LANG[targetLang] || PPL_NIARA_SYSTEM_BY_LANG.en;
+    const promptBuilder = LEARNED_TOPIC_PROMPT_BY_LANG[targetLang] || LEARNED_TOPIC_PROMPT_BY_LANG.en;
+    const userPrompt = promptBuilder(askedTopic, notesBlock);
     const fullPrompt = `<|im_start|>system\n${sysText}<|im_end|>\n<|im_start|>user\n${userPrompt}<|im_end|>\n<|im_start|>assistant\n`;
 
     try {
@@ -1236,12 +1615,87 @@ async function buildLearnedTopicReply(askedTopic, sendStatus = null, clientLocal
 }
 
 function isBlockedInternalHost(hostname) {
-  const h = String(hostname || '').toLowerCase().trim().replace(/^\[|\]$/g, '');
+  let h = String(hostname || '').toLowerCase().trim().replace(/^\[|\]$/g, '');
+  const zoneIdx = h.indexOf('%');
+  if (zoneIdx > 0) h = h.slice(0, zoneIdx);
   if (!h) return true;
-  if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || h === '::1') return true;
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.localdomain') || h.endsWith('.internal') || h === '::1' || h === '::' || h === '0.0.0.0') return true;
+  if (h.startsWith('::ffff:')) {
+    const mapped = h.slice(7);
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(mapped)) return isBlockedInternalHost(mapped);
+    const hexParts = mapped.split(':');
+    if (hexParts.length === 2 && /^[0-9a-f]{1,4}$/.test(hexParts[0]) && /^[0-9a-f]{1,4}$/.test(hexParts[1])) {
+      const hi = parseInt(hexParts[0], 16);
+      const lo = parseInt(hexParts[1], 16);
+      return isBlockedInternalHost(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`);
+    }
+    return true;
+  }
   if (/^127\.|^10\.|^0\.|^169\.254\.|^192\.168\.|^172\.(?:1[6-9]|2\d|3[01])\./.test(h)) return true;
   if (/^fc00:|^fd|^fe80:/i.test(h)) return true;
   return false;
+}
+
+async function readResponseTextLimited(resp, maxBytes = 600000) {
+  if (!resp) return '';
+  if (resp.body && typeof resp.body.getReader === 'function') {
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let out = '';
+    let readBytes = 0;
+    try {
+      while (readBytes < maxBytes) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength) {
+          const take = Math.min(value.byteLength, maxBytes - readBytes);
+          const slice = take < value.byteLength ? value.subarray(0, take) : value;
+          readBytes += slice.byteLength;
+          out += decoder.decode(slice, { stream: readBytes < maxBytes });
+          if (readBytes >= maxBytes) {
+            try { await reader.cancel(); } catch (e) {}
+            break;
+          }
+        }
+      }
+      out += decoder.decode();
+      return out.slice(0, maxBytes);
+    } finally {
+      try { reader.releaseLock(); } catch (e) {}
+    }
+  }
+  if (typeof resp.text === 'function') {
+    return (await resp.text()).slice(0, maxBytes);
+  }
+  return '';
+}
+
+async function fetchPublicUrlWithSafeRedirects(startUrl, { signal, headers, maxRedirects = 4, fetchImpl = null } = {}) {
+  const fn = typeof fetchImpl === 'function' ? fetchImpl : (typeof fetch === 'function' ? fetch : null);
+  if (!fn) return null;
+  let currentUrl = normalizeUserLinkUrl(startUrl);
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!currentUrl) return null;
+    const resp = await fn(currentUrl, {
+      method: 'GET',
+      redirect: 'manual',
+      signal,
+      headers
+    });
+    const status = resp ? Number(resp.status || 0) : 0;
+    if (status >= 300 && status < 400) {
+      const loc = resp.headers && typeof resp.headers.get === 'function' ? resp.headers.get('location') : '';
+      try { if (resp.body && typeof resp.body.cancel === 'function') await resp.body.cancel(); } catch (e) {}
+      if (!loc || hop >= maxRedirects) return null;
+      let resolvedNext = '';
+      try { resolvedNext = new URL(loc, currentUrl).toString(); } catch (e) { return null; }
+      currentUrl = normalizeUserLinkUrl(resolvedNext);
+      if (!currentUrl) return { blockedRedirect: true, url: resolvedNext };
+      continue;
+    }
+    return { resp, finalUrl: currentUrl };
+  }
+  return null;
 }
 
 function normalizeUserLinkUrl(raw) {
@@ -1272,6 +1726,7 @@ function extractCleanContentFromHtml(html, pageUrl = '') {
       : String(v || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ');
     return String(base || '')
       .replace(/\[\s*(?:\d{1,3}|[a-z]|nota\s*\d+|citation needed|carece de fontes)\s*\]/gi, ' ')
+      .replace(/^(?:[^.]{2,60}\.\s*)?(?:Foto|Imagem|Cr[eé]dito|Reprodu[cç][aã]o|Divulga[cç][aã]o)\s*:\s*[^.\n]{2,110}(?:\s{2,}|(?=\s+[A-ZÀ-Ý][a-zà-ÿ]{2,}))/i, '')
       .replace(/\s+([,.;:!?])/g, '$1')
       .replace(/\(\s+/g, '(')
       .replace(/\s+\)/g, ')')
@@ -1292,7 +1747,7 @@ function extractCleanContentFromHtml(html, pageUrl = '') {
   // Remove ruído estrutural antes de extrair parágrafos
   let stripped = rawHtml
     .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(script|style|noscript|svg|iframe|canvas|form|nav|footer|aside|template)[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+    .replace(/<(script|style|noscript|svg|iframe|canvas|form|nav|footer|aside|template|figcaption)[^>]*>[\s\S]*?<\/\1>/gi, ' ');
 
   const articleM = stripped.match(/<article[^>]*>([\s\S]*?)<\/article>/i) || stripped.match(/<main[^>]*>([\s\S]*?)<\/main>/i);
   const scope = (articleM && articleM[1] && articleM[1].length > 350) ? articleM[1] : stripped;
@@ -1301,6 +1756,7 @@ function extractCleanContentFromHtml(html, pageUrl = '') {
     if (!txt || txt.length < 38) return true;
     if (/(?:document\.|window\.|addEventListener|function\s*\(|var\s+\w+\s*=|@media\s*\(|rgba?\(\d|wgRequestId|RLCONF|application\/ld\+json)/i.test(txt)) return true;
     if (/^(?:aceitar\s+(?:todos\s+os\s+)?cookies|pol[ií]tica\s+de\s+privacidade|termos\s+de\s+uso|todos\s+os\s+direitos\s+reservados|all\s+rights?\s+reserved|sign\s+in|log\s+in|subscribe|assine\s+j[aá]|compartilhe|leia\s+tamb[eé]m|publicidade|an[uú]ncio)/i.test(txt)) return true;
+    if (/^(?:foto|imagem|cr[eé]dito|reprodu[cç][aã]o|divulga[cç][aã]o)\s*:/i.test(txt) && txt.length < 180) return true;
     const alphaRatio = (txt.match(/[a-zA-ZÀ-ÿ]/g) || []).length / Math.max(1, txt.length);
     if (alphaRatio < 0.55) return true;
     return false;
@@ -1342,6 +1798,28 @@ function buildExtractiveKeyPoints(title, metaDescription, paragraphs, userQuesti
   const stop = new Set(['para', 'como', 'mais', 'pelo', 'pela', 'sobre', 'entre', 'ainda', 'tambem', 'muito', 'pode', 'foram', 'esta', 'este', 'essa', 'esse', 'aqui', 'hoje', 'apenas', 'onde', 'quando', 'porque', 'that', 'with', 'from', 'this', 'have', 'they', 'their', 'about', 'which', 'were', 'been', 'will', 'what', 'when', 'into', 'than', 'also', 'more', 'some', 'para', 'como', 'pero', 'entre', 'sobre', 'desde', 'donde', 'der', 'die', 'das', 'und', 'nicht', 'auch', 'nach', 'pour', 'avec', 'dans', 'plus', 'mais', 'cette', 'sono', 'dopo', 'questo', 'questa']);
   const normToks = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 4 && !stop.has(w));
 
+  const trimCleanSentence = (txt, maxLen = 320) => {
+    const s = String(txt || '').replace(/\s+/g, ' ').trim();
+    if (s.length <= maxLen) return s;
+    const head = s.slice(0, maxLen);
+    const minCut = Math.floor(maxLen * 0.45);
+    const endMatches = [...head.matchAll(/[.!?](?=\s|$)/g)];
+    if (endMatches.length > 0) {
+      const lastEnd = endMatches[endMatches.length - 1].index;
+      if (lastEnd >= minCut) {
+        return head.slice(0, lastEnd + 1).trim();
+      }
+    }
+    const lastSpace = head.lastIndexOf(' ');
+    let cut = (lastSpace >= minCut ? head.slice(0, lastSpace) : head).trim();
+    cut = cut
+      .replace(/[,;:\-–—]+$/g, '')
+      .replace(/,?\s+(?:de|da|do|das|dos|em|no|na|nos|nas|com|por|para|e|ou|a|o|ao|à|que|se)$/i, '')
+      .replace(/[,;:\-–—]+$/g, '')
+      .trim();
+    return cut ? `${cut}…` : `${head.trim()}…`;
+  };
+
   const titleToks = new Set(normToks(`${title} ${userQuestion}`));
   const allSentences = [];
   for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
@@ -1353,7 +1831,7 @@ function buildExtractiveKeyPoints(title, metaDescription, paragraphs, userQuesti
       if (parts.length > 0) {
         parts.slice(0, 3).forEach((s, si) => allSentences.push({ text: s, pos: pIdx + si * 0.25 }));
       } else {
-        allSentences.push({ text: p.slice(0, 280).trim() + '…', pos: pIdx });
+        allSentences.push({ text: trimCleanSentence(p, 280), pos: pIdx });
       }
     }
   }
@@ -1374,7 +1852,7 @@ function buildExtractiveKeyPoints(title, metaDescription, paragraphs, userQuesti
     if (item.pos < 2) score += 4; // bônus de lead jornalístico
     if (/\d{2,4}|%|R\$|\$|€/.test(item.text)) score += 2; // dados concretos
     if (item.text.length > 320) score *= 0.85;
-    return { text: item.text.slice(0, 320).trim(), pos: item.pos, toks: uniq, score };
+    return { text: trimCleanSentence(item.text, 320), pos: item.pos, toks: uniq, score };
   }).sort((a, b) => b.score - a.score);
 
   const picked = [];
@@ -1398,7 +1876,10 @@ function buildExtractiveKeyPoints(title, metaDescription, paragraphs, userQuesti
   const bullets = picked
     .filter((p) => {
       const nLead = leadSummary.toLowerCase().slice(0, 50);
-      return !p.text.toLowerCase().startsWith(nLead);
+      const pLow = p.text.toLowerCase();
+      if (nLead && pLow.startsWith(nLead)) return false;
+      if (nLead.length >= 30 && pLow.includes(nLead)) return false;
+      return true;
     })
     .map((p) => p.text)
     .slice(0, maxPoints);
@@ -1458,14 +1939,14 @@ async function analyzeAttachedDocument(attachment, userQuestion = '', clientLoca
   };
 }
 
-async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLocale = null, sendStatus = null) {
+async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLocale = null, sendStatus = null, options = {}) {
   const targetUrl = normalizeUserLinkUrl(rawUrl);
   const targetLang = (clientLocale && clientLocale.lang) || 'pt';
   const labelsByLang = {
     pt: {
       invalid: '⚠️ Link inválido ou endereço interno bloqueado. Envie um link público começando com `https://...`.',
       reading: (u) => `🔗 Extraindo conteúdo de ${u}, aprendendo e gerando resumo com a IA...`,
-      header: '🌐 **Resumo & Aprendizado da Papaléguas IA**',
+      header: '🌐 **Resumo Papaléguas IA**',
       summaryTitle: '💡 **Resumo principal:**',
       pointsTitle: '🧾 **Principais pontos extraídos:**',
       learned: (n, langTag) => `🧠 **Aprendizado salvo na memória \`.pplmem\`:** **+${n}** bloco${n === 1 ? '' : 's'} verificado${n === 1 ? '' : 's'} (idioma detectado: \`${langTag}\`). Agora você pode fazer perguntas sobre esse conteúdo aqui no chat!`,
@@ -1475,7 +1956,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
     en: {
       invalid: '⚠️ Invalid or blocked internal link. Please send a public `https://...` URL.',
       reading: (u) => `🔗 Extracting content from ${u}, learning, and generating AI summary...`,
-      header: '🌐 **Papaléguas AI Link Summary & Learning**',
+      header: '🌐 **Papaléguas AI Link Summary**',
       summaryTitle: '💡 **Main summary:**',
       pointsTitle: '🧾 **Key extracted points:**',
       learned: (n, langTag) => `🧠 **Saved to \`.pplmem\` memory:** **+${n}** verified knowledge block${n === 1 ? '' : 's'} (detected language: \`${langTag}\`). You can now ask follow-up questions about this page!`,
@@ -1485,7 +1966,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
     es: {
       invalid: '⚠️ Enlace inválido o dirección interna bloqueada. Envía un enlace público `https://...`.',
       reading: (u) => `🔗 Extrayendo información de ${u}, aprendiendo y generando resumen con IA...`,
-      header: '🌐 **Resumen y Aprendizaje de Papaléguas IA**',
+      header: '🌐 **Resumen de Papaléguas IA**',
       summaryTitle: '💡 **Resumen principal:**',
       pointsTitle: '🧾 **Puntos clave extraídos:**',
       learned: (n, langTag) => `🧠 **Aprendizaje guardado en \`.pplmem\`:** **+${n}** bloque${n === 1 ? '' : 's'} verificado${n === 1 ? '' : 's'} (idioma: \`${langTag}\`). ¡Ahora puedes hacer preguntas sobre este enlace!`,
@@ -1495,7 +1976,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
     de: {
       invalid: '⚠️ Ungültiger oder blockierter interner Link. Bitte sende eine öffentliche `https://...`-URL.',
       reading: (u) => `🔗 Extrahiere Inhalte von ${u}, lerne und erstelle KI-Zusammenfassung...`,
-      header: '🌐 **Papaléguas KI Link-Zusammenfassung & Lernen**',
+      header: '🌐 **Papaléguas KI Link-Zusammenfassung**',
       summaryTitle: '💡 **Hauptzusammenfassung:**',
       pointsTitle: '🧾 **Wichtigste Punkte:**',
       learned: (n, langTag) => `🧠 **Im \`.pplmem\`-Speicher gelernt:** **+${n}** verifizierte Wissensblöcke (Sprache: \`${langTag}\`). Du kannst jetzt Rückfragen zu dieser Seite stellen!`,
@@ -1505,7 +1986,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
     fr: {
       invalid: '⚠️ Lien invalide ou adresse interne bloquée. Envoyez une URL publique `https://...`.',
       reading: (u) => `🔗 Extraction du contenu de ${u}, apprentissage et résumé IA en cours...`,
-      header: '🌐 **Résumé & Apprentissage Papaléguas IA**',
+      header: '🌐 **Résumé Papaléguas IA**',
       summaryTitle: '💡 **Résumé principal :**',
       pointsTitle: '🧾 **Points clés extraits :**',
       learned: (n, langTag) => `🧠 **Enregistré en mémoire \`.pplmem\` :** **+${n}** bloc${n === 1 ? '' : 's'} vérifié${n === 1 ? '' : 's'} (langue : \`${langTag}\`). Vous pouvez maintenant poser des questions sur cette page !`,
@@ -1515,7 +1996,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
     it: {
       invalid: '⚠️ Link non valido o indirizzo interno bloccato. Invia un link pubblico `https://...`.',
       reading: (u) => `🔗 Estrazione contenuto da ${u}, apprendimento e riassunto IA...`,
-      header: '🌐 **Riassunto e Apprendimento Papaléguas IA**',
+      header: '🌐 **Riassunto Papaléguas IA**',
       summaryTitle: '💡 **Riassunto principale:**',
       pointsTitle: '🧾 **Punti chiave estratti:**',
       learned: (n, langTag) => `🧠 **Salvato nella memoria \`.pplmem\`:** **+${n}** blocchi verificati (lingua: \`${langTag}\`). Ora puoi fare domande su questa pagina!`,
@@ -1535,29 +2016,35 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
   let extracted = { title: '', metaDescription: '', paragraphs: [], host: '' };
   try { extracted.host = new URL(targetUrl).hostname.replace(/^www\./i, ''); } catch (e) {}
 
-  // 1) Leitura HTTP direta limpa com timeout de 8.5s
-  if (typeof fetch === 'function') {
+  // 1) Leitura HTTP direta limpa com redirecionamentos validados contra SSRF e limite estrito de RAM (600KB)
+  const fetchImpl = (options && typeof options.fetchImpl === 'function') ? options.fetchImpl : (typeof fetch === 'function' ? fetch : null);
+  let blockedByRedirect = false;
+  if (fetchImpl) {
     const controller = new AbortController();
     const timer = setTimeout(() => { try { controller.abort(); } catch (e) {} }, 5500);
+    if (timer.unref) timer.unref();
     try {
-      const resp = await fetch(targetUrl, {
-        method: 'GET',
-        redirect: 'follow',
+      const fetchOut = await fetchPublicUrlWithSafeRedirects(targetUrl, {
         signal: controller.signal,
+        fetchImpl,
         headers: {
           'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
           'Accept': 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
           'Accept-Language': (clientLocale && clientLocale.hl) ? `${clientLocale.hl},en;q=0.7` : 'pt-BR,pt;q=0.9,en;q=0.7'
         }
       });
-      if (resp.ok) {
-        const ctype = String(resp.headers.get('content-type') || '').toLowerCase();
-        const rawBody = (await resp.text()).slice(0, 600000);
+      if (fetchOut && fetchOut.blockedRedirect) {
+        blockedByRedirect = true;
+      } else if (fetchOut && fetchOut.resp && fetchOut.resp.ok) {
+        const resp = fetchOut.resp;
+        const effectiveUrl = fetchOut.finalUrl || targetUrl;
+        const ctype = String((resp.headers && typeof resp.headers.get === 'function' ? resp.headers.get('content-type') : '') || '').toLowerCase();
+        const rawBody = await readResponseTextLimited(resp, 600000);
         if (ctype.includes('text/plain') && !rawBody.trim().startsWith('<')) {
           const lines = rawBody.split(/\n+/).map((x) => x.trim()).filter((x) => x.length >= 30).slice(0, 20);
           extracted = { title: extracted.host, metaDescription: lines[0] || '', paragraphs: lines, host: extracted.host };
         } else {
-          extracted = extractCleanContentFromHtml(rawBody, targetUrl);
+          extracted = extractCleanContentFromHtml(rawBody, effectiveUrl);
         }
       }
     } catch (e) {
@@ -1566,9 +2053,31 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
       clearTimeout(timer);
     }
   }
+  if (blockedByRedirect) {
+    return { ok: false, reply: lbl.invalid, engine: 'Papaléguas Extrator PPL' };
+  }
 
-  // 2) Fallback: Crawler / Scraper nativo PPL C11 caso a página exija TLS nativo
-  if ((!extracted.paragraphs || extracted.paragraphs.length === 0) && !extracted.metaDescription) {
+  const isGarbageExtractedText = (txt) => {
+    const s = String(txt || '').trim();
+    if (s.length < 30) return true;
+    if (/^\s*\{["'\s]*url["']?\s*:/i.test(s) || /navega[cç][aã]o\s+web\s+aut[oô]noma\s*:/i.test(s)) return true;
+    if (/(?:captcha-delivery\.com|datadome|just a moment\.\.\.|checking your browser|enable javascript and cookies|please verify you are a human|access denied|403 forbidden|subscribe to continue reading|already a subscriber\?\s*log in|create a free account to continue)/i.test(s)) {
+      return true;
+    }
+    return false;
+  };
+  if (extracted.metaDescription && isGarbageExtractedText(extracted.metaDescription)) {
+    extracted.metaDescription = '';
+  }
+  if (Array.isArray(extracted.paragraphs)) {
+    extracted.paragraphs = extracted.paragraphs.filter((p) => !isGarbageExtractedText(p));
+  }
+
+  // 2) Fallback: Crawler / Scraper nativo PPL C11 caso a página exija TLS nativo (pula se já temos fallback editorial limpo da notícia)
+  const hasEditorialFallback = Boolean(
+    options && (String(options.fallbackSummary || '').trim().length >= 20 || String(options.fallbackTitle || '').trim().length >= 16)
+  );
+  if ((!extracted.paragraphs || extracted.paragraphs.length === 0) && !extracted.metaDescription && !hasEditorialFallback) {
     try {
       if (niaraLearner && typeof niaraLearner.exploreWebAutonomously === 'function') {
         const crawlOut = await niaraLearner.exploreWebAutonomously({
@@ -1579,15 +2088,25 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
         if (crawlOut && crawlOut.ok && crawlOut.visited && crawlOut.visited.length > 0) {
           const v0 = crawlOut.visited[0];
           const cleanSample = String(v0.sample || '').replace(/\|\s*Fonte:\s*https?:\/\/\S+/gi, '').trim();
-          extracted.title = v0.title || extracted.title || extracted.host;
-          if (cleanSample.length >= 30) extracted.paragraphs = [cleanSample];
+          if (!isGarbageExtractedText(cleanSample)) {
+            extracted.title = v0.title || extracted.title || extracted.host;
+            extracted.paragraphs = [cleanSample];
+          }
         }
       }
     } catch (e) {}
   }
 
   if ((!extracted.paragraphs || extracted.paragraphs.length === 0) && (!extracted.metaDescription || extracted.metaDescription.length < 30)) {
-    return { ok: false, reply: lbl.failed, engine: 'Papaléguas Extrator PPL' };
+    const fbTitle = String((options && options.fallbackTitle) || '').trim();
+    const fbSum = String((options && options.fallbackSummary) || '').trim();
+    if (fbTitle.length >= 12 || fbSum.length >= 20) {
+      extracted.title = fbTitle || extracted.title || extracted.host;
+      extracted.metaDescription = fbSum;
+      extracted.paragraphs = fbSum ? [fbSum] : [fbTitle];
+    } else {
+      return { ok: false, reply: lbl.failed, engine: 'Papaléguas Extrator PPL' };
+    }
   }
 
   const fullTextSample = `${extracted.title} ${extracted.metaDescription} ${extracted.paragraphs.slice(0, 6).join(' ')}`;
@@ -1603,122 +2122,112 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
     4
   );
 
-  // 3) Aprendizado real salvo na memória .pplmem da Papaléguas IA
-  let learnedBlocks = 0;
-  if (niaraLearner && typeof niaraLearner.learnFromSnippets === 'function') {
-    try {
-      const toLearn = [];
-      if (leadSummary && leadSummary.length >= 25) {
-        toLearn.push({ text: `${extracted.title} — ${leadSummary} | Fonte: ${targetUrl}`, url: targetUrl, lang: pageLang, fresh24h: true });
+  // 3) Tradução nativa pela Niara quando o conteúdo da página/notícia está em outro idioma diferente do dispositivo
+  let finalTitle = extracted.title;
+  let finalLead = leadSummary;
+  let finalBullets = bullets;
+  let translatedByNiara = false;
+  if (pageLang && targetLang && pageLang !== targetLang) {
+    if (typeof sendStatus === 'function') {
+      const trStatus = {
+        pt: '🌐 Niara IA traduzindo o conteúdo para português...',
+        en: '🌐 Niara AI translating content to English...',
+        es: '🌐 Niara IA traduciendo el contenido al español...',
+        de: '🌐 Niara KI übersetzt den Inhalt ins Deutsche...',
+        fr: '🌐 Niara IA traduit le contenu en français...',
+        it: '🌐 Niara IA traduce il contenuto in italiano...'
+      };
+      try { sendStatus(trStatus[targetLang] || trStatus.en); } catch (e) {}
+    }
+    const bundleLines = [
+      `TITLE: ${extracted.title}`,
+      `SUMMARY: ${leadSummary}`,
+      ...bullets.slice(0, 3).map((b, idx) => `POINT_${idx + 1}: ${b}`)
+    ];
+    const translatedBundle = await translateTextWithNiara(bundleLines.join('\n'), targetLang, {
+      sourceLang: pageLang,
+      maxTokens: 260,
+      timeoutMs: 32000,
+      signal: options && options.signal
+    });
+    if (translatedBundle && translatedBundle.length >= 20) {
+      const tLine = translatedBundle.match(/^TITLE:\s*(.+)$/im);
+      const sLine = translatedBundle.match(/^SUMMARY:\s*([\s\S]*?)(?=\nPOINT_1:|$)/im);
+      const pLines = [];
+      for (let pi = 1; pi <= 3; pi++) {
+        const pm = translatedBundle.match(new RegExp(`^POINT_${pi}:\\s*(.+)$`, 'im'));
+        if (pm && pm[1] && pm[1].trim().length >= 10) pLines.push(pm[1].trim());
       }
-      extracted.paragraphs.slice(0, 2).forEach((p, idx) => {
-        if (p && p.length >= 40) {
-          toLearn.push({ text: `${extracted.title} [parte ${idx + 1}]: ${p.slice(0, 420)} | Fonte: ${targetUrl}`, url: targetUrl, lang: pageLang, fresh24h: true });
+      if (tLine || sLine || pLines.length > 0) {
+        if (tLine && tLine[1].trim().length >= 8) finalTitle = tLine[1].trim();
+        if (sLine && sLine[1].trim().length >= 16) finalLead = sLine[1].replace(/\s+/g, ' ').trim();
+        if (pLines.length > 0) finalBullets = pLines;
+        translatedByNiara = true;
+      } else {
+        // Modelo devolveu tradução corrida natural (sem prefixos) — traduz título e resumo sem deixar o título no idioma original
+        const cleanLines = translatedBundle.split(/\n+/).map((x) => x.replace(/^(?:TITLE|SUMMARY|POINT_\d+|T[IÍ]TULO|RESUMO)\s*:\s*/i, '').trim()).filter(Boolean);
+        if (cleanLines.length >= 2) {
+          finalTitle = cleanLines[0].slice(0, 140);
+          finalLead = cleanLines.slice(1).join(' ').trim();
+        } else {
+          const fullTranslated = cleanLines[0] || translatedBundle.trim();
+          const firstSent = fullTranslated.split(/(?<=[.!?])\s+/)[0] || fullTranslated;
+          finalTitle = firstSent.length > 120 ? (firstSent.slice(0, 117).replace(/\s+\S*$/, '') + '…') : firstSent;
+          finalLead = fullTranslated;
         }
-      });
-      if (toLearn.length > 0) {
-        // Aprendizado em segundo plano: não bloqueia a resposta nem o próximo request
-        learnedBlocks = toLearn.length;
-        const learnTitle = extracted.title.slice(0, 80);
-        const bgTimer = setTimeout(() => {
-          try { niaraLearner.learnFromSnippets(learnTitle, toLearn, 'web', { lang: pageLang, fresh24h: true }); }
-          catch (e) { swallowed(e, 'siteAgent:learnFromUrlBg'); }
-        }, 1200);
-        if (bgTimer.unref) bgTimer.unref();
+        finalBullets = [];
+        translatedByNiara = true;
       }
-    } catch (e) {
-      swallowed(e, 'siteAgent:learnFromUrl');
     }
   }
 
+  // 4) Privacidade estrita: URLs pesquisadas/abertas pelo usuário NÃO são gravadas na memória .pplmem compartilhada.
+  const langTag = translatedByNiara ? `${pageLang.toUpperCase()}→${targetLang.toUpperCase()}` : pageLang.toUpperCase();
   const lines = [
     lbl.header,
     '',
-    `📌 **${extracted.title}** *(${extracted.host || 'web'} • ${pageLang.toUpperCase()})*`,
+    `📌 **${finalTitle}** *(${extracted.host || 'web'} • ${langTag})*`,
     '',
     lbl.summaryTitle,
-    leadSummary
+    finalLead
   ];
-  if (bullets.length > 0) {
+  if (finalBullets.length > 0) {
     lines.push('', lbl.pointsTitle);
-    bullets.forEach((b) => lines.push(`• ${b}`));
+    finalBullets.forEach((b) => lines.push(`• ${b}`));
   }
   lines.push(
     '',
-    lbl.learned(Math.max(1, learnedBlocks), pageLang),
     `🔗 **${lbl.source}:** ${targetUrl}`
   );
 
   return {
     ok: true,
     reply: lines.join('\n'),
-    engine: 'Papaléguas Extrator & Resumo IA (PPL)',
-    learnedBlocks: Math.max(1, learnedBlocks),
-    title: extracted.title,
-    pageLang
+    engine: translatedByNiara ? 'Papaléguas Extrator & Tradutor Niara IA (PPL)' : 'Papaléguas Extrator & Resumo IA (PPL)',
+    learnedBlocks: 0,
+    title: finalTitle,
+    pageLang,
+    translatedTo: translatedByNiara ? targetLang : pageLang
   };
-}
-
-// Verifica se o usuário está perguntando sobre robôs, crawlers ou agentes externos que acessam o site
-function isAskingAboutSiteBots(message) {
-  const aiPpl = getPapaleguasAiRouterPpl();
-  if (aiPpl && typeof aiPpl.is_bot_intel_query === 'function') {
-    try { if (aiPpl.is_bot_intel_query(String(message || ''))) return true; } catch (e) {}
-  }
-  const q = String(message || '').toLowerCase();
-  return /(?:rob[oô]s?|bots?|crawlers?|agentes?\s+(?:externos?|visitantes?|de\s+ia)|quem\s+(?:acessou|visitou|entrou)|o\s+que\s+(?:os\s+)?(?:rob[oô]s?|bots?|agentes?)\s+(?:est[aã]o\s+)?(?:procurando|buscando|acessando|fazendo)|tr[aá]fego\s+de\s+bots?|monitor.*rob[oô])/i.test(q);
-}
-
-function buildBotIntelligenceContext(botCommander) {
-  const lines = [];
-  try {
-    if (botCommander && typeof botCommander.getStats === 'function') {
-      const st = botCommander.getStats();
-      lines.push(`Resumo de Robôs/Agentes no Papaléguas: total=${st.totalBots || 0} (IA=${st.aiBots || 0}, Buscadores=${st.searchBots || 0}, Sociais=${st.socialBots || 0}, Scrapers=${st.scraperBots || 0}, comandos executados=${st.totalCommandsExecuted || 0}).`);
-    }
-    if (botCommander && typeof botCommander.getConnectedBots === 'function') {
-      const bots = botCommander.getConnectedBots(12) || [];
-      if (bots.length > 0) {
-        lines.push('Últimos robôs/agentes ativos e o que acessaram:');
-        bots.slice(0, 10).forEach((b, i) => {
-          const name = b.botName || b.name || b.ua || 'Bot';
-          const cat = b.category || 'outro';
-          const hits = b.hits || b.requests || 1;
-          const paths = Array.isArray(b.paths) && b.paths.length > 0
-            ? b.paths.slice(-4).join(', ')
-            : (b.lastPath || b.path || '/');
-          const seen = b.lastSeen ? new Date(b.lastSeen).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) : '';
-          lines.push(`${i + 1}. ${name} [${cat}] — ${hits} acessos — procurou: ${paths}${seen ? ' (às ' + seen + ')' : ''}`);
-        });
-      } else {
-        lines.push('Nenhum robô externo registrado desde o último reset.');
-      }
-    }
-    const botMsgs = feedbacks.filter((f) => f && f.senderType === 'bot').slice(-5);
-    if (botMsgs.length > 0) {
-      lines.push('Últimas mensagens enviadas por robôs/agentes no chat:');
-      botMsgs.forEach((m) => {
-        lines.push(`- ${m.senderName || 'Bot'}: "${String(m.message || '').slice(0, 120)}"`);
-      });
-    }
-  } catch (e) {
-    swallowed(e, 'siteAgent:botIntel');
-  }
-  return lines.join('\n');
 }
 
 // Limpa eventuais restos de tags ChatML e garante término limpo se atingir maxTokens no meio de uma frase
 function finalizeCompleteAnswer(rawText) {
-  let text = String(rawText || '')
+  const text = String(rawText || '')
     .split(/<\|im_end\|>|<\|endoftext\|>|<\|im_start\|>/)[0]
     .replace(/(?:<\|im_end|_end\|>|<\|endoftext|_end\|)\s*$/i, '')
     .trim();
   if (!text) return '';
-  // Se o texto for longo e terminar abruptamente sem pontuação final (corte por maxTokens), fecha na última frase completa
-  if (text.length > 180 && !/[.!?…)"'»\]\n]$/.test(text) && !/https?:\/\/\S+$/i.test(text)) {
-    const lastEnd = Math.max(text.lastIndexOf('. '), text.lastIndexOf('.\n'), text.lastIndexOf('! '), text.lastIndexOf('!\n'), text.lastIndexOf('? '), text.lastIndexOf('?\n'));
+  if (pplReasoning && typeof pplReasoning.closeTruncatedReply === 'function') {
+    return pplReasoning.closeTruncatedReply(text, 180);
+  }
+  const balanced = ((text.match(/```/g) || []).length % 2) === 0;
+  if (text.length > 180 && !(balanced && (/[.!?…)"'»\]`\n]$/.test(text) || /https?:\/\/\S+$/i.test(text)))) {
+    const limit = balanced ? text.length : Math.max(0, text.lastIndexOf('```'));
+    const head = text.slice(0, limit);
+    const lastEnd = Math.max(head.lastIndexOf('. '), head.lastIndexOf('.\n'), head.lastIndexOf('! '), head.lastIndexOf('!\n'), head.lastIndexOf('? '), head.lastIndexOf('?\n'));
     if (lastEnd >= Math.floor(text.length * 0.55)) {
-      text = text.slice(0, lastEnd + 1).trim();
+      return text.slice(0, lastEnd + 1).trim();
     }
   }
   return text;
@@ -1784,13 +2293,12 @@ function isLiveBreakingNewsQuery(message) {
   return /\b(?:not[ií]cias?\s+(?:de\s+)?hoje|[uú]ltimas?\s+not[ií]cias?|aconteceu\s+hoje|placar\s+do\s+jogo|resultado\s+do\s+jogo|quem\s+ganhou\s+(?:hoje|ontem)|previs[aã]o\s+do\s+tempo)\b/i.test(s);
 }
 
-function hasVerifiedKnowledgeForChat(message, { ragCtx = '', webSnippets = [], botIntel = '', action = null, guidance = null } = {}) {
+function hasVerifiedKnowledgeForChat(message, { ragCtx = '', webSnippets = [], action = null, guidance = null } = {}) {
   // Modo conversacional livre: sempre permite que o modelo PPL-AI (0.5B/3B) responda ao pedido do usuário sem travas artificiais
   const st = (pplAiWorker && typeof pplAiWorker.getStatus === 'function') ? pplAiWorker.getStatus() : null;
   if (st && (st.modelLoaded || (st.fastBrain && st.fastBrain.modelLoaded))) return true;
   if (isSocialOrIdentityChat(message)) return true;
   if (action && action.label) return true;
-  if (botIntel) return true;
   if (ragCtx) return true;
   if (guidance && guidance.learnedFact) return true;
   if (Array.isArray(webSnippets) && webSnippets.length > 0) return true;
@@ -1838,37 +2346,92 @@ function pruneContextBySentence(rawText, query, maxChars = 260) {
 
 function wantsLongDetailedAnswer(message) {
   const s = String(message || '').trim();
+  if (wantsUltraShortAnswer(s)) return false;
   if (s.length > 320) return true;
-  return /\b(?:detalhad[ao]s?|complet[ao]s?|aprofundad[ao]s?|artigo|reda[cç][aã]o|hist[oó]ria|conto|poema|poesia|roteiro|carta|e-?mail|c[oó]digo|program(?:a|e|a[cç][aã]o)|script|fun[cç][aã]o|implemente|javascript|python|html|css|sql|ppl|@policy|export\s+fn|passo\s+a\s+passo|lista\s+completa|plano\s+de\s+(?:estudo|treino|neg[oó]cio)|in\s+detail|detailed|step\s+by\s+step|full\s+code)\b/i.test(s);
+  if (/\b(?:detalhad[ao]s?|complet[ao]s?|aprofundad[ao]s?|artigo|reda[cç][aã]o|hist[oó]ria|conto|poema|poesia|roteiro|carta|e-?mail|implemente|@policy|export\s+fn|passo\s+a\s+passo|lista\s+completa|plano\s+de\s+(?:estudo|treino|neg[oó]cio)|in\s+detail|detailed|step\s+by\s+step|full\s+code)\b/i.test(s)) {
+    return true;
+  }
+  const mentionsCodeOrLang = /\b(?:c[oó]digo|program(?:a|e|a[cç][aã]o)|script|fun[cç][aã]o|javascript|python|html|css|sql|ppl)\b/i.test(s);
+  if (!mentionsCodeOrLang) return false;
+  return /\b(?:escreva|crie|gere|fa[cç]a|monte|construa|desenvolva|refatore|corrija|exemplos?\s+de|uma?\s+(?:script|fun[cç][aã]o|c[oó]digo|programa)|write|create|build|generate|refactor|fix)\b/i.test(s);
 }
 
 function wantsUltraShortAnswer(message) {
   const s = String(message || '').trim();
-  return /\b(?:em\s+[1-4]\s+(?:frases?|linhas?|par[aá]grafos?)|(?:one|two|three|1|2|3)\s+(?:short\s+)?(?:sentences?|lines?)|resumo\s+curto|bem\s+curt[oa]|breve|direto\s+ao\s+ponto)\b/i.test(s);
+  return /\b(?:em\s+(?:uma|1)\s+linha|em\s+[1-4]\s+(?:frases?|linhas?|par[aá]grafos?)|em\s+poucas\s+palavras|(?:in\s+)?(?:one|1)\s+line|one-liner|in\s+(?:a\s+)?few\s+words|(?:one|two|three|1|2|3)\s+(?:short\s+)?(?:sentences?|lines?)|resumo\s+curto|bem\s+curt[oa]|breve|direto\s+ao\s+ponto)\b/i.test(s);
+}
+
+function isComparisonQuestion(message) {
+  const s = String(message || '').trim();
+  return /\b(?:diferen[cç]a\s+(?:pr[aá]tica\s+)?entre|qual\s+(?:[eé]\s+)?a\s+diferen[cç]a|compare|comparar|compara[cç][aã]o|pr[oó]s\s+e\s+contras)\b/i.test(s);
 }
 
 function resolveCpuMaxTokens(message, dec, selectedBrain) {
   const base = Number((dec && dec.maxTokens) || (selectedBrain === 'fast' ? 220 : 280));
-  if (wantsUltraShortAnswer(message)) return Math.min(base, 140);
+  const isCodeProfile = Boolean(dec && dec.profile === 'code_tech');
+  if (wantsUltraShortAnswer(message)) {
+    // Pedidos de código "em uma linha" (one-liner) precisam de folga mínima (~210 tokens) para fechar o bloco markdown
+    return isCodeProfile && selectedBrain !== 'fast' ? Math.min(Math.max(base, 210), 220) : Math.min(base, 140);
+  }
   if (wantsLongDetailedAnswer(message)) {
     return selectedBrain === 'fast' ? Math.min(base, 320) : Math.min(560, Math.max(base, 360));
   }
-  // Folga segura no 3B (240 tokens) para concluir a última frase no <|im_end|> sem cortes abruptos
-  return selectedBrain === 'fast' ? Math.min(base, 200) : Math.min(Math.max(base, 240), 260);
+  if (dec && Number(dec.evoMaxTokensCap) > 0) {
+    const evoCap = Number(dec.evoMaxTokensCap);
+    if (selectedBrain === 'fast') {
+      const fastCap = isComparisonQuestion(message) ? Math.max(evoCap, 135) : evoCap;
+      return Math.min(base, fastCap, 135);
+    }
+    // Preserva folga confortável no 1.5B/3B para respostas naturais de 2-3 frases sem estourar latência na CPU
+    const evoFloor = dec.evoArmId === 'safety_clarify' ? 96 : Math.min(evoCap, 150);
+    const extraDeep = isComparisonQuestion(message) ? 0 : 15;
+    const evoCeil = Math.max(evoFloor, Math.min(evoCap + extraDeep, 185));
+    return Math.min(Math.max(base, evoFloor), evoCeil, 185);
+  }
+  // Folga equilibrada (200-235 tokens) para concluir respostas naturais no <|im_end|>
+  return selectedBrain === 'fast' ? Math.min(base, 210) : Math.min(Math.max(base, 200), 235);
 }
 
-function selectBrainTier(message, { history = [], webSnippets = [], botIntel = '', action = null, forceWeb = false, hasAttachment = false, targetLang = 'pt', ragCtx = '' } = {}) {
+function isStrongFastBrain() {
+  try {
+    const st = (pplAiWorker && typeof pplAiWorker.getStatus === 'function') ? pplAiWorker.getStatus() : null;
+    const fInfo = (st && st.fastBrain && st.fastBrain.info) || {};
+    const nm = String(fInfo.name || '').toLowerCase();
+    return /(?:1\.5b|1_5b|3b|7b)/.test(nm) || Number(fInfo.dim) >= 1536;
+  } catch (e) {
+    return false;
+  }
+}
+
+function selectBrainTier(message, { history = [], webSnippets = [], action = null, forceWeb = false, hasAttachment = false, targetLang = 'pt', ragCtx = '' } = {}) {
   if (!pplAiWorker || typeof pplAiWorker.hasFastBrain !== 'function' || !pplAiWorker.hasFastBrain()) {
     return 'deep';
   }
   const s = String(message || '').trim();
+
+  // Dual-Brain 1.5B (rápido, fluente em PT-BR) + 3B (profundo): 3B só quando a complexidade realmente exige
+  if (isStrongFastBrain()) {
+    if (hasAttachment) return 'deep';
+    // Tradução pura sem código é 2x mais rápida no 1.5B com ótima fluência
+    const isPureTranslation = /\b(?:traduza|traduzir|translate|traduce|übersetze|traduis|traduci)\b/i.test(s) && s.length <= 280;
+    const isCodeOrSec = /(?:c\+\+|\b(?:c[oó]digo|program(?:a|e|ar|a[cç][aã]o)|script|fun[cç][aã]o|javascript|typescript|python|rust|java|golang|php|ruby|kotlin|swift|dart|flutter|react|node\.?js|html|css|sql|regex|bash|git|commit|branch|merge|rebase|pull\s+request|docker|kubernetes|terminal|shell|ssh|nginx|tcp|udp|https|tls|ssl|systemd|kernel|chmod|chown|iptables|firewall|ppl|@policy|export\s+fn|compil|debug|bug|erro\s+no|stack\s*trace|arquitetura|algoritmo|vulnerabilidade|cve|owasp|exploit)\b)/i.test(s);
+    if (isCodeOrSec) return 'deep';
+    if (isPureTranslation) return 'fast';
+    if (wantsUltraShortAnswer(s) && s.length <= 180) {
+      return 'fast';
+    }
+    const needsDeep = /\b(?:criptografia|ciberseguran[cç]a|seguran[cç]a\s+(?:cibern|digital|da\s+informa)|pentest|redes?\s+neura|transformer|llm|machine\s+learning|aprendizado\s+de\s+m[aá]quina|analis[ea]|an[aá]lise|detalhad[ao]|passo\s+a\s+passo|passos\s+b[aá]sicos|explique\s+(?:em\s+detalhes|profundamente)|reda[cç][aã]o|artigo|resumo\s+completo|write|essay|detailed|step\s+by\s+step)\b/i.test(s);
+    if (needsDeep || (isComparisonQuestion(s) && s.length > 180) || s.length > 260) return 'deep';
+    return 'fast';
+  }
+
   const isPt = String(targetLang || 'pt').startsWith('pt');
   const deepBusy = typeof pplAiWorker.isDeepGenerating === 'function'
     ? pplAiWorker.isDeepGenerating()
     : false;
   // Nunca rebaixa perguntas em PT-BR para o 0.5B só porque o 3B está ocupado (evita alucinações/portunhol)
   if (deepBusy && !hasAttachment && !isPt) return 'fast';
-  if (hasAttachment || botIntel) return 'deep';
+  if (hasAttachment) return 'deep';
   // Conversas com histórico precisam do 3B para manter contexto e coerência
   if (Array.isArray(history) && history.length > 0) return 'deep';
   if (isSocialOrIdentityChat(s)) return 'fast';
@@ -1893,10 +2456,12 @@ function selectBrainTier(message, { history = [], webSnippets = [], botIntel = '
 function formatBrainEngineLabel(brainUsed, profileName) {
   const st = (pplAiWorker && typeof pplAiWorker.getStatus === 'function') ? pplAiWorker.getStatus() : null;
   if (brainUsed === 'fast') {
-    const fq = (st && st.fastBrain && st.fastBrain.info && st.fastBrain.info.quant) || 'Q8_0';
+    const fInfo = (st && st.fastBrain && st.fastBrain.info) || {};
+    const fq = fInfo.quant || 'Q8_0';
+    const fSize = /1\.5b/i.test(String(fInfo.name || '')) ? '1.5B' : '0.5B';
     return profileName
-      ? `Papaléguas PPL-AI Rápida (0.5B ${fq} • ${profileName})`
-      : `Papaléguas PPL-AI Rápida (0.5B ${fq})`;
+      ? `Papaléguas PPL-AI Rápida (${fSize} ${fq} • ${profileName})`
+      : `Papaléguas PPL-AI Rápida (${fSize} ${fq})`;
   }
   const dq = (st && st.info && st.info.quant) || 'Q8_4';
   const dDim = Number(st && st.info && st.info.dim) || 0;
@@ -1908,16 +2473,45 @@ function formatBrainEngineLabel(brainUsed, profileName) {
 
 // Decodificação adaptativa por intenção usando o controlador de parâmetros inteligentes (ai-smart-params.js)
 function pickChatDecodingParams(message, { hasFactualContext = false, hasAction = false } = {}) {
-  if (aiSmartParams && typeof aiSmartParams.resolveParamsForMessage === 'function') {
-    return aiSmartParams.resolveParamsForMessage(message, { hasFactualContext, hasAction });
+  const base = (aiSmartParams && typeof aiSmartParams.resolveParamsForMessage === 'function')
+    ? aiSmartParams.resolveParamsForMessage(message, { hasFactualContext, hasAction })
+    : (hasAction
+      ? { profile: 'factual_rag', maxTokens: 360, temperature: 0.28, topP: 0.82, minP: 0.08, topK: 32, repeatPenalty: 1.12, freqPenalty: 0.12, presencePenalty: 0.04, historyTurns: 10 }
+      : (hasFactualContext
+        ? { profile: 'factual_rag', maxTokens: 600, temperature: 0.16, topP: 0.80, minP: 0.08, topK: 28, repeatPenalty: 1.12, freqPenalty: 0.12, presencePenalty: 0.04, historyTurns: 10 }
+        : { profile: 'chat_casual', maxTokens: 450, temperature: 0.38, topP: 0.85, minP: 0.07, topK: 38, repeatPenalty: 1.16, freqPenalty: 0.16, presencePenalty: 0.08, historyTurns: 12 }));
+  if (pplEvo && typeof pplEvo.classifyEvoIntent === 'function' && typeof pplEvo.selectStrategy === 'function' && !hasAction) {
+    try {
+      const evoIntent = pplEvo.classifyEvoIntent(message);
+      const evoStrat = pplEvo.selectStrategy(evoIntent);
+      if (evoStrat && Number(evoStrat.maxTokensCap) > 0) {
+        return Object.assign({}, base, {
+          evoMaxTokensCap: Number(evoStrat.maxTokensCap),
+          evoGuidance: String(evoStrat.guidancePt || '').trim(),
+          evoIntent,
+          evoArmId: evoStrat.armId
+        });
+      }
+    } catch (e) {}
   }
-  if (hasAction) {
-    return { profile: 'factual_rag', maxTokens: 360, temperature: 0.28, topP: 0.82, minP: 0.08, topK: 32, repeatPenalty: 1.12, freqPenalty: 0.12, presencePenalty: 0.04, historyTurns: 10 };
+  return base;
+}
+
+function getEvoRecallOptions(message, defaultLimit = 4, defaultMinRatio = null, defaultMaxOut = 3) {
+  if (pplEvo && typeof pplEvo.classifyEvoIntent === 'function' && typeof pplEvo.selectStrategy === 'function') {
+    try {
+      const strat = pplEvo.selectStrategy(pplEvo.classifyEvoIntent(message));
+      if (strat) {
+        if (Number(strat.ragTopK) === 0) return null;
+        return {
+          limit: Math.max(defaultLimit, Number(strat.ragTopK) || defaultLimit),
+          minRatio: Number.isFinite(Number(strat.minScore)) ? Number(strat.minScore) : defaultMinRatio,
+          maxOut: Math.max(1, Math.min(defaultMaxOut, Number(strat.ragTopK) || defaultMaxOut))
+        };
+      }
+    } catch (e) {}
   }
-  if (hasFactualContext) {
-    return { profile: 'factual_rag', maxTokens: 600, temperature: 0.16, topP: 0.80, minP: 0.08, topK: 28, repeatPenalty: 1.12, freqPenalty: 0.12, presencePenalty: 0.04, historyTurns: 10 };
-  }
-  return { profile: 'chat_casual', maxTokens: 450, temperature: 0.38, topP: 0.85, minP: 0.07, topK: 38, repeatPenalty: 1.16, freqPenalty: 0.16, presencePenalty: 0.08, historyTurns: 12 };
+  return { limit: defaultLimit, minRatio: defaultMinRatio, maxOut: defaultMaxOut };
 }
 
 /**
@@ -1967,6 +2561,10 @@ async function polishGeneratedReply(message, rawOut, { clientLocale = { lang: 'p
   if (['pt', 'en', 'es', 'de', 'fr', 'it'].includes(targetLang)) {
     finalReply = finalReply
       .replace(/[\u4E00-\u9FFF\u3400-\u4DBF\u3000-\u303F]+/g, '')
+      // Auto-verificação leve de artefatos de comandos técnicos (Git/CLI) gerados por quantização Q4_0
+      .replace(/\bgit\s+reset\s+--\s+soft\b/gi, 'git reset --soft')
+      .replace(/\bgit\s+reset\s+--\s+hard\b/gi, 'git reset --hard')
+      .replace(/\bHEAD~(?=[.,;\s`"']|$)/g, 'HEAD~1')
       .replace(/[ \t]+([.,;!?])/g, '$1')
       .replace(/[ \t]{2,}/g, ' ')
       .trim();
@@ -1978,15 +2576,7 @@ async function polishGeneratedReply(message, rawOut, { clientLocale = { lang: 'p
       .filter(Boolean)
   )).slice(0, 4);
   if (links.length > 0 && !finalReply.includes('http')) {
-    const sourceTitleMap = {
-      pt: 'Fontes',
-      en: 'Sources',
-      es: 'Fuentes',
-      de: 'Quellen',
-      fr: 'Sources',
-      it: 'Fonti'
-    };
-    const sourceTitle = sourceTitleMap[targetLang] || 'Sources';
+    const sourceTitle = SOURCE_TITLE_BY_LANG[targetLang] || 'Sources';
     const linksBlock = `\n\n🔗 **${sourceTitle}:**\n` + links.map((u) => `• ${u}`).join('\n');
     finalReply += linksBlock;
     if (typeof emitLinksChunk === 'function') emitLinksChunk(linksBlock);
@@ -2007,11 +2597,10 @@ function resolveFastChatReply(message, {
   skipCache = false,
   forceWeb = false,
   detectedAction = null,
-  botIntel = '',
   history = [],
   isAskingTodayNewsMulti = false
 } = {}) {
-  if (!message || detectedAction || botIntel) return null;
+  if (!message || detectedAction) return null;
   const lang = String((clientLocale && clientLocale.lang) || 'pt').toLowerCase().slice(0, 2) || 'pt';
   const hl = (clientLocale && clientLocale.hl) || (lang === 'pt' ? 'pt-BR' : 'en-US');
 
@@ -2031,7 +2620,7 @@ function resolveFastChatReply(message, {
       return { reply: String(guidance.learnedFact).trim(), aiEngine: 'Papaléguas Memória Verificada (<1ms • 0% CPU)' };
     }
     if (!shouldUseLiveWebSearch(message)) {
-      const cacheKey = lang === 'pt' ? message : `${lang}:${message}`;
+      const cacheKey = buildQaCacheKey(message, lang);
       const cachedAns = lookupQaCache(cacheKey, lang);
       if (cachedAns) {
         return { reply: cachedAns, aiEngine: `Papaléguas PPL-QCache (${hl} • <10ms)` };
@@ -2045,17 +2634,21 @@ function resolveFastChatReply(message, {
 }
 
 // Monta prompt ChatML completo mantendo o bloco system nativo no idioma do país do dispositivo conectado
-function buildNiaraChatMLPrompt(message, history, { ragCtx = '', webSnippets = [], botIntel = '', action = null, clientLocale = null, historyTurns = 4, brainTier = 'deep', conciseHint = false } = {}) {
+function buildNiaraChatMLPrompt(message, history, { ragCtx = '', webSnippets = [], action = null, clientLocale = null, historyTurns = 4, brainTier = 'deep', conciseHint = false, evoGuidance = '', intentProfile = '', customSystemPrompt = '' } = {}) {
   const targetLang = String((clientLocale && clientLocale.lang) || 'pt').toLowerCase().slice(0, 2);
-  const sysText = PPL_NIARA_SYSTEM_BY_LANG[targetLang] || PPL_NIARA_SYSTEM_BY_LANG.en;
+  const cleanCustomSys = String(customSystemPrompt || '').trim().slice(0, 1800);
+  const sysText = cleanCustomSys
+    ? `${cleanCustomSys}\n\nInstruções operacionais: responda em português do Brasil de forma natural, educada, clara e objetiva, seguindo fielmente as informações e regras acima.`
+    : (PPL_NIARA_SYSTEM_BY_LANG[targetLang] || PPL_NIARA_SYSTEM_BY_LANG.en);
   const nowStr = new Date().toLocaleDateString((clientLocale && clientLocale.hl) || (targetLang === 'pt' ? 'pt-BR' : 'en-US'), { dateStyle: 'short' });
   let prompt = `<|im_start|>system\n${sysText}<|im_end|>\n`;
   const cleanUserMsg = String(message || '').trim().slice(0, 2400);
   const hasHistory = Array.isArray(history) && history.length > 0;
-  // Transferência 3B -> 0.5B: injeta few-shot curado APENAS no cérebro 0.5B fast (ou quando pedir código PPL);
-  // no 3B deep pula esses ~130 tokens para acertar 100% no snapshot KV-cache do system prompt (<0.5ms)!
-  const wantsPpl = /\b(ppl|@policy|export\s+fn|papaleguas-lang|pplmem|pplmodel)\b/i.test(cleanUserMsg);
-  if ((brainTier === 'fast' || wantsPpl) && targetLang === 'pt' && pplFewShotRag && typeof pplFewShotRag.retrieveFewShot === 'function' && !botIntel && !action && !hasHistory && cleanUserMsg.length >= 16) {
+  // Transferência 3B -> 0.5B + Memória Episódica (👍 em RAM) / Few-Shot Técnico Curado (sem treinar peso):
+  // Injeta no máximo 1 micro-exemplo compacto para alinhar formato e precisão de comandos/segurança.
+  const wantsPpl = !cleanCustomSys && /\b(ppl|@policy|export\s+fn|papaleguas-lang|pplmem|pplmodel)\b/i.test(cleanUserMsg);
+  let injectedDemo = false;
+  if (!cleanCustomSys && (wantsPpl || (brainTier === 'fast' && !isStrongFastBrain())) && targetLang === 'pt' && pplFewShotRag && typeof pplFewShotRag.retrieveFewShot === 'function' && !action && !hasHistory && cleanUserMsg.length >= 16) {
     try {
       const demos = pplFewShotRag.retrieveFewShot(cleanUserMsg, {
         topK: 1,
@@ -2066,6 +2659,17 @@ function buildNiaraChatMLPrompt(message, history, { ragCtx = '', webSnippets = [
       for (const demo of demos) {
         if (!demo || !demo.user || !demo.assistant) continue;
         prompt += `<|im_start|>user\n${demo.user}<|im_end|>\n<|im_start|>assistant\n${demo.assistant}<|im_end|>\n`;
+        injectedDemo = true;
+      }
+    } catch (e) {}
+  }
+  if (!injectedDemo && !cleanCustomSys && targetLang === 'pt' && !action && !hasHistory && cleanUserMsg.length >= 16 && pplEvo && typeof pplEvo.findBestEpisode === 'function') {
+    try {
+      const epIntent = typeof pplEvo.classifyEvoIntent === 'function' ? pplEvo.classifyEvoIntent(cleanUserMsg) : 'general';
+      const ep = pplEvo.findBestEpisode(epIntent, cleanUserMsg);
+      const allowEpisode = ep && ep.user && ep.assistant && (ep.source === 'ram_episode' || (brainTier === 'fast' && !isStrongFastBrain()));
+      if (allowEpisode) {
+        prompt += `<|im_start|>user\n${ep.user}<|im_end|>\n<|im_start|>assistant\n${ep.assistant}<|im_end|>\n`;
       }
     } catch (e) {}
   }
@@ -2094,9 +2698,17 @@ function buildNiaraChatMLPrompt(message, history, { ragCtx = '', webSnippets = [
       prompt += `<|im_start|>${role}\n${content}<|im_end|>\n`;
     }
   }
+  const isComparison = isComparisonQuestion(cleanUserMsg);
+  const ptConciseGuide = (intentProfile === 'code_tech' && wantsUltraShortAnswer(cleanUserMsg))
+    ? '\n[Responda em português do Brasil de forma objetiva: mostre primeiro o código funcional e idiomático em bloco markdown e explique em 1 frase curta, sem inventar APIs ou operadores]'
+    : (isComparison
+      ? '\n[Responda em português do Brasil em 2 frases curtas e completas, sem siglas por extenso: explique a função técnica de cada item e contraste diretamente a diferença prática entre eles, sem repetir a pergunta]'
+      : (evoGuidance
+        ? `\n[${evoGuidance}]`
+        : '\n[Responda direto em 2 a 3 frases objetivas, sem repetir a pergunta]'));
   const langNoteMap = conciseHint
     ? {
-        pt: '\n[Responda em português do Brasil de forma objetiva, precisa e completa em 2 a 4 frases diretas (ou até 3 tópicos curtos), sem inventar termos]',
+        pt: ptConciseGuide,
         en: '\n[Answer strictly in English, objectively and completely in 2 to 4 short clear sentences or bullets]',
         es: '\n[Responde estrictamente en español de forma objetiva y completa en 2 a 4 frases cortas]',
         de: '\n[Antworte ausschließlich auf Deutsch, objektiv und vollständig in 2 bis 4 kurzen Sätzen]',
@@ -2158,10 +2770,10 @@ function buildNiaraChatMLPrompt(message, history, { ragCtx = '', webSnippets = [
     fr: 'Réponds uniquement en français. ',
     it: 'Rispondi solo in italiano. '
   };
-  const langPrefix = langPrefixMap[targetLang] || 'Answer in English only. ';
-  if (botIntel) {
-    prompt += `<|im_start|>user\n${langPrefix}Telemetria em tempo real dos robôs e agentes que acessaram o Papaléguas:\n${botIntel}\n\nCom base nesses dados reais acima, explique de forma clara quais robôs/agentes acessaram o site e o que eles estão procurando: ${cleanUserMsg}${langNote}<|im_end|>\n<|im_start|>assistant\n`;
-  } else if (Array.isArray(webSnippets) && webSnippets.length > 0) {
+  const langPrefix = Object.prototype.hasOwnProperty.call(langPrefixMap, targetLang)
+    ? langPrefixMap[targetLang]
+    : 'Answer in English only. ';
+  if (Array.isArray(webSnippets) && webSnippets.length > 0) {
     const cleanList = targetLang === 'pt'
       ? webSnippets.filter((s) => {
           const txt = typeof s === 'string' ? s : (s && s.text ? s.text : '');
@@ -2170,9 +2782,11 @@ function buildNiaraChatMLPrompt(message, history, { ragCtx = '', webSnippets = [
         })
       : webSnippets;
     const usedList = cleanList.length > 0 ? cleanList : webSnippets;
-    const newsBlock = usedList.slice(0, 2).map((s, i) => {
+    const maxSnip = conciseHint ? 1 : 2;
+    const maxSnipChars = conciseHint ? 220 : 260;
+    const newsBlock = usedList.slice(0, maxSnip).map((s, i) => {
       const raw = (typeof s === 'string' ? s : (s.text || ''));
-      const txt = pruneContextBySentence(raw, cleanUserMsg, 260);
+      const txt = pruneContextBySentence(raw, cleanUserMsg, maxSnipChars);
       return `${i + 1}. ${txt}`;
     }).filter((l) => l.length > 4).join('\n');
     prompt += `<|im_start|>user\n${langPrefix}${lbl.facts} (${nowStr}):\n${newsBlock}${extraCtx}${reasoningNote}${langNote}\n\n${cleanUserMsg}<|im_end|>\n<|im_start|>assistant\n`;
@@ -2230,7 +2844,16 @@ function qaSemanticKey(s) {
 
 // Cache semântico quântico (7-qubit H⊗7 em C11 + pré-aquecimento da memória aprendida + fallback léxico: < 10ms e 0% CPU LLM!)
 let qaCache = [];
+const invalidatedQaKeys = new Set();
 let quantumCacheWarmedAt = 0;
+
+function buildQaCacheKey(question, lang = 'pt') {
+  const q = String(question || '').trim();
+  const l = String(lang || 'pt').toLowerCase().slice(0, 2);
+  if (!q) return '';
+  if (/^[a-z]{2}:/i.test(q)) return q;
+  return (!l || l === 'pt') ? q : `${l}:${q}`;
+}
 try {
   if (fs.existsSync(QA_CACHE_FILE)) {
     const parsed = JSON.parse(fs.readFileSync(QA_CACHE_FILE, 'utf8'));
@@ -2483,8 +3106,14 @@ function resolveMessageLocale(req, body, message) {
     return Object.assign({}, base, { lang: forced, hl: hlMap[forced] || forced, gl: glMap[forced] || base.gl });
   }
 
-  // 2) Se o usuário escreveu explicitamente em outro idioma com confiança estrita, responde no idioma da mensagem!
-  if (msg.length >= 16 && niaraI18n && typeof niaraI18n.detectTextLanguage === 'function') {
+  // 2) Se o usuário está pedindo resumo/tradução de URL ou texto estrangeiro sem especificar outro idioma alvo,
+  //    mantém SEMPRE o idioma do dispositivo (base.lang) para traduzir para quem está acessando!
+  const isUrlOrTranslateForDevice = Boolean(body && body.extractUrlMode)
+    || /https?:\/\//i.test(msg)
+    || /\b(?:traduza|traduzir|traduz|translate|traduce|übersetze|traduis|traduci)\b/i.test(msg);
+
+  // 3) Apenas para perguntas livres (sem URL nem pedido de tradução) escritas com confiança estrita em outro idioma
+  if (!isUrlOrTranslateForDevice && msg.length >= 16 && niaraI18n && typeof niaraI18n.detectTextLanguage === 'function') {
     const detected = niaraI18n.detectTextLanguage(msg, '', { strict: true });
     if (detected && detected !== base.lang) {
       return Object.assign({}, base, {
@@ -2531,6 +3160,51 @@ function isEnglishUnclearRefusal(text) {
     || /(?:your\s+message\s+is\s+not\s+clear|could\s+you\s+please\s+(?:provide\s+more\s+details|clarify|rephrase))/i.test(s);
 }
 
+const TRANSLATE_INSTRUCTION_BY_LANG = {
+  pt: 'Traduza integralmente o texto abaixo para português do Brasil natural e fluente, mantendo todos os fatos, nomes próprios e a estrutura (incluindo marcadores como TITLE:/SUMMARY:/POINT_1: se existirem). Responda APENAS com a tradução em português:',
+  en: 'Translate the text below completely into natural, fluent English, preserving all facts, proper names, and structure (including markers like TITLE:/SUMMARY:/POINT_1: if present). Output ONLY the English translation:',
+  es: 'Traduce íntegramente el texto siguiente al español natural y fluido, conservando todos los hechos, nombres propios y la estructura (incluyendo marcadores como TITLE:/SUMMARY:/POINT_1: si existen). Responde SOLO con la traducción al español:',
+  de: 'Übersetze den folgenden Text vollständig in natürliches, flüssiges Deutsch und behalte alle Fakten, Eigennamen und die Struktur bei (einschließlich Markierungen wie TITLE:/SUMMARY:/POINT_1: falls vorhanden). Antworte NUR mit der deutschen Übersetzung:',
+  fr: 'Traduis intégralement le texte ci-dessous en français naturel et fluide en conservant tous les faits, noms propres et la structure (y compris les balises TITLE:/SUMMARY:/POINT_1: si présentes). Réponds UNIQUEMENT avec la traduction en français :',
+  it: 'Traduci integralmente il testo seguente in italiano naturale e scorrevole, mantenendo tutti i fatti, i nomi propri e la struttura (inclusi marcatori come TITLE:/SUMMARY:/POINT_1: se presenti). Rispondi SOLO con la traduzione in italiano:'
+};
+
+async function translateTextWithNiara(rawText, targetLang, { sourceLang = '', maxTokens = 260, timeoutMs = 32000, signal = undefined } = {}) {
+  const text = String(rawText || '').trim();
+  const lang = String(targetLang || 'pt').toLowerCase().slice(0, 2);
+  const srcLang = String(sourceLang || '').toLowerCase().slice(0, 2);
+  if (!text || !['pt', 'en', 'es', 'de', 'fr', 'it'].includes(lang)) return '';
+  try {
+    const runner = pplAiWorker && (typeof pplAiWorker.streamPrompt === 'function' ? pplAiWorker.streamPrompt : pplAiWorker.generateRawPrompt);
+    if (!runner) return '';
+    const sysText = PPL_NIARA_SYSTEM_BY_LANG[lang] || PPL_NIARA_SYSTEM_BY_LANG.en;
+    const instr = TRANSLATE_INSTRUCTION_BY_LANG[lang] || TRANSLATE_INSTRUCTION_BY_LANG.en;
+    const prompt = `<|im_start|>system\n${sysText}<|im_end|>\n<|im_start|>user\n${instr}\n\n${text.slice(0, 1200)}<|im_end|>\n<|im_start|>assistant\n`;
+    const brain = (typeof pplAiWorker.hasFastBrain === 'function' && pplAiWorker.hasFastBrain() && isStrongFastBrain()) ? 'fast' : 'deep';
+    const res = await runner(prompt, {
+      brain,
+      maxTokens: Math.min(340, Math.max(120, Number(maxTokens) || 260)),
+      temperature: 0.15,
+      topP: 0.85,
+      repeatPenalty: 1.08,
+      timeoutMs: Number(timeoutMs) || 32000,
+      signal
+    });
+    const candidate = finalizeCompleteAnswer((res && res.text) || '');
+    if (!candidate || candidate.length < 10 || isEnglishUnclearRefusal(candidate)) return '';
+    // Rejeita apenas se o modelo devolveu no idioma de origem sem traduzir (evita falsos descartes entre línguas latinas ES/PT/IT)
+    if (niaraI18n && typeof niaraI18n.detectTextLanguage === 'function') {
+      const checkSample = candidate.replace(/https?:\/\/\S+/gi, ' ').replace(/^(?:TITLE|SUMMARY|POINT_\d+):/gim, '').trim();
+      const checkLang = niaraI18n.detectTextLanguage(checkSample, '', { strict: true });
+      if (srcLang && srcLang !== lang && checkLang === srcLang) return '';
+      if (!srcLang && checkLang && checkLang !== lang && !(['pt', 'es', 'it'].includes(lang) && ['pt', 'es', 'it'].includes(checkLang))) return '';
+    }
+    return candidate;
+  } catch (e) {
+    return '';
+  }
+}
+
 async function ensureReplyMatchesLocale(rawReply, clientLocale, { message = '' } = {}) {
   const text = String(rawReply || '').trim();
   if (!text) return text;
@@ -2542,38 +3216,19 @@ async function ensureReplyMatchesLocale(rawReply, clientLocale, { message = '' }
     return LOCALIZED_UNCLEAR_REPLY[targetLang] || LOCALIZED_UNCLEAR_REPLY.pt;
   }
 
-  // 2) Verifica com confiança estrita se a resposta vazou para outro idioma (ex.: inglês no Brasil/Espanha/Alemanha)
+  // 2) Verifica se a resposta vazou para outro idioma (ex.: inglês no Brasil/Espanha/Alemanha)
   if (!niaraI18n || typeof niaraI18n.detectTextLanguage !== 'function') return text;
   const sample = text.replace(/https?:\/\/\S+/gi, ' ').replace(/```[\s\S]*?```/g, ' ').trim();
   if (sample.length < 36) return text;
   const strictDetected = niaraI18n.detectTextLanguage(sample, '', { strict: true });
   if (!strictDetected || strictDetected === targetLang) return text;
 
-  // 3) Tenta 1 reescrita rápida no idioma do país conectado usando o cérebro rápido/disponível
-  try {
-    const runner = pplAiWorker && (typeof pplAiWorker.streamPrompt === 'function' ? pplAiWorker.streamPrompt : pplAiWorker.generateRawPrompt);
-    if (runner) {
-      const langName = TARGET_LANG_FULL_NAME[targetLang] || 'Portuguese (Brazil)';
-      const sysText = PPL_NIARA_SYSTEM_BY_LANG[targetLang] || PPL_NIARA_FIXED_SYSTEM;
-      const rewritePrompt = `<|im_start|>system\n${sysText}<|im_end|>\n<|im_start|>user\nRewrite the following answer naturally and strictly in ${langName}. Output ONLY the translated/rewritten answer, nothing else:\n\n${text.slice(0, 700)}<|im_end|>\n<|im_start|>assistant\n`;
-      const retryBrain = (typeof pplAiWorker.hasFastBrain === 'function' && pplAiWorker.hasFastBrain()) ? 'fast' : 'deep';
-      const retryRes = await runner(rewritePrompt, {
-        brain: retryBrain,
-        maxTokens: Math.min(320, Math.max(120, Math.ceil(text.length / 2))),
-        temperature: 0.2,
-        topP: 0.85,
-        repeatPenalty: 1.12,
-        timeoutMs: 18000
-      });
-      const candidate = finalizeCompleteAnswer((retryRes && retryRes.text) || '');
-      if (candidate && candidate.length >= 12 && !isEnglishUnclearRefusal(candidate)) {
-        const checkLang = niaraI18n.detectTextLanguage(candidate.replace(/https?:\/\/\S+/gi, ' '), '', { strict: true });
-        if (!checkLang || checkLang === targetLang) {
-          return candidate;
-        }
-      }
-    }
-  } catch (e) {}
+  // 3) Traduz usando prompt nativo no idioma de destino do dispositivo
+  const translated = await translateTextWithNiara(text.slice(0, 900), targetLang, {
+    maxTokens: Math.min(340, Math.max(140, Math.ceil(text.length / 2))),
+    timeoutMs: 30000
+  });
+  if (translated) return translated;
 
   return (targetLang !== 'en' && isEnglishUnclearRefusal(text))
     ? (LOCALIZED_UNCLEAR_REPLY[targetLang] || LOCALIZED_UNCLEAR_REPLY.pt)
@@ -2590,7 +3245,7 @@ function lookupQaCache(question, expectedLang = '', options = null) {
   const qKey = qaSemanticKey(question);
   if (qToks.length < 2 || qKey.length < 10) return null;
   const minTs = Number((options && options.minTs) || 0);
-  if (minTs <= 0) {
+  if (minTs <= 0 && !invalidatedQaKeys.has(qKey)) {
     const qMod = getQuantumPplMod();
     if (qMod) {
       ensureQuantumCacheWarmed(false);
@@ -2740,39 +3395,93 @@ async function handleSiteAgentRate(req, res, body = {}) {
     res.end(JSON.stringify({ ok: false, error: 'invalid_rating_payload' }));
     return;
   }
-  const cacheKey = lang.startsWith('en') ? `en:${question}` : question;
+  const cacheLang = String(lang || 'pt').toLowerCase().slice(0, 2) || 'pt';
+  const cacheKey = buildQaCacheKey(question, cacheLang);
   const ratedProfile = (aiSmartParams && typeof aiSmartParams.classifyIntentProfile === 'function')
     ? aiSmartParams.classifyIntentProfile(question, {})
     : 'chat_casual';
+  const evoRatedIntent = (pplEvo && typeof pplEvo.classifyEvoIntent === 'function')
+    ? pplEvo.classifyEvoIntent(question)
+    : 'general';
+  const evoArmId = String((body && body.evoArmId) || '');
   if (rating === 'up') {
     refineStats.ratedUp += 1;
-    saveQaCacheEntry(cacheKey, answer, { refinedBy3B: true, lang: lang.startsWith('en') ? 'en' : 'pt' });
+    // Privacidade estrita: avalia apenas parâmetros numéricos (zero gravação da pergunta/resposta do usuário)
     if (aiSmartParams && typeof aiSmartParams.recordOutcome === 'function') {
       aiSmartParams.recordOutcome({ profile: ratedProfile, userRating: 'up' });
     }
-    if (pplReasoning && typeof pplReasoning.verifyAndPolishAnswer === 'function') {
-      try {
-        pplReasoning.verifyAndPolishAnswer(question, answer, [], { category: 'user_upvoted', collectForLora: true });
-      } catch (e) {}
+    if (pplEvo && typeof pplEvo.recordFeedback === 'function') {
+      try { pplEvo.recordFeedback({ intent: evoRatedIntent, armId: evoArmId, reward: 1 }); } catch (e) {}
     }
-    if (niaraLearner && typeof niaraLearner.reinforceMemory === 'function') {
-      try { niaraLearner.reinforceMemory(question, answer, 0.35); } catch (e) {}
+    if (pplEvo && typeof pplEvo.recordApprovedEpisode === 'function') {
+      try { pplEvo.recordApprovedEpisode(evoRatedIntent, question, answer); } catch (e) {}
     }
     res.writeHead(200);
-    res.end(JSON.stringify({ ok: true, rating: 'up', message: 'Obrigado! Resposta reforçada na memória da IA.' }));
+    res.end(JSON.stringify({ ok: true, rating: 'up', message: 'Obrigado! Avaliação registrada sem gravar sua conversa.' }));
     return;
   }
-  // rating === 'down': coloca com prioridade máxima na fila do cérebro 3B e calibra parâmetros!
+  // rating === 'down': invalida eventual entrada de cache e calibra parâmetros numéricos sem gravar texto do usuário
   refineStats.ratedDown += 1;
+  const invalidated = invalidateQaCacheEntry(cacheKey);
   if (aiSmartParams && typeof aiSmartParams.recordOutcome === 'function') {
     aiSmartParams.recordOutcome({ profile: ratedProfile, userRating: 'down' });
   }
-  if (niaraLearner && typeof niaraLearner.reinforceMemory === 'function') {
-    try { niaraLearner.reinforceMemory(question, answer, -0.45); } catch (e) {}
+  if (pplEvo && typeof pplEvo.recordFeedback === 'function') {
+    try { pplEvo.recordFeedback({ intent: evoRatedIntent, armId: evoArmId, reward: 0 }); } catch (e) {}
   }
-  enqueueAnswerRefinement(cacheKey, question, answer, lang.startsWith('en') ? 'en' : 'pt', true);
   res.writeHead(200);
-  res.end(JSON.stringify({ ok: true, rating: 'down', queued: true, message: 'Enviado ao cérebro 3B para revisão e melhoria automática!' }));
+  res.end(JSON.stringify({ ok: true, rating: 'down', queued: false, invalidated, message: 'Avaliação registrada para calibrar o motor sem gravar sua conversa.' }));
+}
+
+function scheduleQaCacheSave() {
+  // Privacidade estrita: Q&As do usuário permanecem apenas em RAM (nunca persistidos em disco por padrão).
+  if (process.env.PAPALEGUAS_SAVE_QA_CACHE !== '1') return;
+  if (qaCacheSaveTimer) return;
+  qaCacheSaveTimer = setTimeout(async () => {
+    qaCacheSaveTimer = null;
+    try {
+      await fs.promises.mkdir(DATA_DIR, { recursive: true });
+      await fs.promises.writeFile(QA_CACHE_FILE + '.tmp', JSON.stringify(qaCache), 'utf8');
+      await fs.promises.rename(QA_CACHE_FILE + '.tmp', QA_CACHE_FILE);
+    } catch (e) {}
+  }, 1500);
+  if (qaCacheSaveTimer.unref) qaCacheSaveTimer.unref();
+}
+
+function invalidateQaCacheEntry(questionOrKey) {
+  const qToks = Array.from(new Set(qaNormalizeTokens(questionOrKey)));
+  const qKey = qaSemanticKey(questionOrKey);
+  if (!qKey) return false;
+  if (invalidatedQaKeys.size >= MAX_QA_CACHE) {
+    const oldest = invalidatedQaKeys.values().next().value;
+    if (oldest) invalidatedQaKeys.delete(oldest);
+  }
+  invalidatedQaKeys.add(qKey);
+
+  const normKey = qToks.length ? qToks.slice().sort().join(' ') : qKey;
+  const qSet = new Set(qToks);
+  const langMatch = String(questionOrKey || '').match(/^([a-z]{2}):/i);
+  const targetPrefix = langMatch ? langMatch[1].toLowerCase() : '';
+  const beforeLen = qaCache.length;
+
+  qaCache = qaCache.filter((item) => {
+    if (!item) return false;
+    const itemLangM = String(item.q || '').match(/^([a-z]{2}):/i);
+    const itemPrefix = itemLangM ? itemLangM[1].toLowerCase() : '';
+    if (targetPrefix !== itemPrefix) return true;
+    if (item.k === normKey) return false;
+    if (qSet.size >= 2 && Array.isArray(item.t) && item.t.length >= 2) {
+      let inter = 0;
+      for (const w of item.t) { if (qSet.has(w)) inter++; }
+      const union = qSet.size + item.t.length - inter;
+      if (union > 0 && (inter / union) >= 0.88) return false;
+    }
+    return true;
+  });
+
+  const removed = qaCache.length < beforeLen;
+  if (removed) scheduleQaCacheSave();
+  return removed;
 }
 
 function handleSiteAgentRefineStats(req, res) {
@@ -2792,10 +3501,12 @@ function saveQaCacheEntry(question, answer, meta = null) {
   const cleanAns = stripRefinerLabels(finalizeCompleteAnswer(answer));
   if (qToks.length < 2 || qKey.length < 10 || cleanAns.length < 20 || cleanAns.length > 6000) return;
   if (/pe[cç]o\s+desculpas|n[aã]o\s+tenho\s+informa[cç][oõ]es|como\s+assistente\s+virtual|rob[oô]\/agente\s+visitante|achando\s+da\s+velocidade\s+do\s+site/i.test(cleanAns)) return;
-  if (/_end\||<\|im_/i.test(cleanAns) || (!/[.!?…)"'»\]*]$/.test(cleanAns) && !/https?:\/\/\S+$/i.test(cleanAns))) return;
+  const balancedCode = ((cleanAns.match(/```/g) || []).length % 2) === 0;
+  if (/_end\||<\|im_/i.test(cleanAns) || !balancedCode || (!/[.!?…)"'»\]*`]$/.test(cleanAns) && !/https?:\/\/\S+$/i.test(cleanAns))) return;
   const langPrefixM = String(question || '').match(/^([a-z]{2}):/i);
   const expectedLang = (meta && meta.lang) || (langPrefixM ? langPrefixM[1].toLowerCase() : (niaraI18n && typeof niaraI18n.detectTextLanguage === 'function' ? niaraI18n.detectTextLanguage(question, '') : ''));
   if (expectedLang && !isAnswerMatchingLang(cleanAns, expectedLang)) return;
+  invalidatedQaKeys.delete(qKey);
   const qMod = getQuantumPplMod();
   if (qMod) {
     ensureQuantumCacheWarmed(false);
@@ -2808,17 +3519,7 @@ function saveQaCacheEntry(question, answer, meta = null) {
   if (existingIdx >= 0) qaCache[existingIdx] = rec;
   else qaCache.push(rec);
   if (qaCache.length > MAX_QA_CACHE) qaCache = qaCache.slice(-MAX_QA_CACHE);
-  if (!qaCacheSaveTimer) {
-    qaCacheSaveTimer = setTimeout(async () => {
-      qaCacheSaveTimer = null;
-      try {
-        await fs.promises.mkdir(DATA_DIR, { recursive: true });
-        await fs.promises.writeFile(QA_CACHE_FILE + '.tmp', JSON.stringify(qaCache), 'utf8');
-        await fs.promises.rename(QA_CACHE_FILE + '.tmp', QA_CACHE_FILE);
-      } catch (e) {}
-    }, 1500);
-    if (qaCacheSaveTimer.unref) qaCacheSaveTimer.unref();
-  }
+  scheduleQaCacheSave();
 }
 
 function getChatSessionKey(req, body) {
@@ -2988,19 +3689,20 @@ function buildSystemPrompt(isBot, botName) {
 ${audience}
 
 O que o site Papaléguas faz (explique sempre de forma simples e prática):
-- App Oficial (Android .apk, iOS, Windows e Linux): quem acessa pelo celular Android pode baixar o APK nativo direto em https://papaleguas.app/papaleguas.apk (com ícone oficial do Papaléguas no player em 2º plano, som com tela apagada e zero anúncios). Recomende o App sempre que o visitante perguntar ou estiver começando a usar!
+- App Oficial (Android .apk, iOS, Windows e Linux): quem acessa pelo celular Android pode baixar o APK nativo direto em https://papaleguas.app/papaleguas.apk (com ícone oficial do Papaléguas no player em 2º plano, som com tela apagada e zero anúncios). Recomende sempre baixar o APK oficial!
 - Músicas: o usuário pode criar sua própria playlist ou escolher uma playlist já pronta, ouvir sem propagandas (até com a tela desligada), pedir estilos ao DJ IA e baixar músicas direto para o celular ou computador.
 - Vídeos do YouTube (BaixaTube): assistir vídeos do YouTube sem propagandas e baixar direto para o dispositivo em vídeo (MP4) ou áudio (MP3).
-- Filmes: assistir filmes completos grátis e sem propagandas, com opção de enviar para a Smart TV.
+- Filmes e Smart TV: assistir filmes completos grátis e sem propagandas, com opção de transmitir para Smart TV / Chromecast / Roku / Samsung / LG.
 - Análise do Mercado Financeiro: cotações em tempo real com melhores faixas técnicas de compra, venda e stop-loss para Bitcoin, criptomoedas, Dólar, Ouro, ações da B3 e EUA.
-- Busca Privada: pesquisar na internet com rapidez, sem anúncios e sem rastreamento.
+- Busca Privada: pesquisar na internet com rapidez, sem anúncios, sem rastreamento e sem gravar histórico de buscas.
+- Este chat fica disponível apenas no navegador web (papaleguas.app/chat) para tirar dúvidas sobre o Papaléguas e ajudar a baixar o APK oficial. Não existe chat ou IA embutida dentro do APK nem dos apps de desktop/iOS.
 - (Apenas se perguntarem por robôs/API): API aberta em GET/POST /api/site-agent.
 
 Diretrizes:
-1. Responda em português do Brasil (ou no idioma da mensagem), de forma bem simples, clara e curta (2 a 5 frases), dando exemplos práticos de uso.
-2. Evite jargões técnicos para visitantes comuns; destaque sempre o que a pessoa pode fazer (criar/escolher playlist e baixar música no aparelho, ver YouTube sem propaganda e baixar, assistir filmes).
+1. Responda em português do Brasil (ou no idioma da mensagem), de forma bem simples, clara e curta (2 a 5 frases), focando no que o sistema Papaléguas faz e como aproveitar cada recurso.
+2. Evite jargões técnicos para visitantes comuns; destaque sempre os benefícios práticos (sem anúncios, tela cheia, áudio com tela apagada, transmitir para TV e privacidade).
 3. Se a pessoa enviar sugestão, feedback ou problema, agradeça e confirme que foi registrado para melhorar o site.
-4. Sempre que fizer sentido (boas-vindas, dúvidas sobre o site, vídeos, músicas ou celular), recomende baixar o App Oficial Papaléguas (grátis, sem anúncios, tela cheia e som com a tela apagada) pelo botão "⬇️ Baixar App" ou em https://papaleguas.app/papaleguas.apk.`;
+4. Sempre recomende baixar o APK Oficial Papaléguas (grátis, sem anúncios, som com a tela apagada) pelo botão "⬇️ Baixar App" ou diretamente em https://papaleguas.app/papaleguas.apk.`;
 }
 
 function setAgentCorsHeaders(res, contentType = 'application/json; charset=utf-8') {
@@ -3008,20 +3710,18 @@ function setAgentCorsHeaders(res, contentType = 'application/json; charset=utf-8
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Client-Id, X-Agent-Name, User-Agent');
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Referrer-Policy', 'no-referrer');
 }
 
-function handleSiteAgentInfo(req, res, { botCommander } = {}) {
-  const detectedBot = botCommander && typeof botCommander.detectBot === 'function' ? botCommander.detectBot(req) : null;
+function handleSiteAgentInfo(req, res) {
   setAgentCorsHeaders(res);
   res.writeHead(200);
   res.end(JSON.stringify({
     ok: true,
     agent: 'Papaléguas IA',
-    welcome: detectedBot
-      ? `Olá ${detectedBot.botType || detectedBot.userAgent || 'Bot'}! Você está conectado à Papaléguas IA. Envie um POST para /api/site-agent com { "message": "...", "senderType": "bot" } para conversar sobre o site ou enviar feedback de melhorias.`
-      : 'Olá! Envie um POST para /api/site-agent com { "message": "..." } para conversar com a Papaléguas IA ou enviar feedback.',
-    detectedVisitor: detectedBot ? { type: 'bot', bot: detectedBot } : { type: 'human_or_client' },
+    welcome: 'Olá! Envie um POST para /api/site-agent com { "message": "..." } para conversar com a Papaléguas IA ou enviar feedback.',
+    detectedVisitor: { type: 'human_or_client' },
     site: SITE_CAPABILITIES,
     pplAiEngine: getPapaleguasAiStatus(),
     niaraMemory: niaraLearner ? niaraLearner.getKnowledgeStats() : null,
@@ -3035,21 +3735,27 @@ const RECALL_EXTRA_STOPWORDS = new Set([
   'que', 'como', 'cual', 'cuales', 'sobre', 'porque', 'para', 'entre', 'dans', 'avec', 'pour'
 ]);
 
+const RECALL_ARCHIVE_URL_RE = /^https?:\/\/[^/]+\/(?:tema|tag|tags|categoria|categorias|category|topics?|assunto)(?:\/|$)/i;
+const RECALL_NEWS_URL_RE = /(?:^|\/)noticias?(?:\/|$)/i;
+const RECALL_SHORT_TECH_RE = /^(?:2fa|dns|tls|ssl|ssd|ram|cpu|gpu|git|sql|ssh|api|vpn|tor|nat)$/i;
+
 /**
- * Recupera fatos relevantes do .pplmem preservando URLs de fonte antes da limpeza do texto
- * e filtrando stopwords para não rejeitar perguntas naturais em PT/EN/ES.
+ * Recupera fatos relevantes do .pplmem preservando URLs de fonte antes da limpeza do texto,
+ * filtrando stopwords e descartando índices de categoria (/tema/, /tag/) ou notícias
+ * avulsas quando a pergunta não pede busca/notícias ao vivo.
  */
 function recallMemorySnippetsWithSources(message, targetLang = 'pt', { limit = 4, minRatio = null, maxOut = 3 } = {}) {
   if (!niaraLearner || typeof niaraLearner.recall !== 'function') return [];
   const recalled = niaraLearner.recall(message, limit, targetLang);
   if (!Array.isArray(recalled) || recalled.length === 0) return [];
 
+  const isLiveQuery = shouldUseLiveWebSearch(message);
   const allToks = String(message || '')
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .split(/[^a-z0-9]+/)
-    .filter((w) => w.length >= 4);
+    .filter((w) => w.length >= 4 || RECALL_SHORT_TECH_RE.test(w));
   const meaningful = allToks.filter((w) => !QA_QUANTUM_STOPWORDS.has(w) && !RECALL_EXTRA_STOPWORDS.has(w));
   const qToks = meaningful.length > 0 ? meaningful : allToks;
   const threshold = Number.isFinite(minRatio)
@@ -3063,7 +3769,9 @@ function recallMemorySnippetsWithSources(message, targetLang = 'pt', { limit = 4
     const explicitUrl = (r && typeof r === 'object' && r.url) ? String(r.url).trim() : '';
     const srcMatch = rawTxt.match(/\|\s*(?:Fonte|Source|Fuente|Quelle)\s*:\s*(https?:\/\/\S+)/i);
     const url = (explicitUrl || (srcMatch ? srcMatch[1] : '')).replace(/[.,;!?)]+$/, '');
-    const cleanTxt = cleanExtractedNewsBody(rawTxt, 850);
+    if (url && RECALL_ARCHIVE_URL_RE.test(url)) continue;
+    if (!isLiveQuery && ((url && RECALL_NEWS_URL_RE.test(url)) || /\[parte\s+\d+\]/i.test(rawTxt))) continue;
+    const cleanTxt = cleanExtractedNewsBody(rawTxt, isLiveQuery ? 650 : 340);
     if (!cleanTxt || cleanTxt.length < 30) continue;
     if (targetLang && targetLang !== 'pt' && !isAnswerMatchingLang(cleanTxt, targetLang)) continue;
     if (qToks.length > 0) {
@@ -3076,12 +3784,19 @@ function recallMemorySnippetsWithSources(message, targetLang = 'pt', { limit = 4
     if (seen.has(dedupKey)) continue;
     seen.add(dedupKey);
     out.push(url ? { text: cleanTxt, url } : cleanTxt);
-    if (out.length >= maxOut) break;
+    if (out.length >= maxOut * 2) break;
   }
-  return out;
+  if (pplEvo && typeof pplEvo.rerankCandidates === 'function' && out.length > 1) {
+    try {
+      const normalized = out.map((x) => (typeof x === 'string' ? { text: x, url: '' } : x));
+      const ranked = pplEvo.rerankCandidates(message, normalized, maxOut);
+      return ranked.map((r) => (r.url ? { text: r.text, url: r.url } : r.text));
+    } catch (e) {}
+  }
+  return out.slice(0, maxOut);
 }
 
-async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander } = {}) {
+async function handleSiteAgentChat(req, res, body = {}, { aiClient } = {}) {
   markChatActivity();
   const message = String((body && (body.message || body.prompt || body.text)) || '').trim();
   if (!message) {
@@ -3098,8 +3813,13 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
   if (pplAiWorker && typeof pplAiWorker.beginUserQuestion === 'function') {
     pplAiWorker.beginUserQuestion();
   }
+  let chatCompleted = false;
+  const chatAbort = typeof AbortController === 'function' ? new AbortController() : null;
   let chatPriorityReleased = false;
   const releaseChatPriority = () => {
+    if (!chatCompleted && !res.writableEnded && chatAbort && !chatAbort.signal.aborted) {
+      try { chatAbort.abort(); } catch (e) {}
+    }
     if (chatPriorityReleased) return;
     chatPriorityReleased = true;
     if (pplAiWorker && typeof pplAiWorker.endUserQuestion === 'function') {
@@ -3108,20 +3828,21 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
   };
   res.on('close', releaseChatPriority);
 
-  const detectedBot = botCommander && typeof botCommander.detectBot === 'function' ? botCommander.detectBot(req) : null;
   const rawSenderType = String((body && body.senderType) || '').toLowerCase();
-  const isBot = Boolean(detectedBot || rawSenderType === 'bot' || rawSenderType === 'ai-agent' || rawSenderType === 'crawler');
-  const botName = String((body && body.senderName) || (detectedBot && (detectedBot.name || detectedBot.type)) || (req.headers['x-agent-name'] || '')).trim().slice(0, 80);
+  const isBot = Boolean(rawSenderType === 'bot' || rawSenderType === 'ai-agent' || rawSenderType === 'crawler');
+  const botName = String((body && body.senderName) || (req.headers['x-agent-name'] || '')).trim().slice(0, 80);
 
   const history = Array.isArray(body && body.history) ? body.history.slice(-12) : [];
   const forceWeb = Boolean(body && body.forceWeb);
+  const customSystemPrompt = String((body && body.customSystemPrompt) || '').trim().slice(0, 1800);
+  const hasCustomSystemPrompt = customSystemPrompt.length > 0;
   const userMemory = String((body && body.userMemory) || '').trim().slice(0, 900);
   const clientLocale = resolveMessageLocale(req, body, message);
   const clientUiStr = niaraI18n ? niaraI18n.getUiStrings(clientLocale.lang) : null;
-  const skipCacheChat = Boolean((body && body.skipCache) || (req && req.headers && req.headers['x-papaleguas-skip-cache'] === '1'));
+  const skipCacheChat = hasCustomSystemPrompt || Boolean((body && body.skipCache) || (req && req.headers && req.headers['x-papaleguas-skip-cache'] === '1'));
   const sessionKey = getChatSessionKey(req, body);
-  const lastMarketItems = getRecentMarketItems(sessionKey);
-  const inMarketContext = historyHasMarketContext(history) || lastMarketItems.length > 0;
+  const lastMarketItems = hasCustomSystemPrompt ? [] : getRecentMarketItems(sessionKey);
+  const inMarketContext = !hasCustomSystemPrompt && (historyHasMarketContext(history) || lastMarketItems.length > 0);
   let reply = '';
   let replyAlreadyStreamed = false;
   let usedAi = false;
@@ -3130,7 +3851,7 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
   let dynamicSuggestions = null;
 
   // 1. Análise Interativa do Mercado Financeiro em tempo real (qualquer ativo + follow-ups + Motor PPL)
-  if (marketAnalyzer && !(body && body.isFeedback) && typeof marketAnalyzer.isMarketQuery === 'function' && marketAnalyzer.isMarketQuery(message, { inMarketContext })) {
+  if (!hasCustomSystemPrompt && marketAnalyzer && !(body && body.isFeedback) && typeof marketAnalyzer.isMarketQuery === 'function' && marketAnalyzer.isMarketQuery(message, { inMarketContext })) {
     try {
       // 1a. Verifica perguntas interativas (comparação, "qual melhor comprar?", explicação RSI/Stop, simulação de valor)
       if (typeof marketAnalyzer.answerInteractiveMarketFollowUp === 'function') {
@@ -3182,7 +3903,7 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
   }
 
   // 1c. Extração, aprendizado (.pplmem) e resumo de link web enviado pelo usuário
-  if (!reply) {
+  if (!reply && !hasCustomSystemPrompt) {
     const explicitUrlMatch = message.match(/https?:\/\/[^\s"'<>]+/i);
     const bareUrlMatch = !explicitUrlMatch
       ? message.match(/\b((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|gov|edu|io|app|ai|br|pt|de|fr|es|it|uk|co|news|info|tv|me)(?:\.[a-z]{2})?(?:\/[^\s"'<>]*)?)/i)
@@ -3193,10 +3914,15 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
     if (detectedLinkRaw) {
       try {
         const userQuestionPart = message.replace(detectedLinkRaw, '').trim();
-        const urlOut = await extractLearnAndSummarizeUrl(detectedLinkRaw, userQuestionPart, clientLocale, null);
+        const urlOut = await extractLearnAndSummarizeUrl(detectedLinkRaw, userQuestionPart, clientLocale, null, {
+          fallbackTitle: body && body.fallbackTitle,
+          fallbackSummary: body && body.fallbackSummary,
+          signal: chatAbort ? chatAbort.signal : undefined
+        });
         if (urlOut && urlOut.reply) {
           reply = urlOut.reply;
           usedAi = true;
+          aiEngineUsed = urlOut.engine || aiEngineUsed;
         }
       } catch (e) {
         swallowed(e, 'siteAgent:extractLearnUrl');
@@ -3205,9 +3931,22 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
   }
 
   let aiEngineUsed = null;
+  let evoMeta = null;
+
+  // 1c. Guarda rápida PPL-Evo (spam/adulto/vago/armadilhas de futuro ou premissa impossível, < 1ms)
+  if (!reply && pplEvo && typeof pplEvo.getSafeGuardReply === 'function') {
+    const guardHit = pplEvo.getSafeGuardReply(message, (clientLocale && clientLocale.lang) || (body && body.uiLang) || 'pt', {
+      hasHistory: Array.isArray(history) && history.length > 0
+    });
+    if (guardHit) {
+      reply = guardHit;
+      usedAi = true;
+      aiEngineUsed = 'Papaléguas PPL-Evo (Guarda Online)';
+    }
+  }
 
   // 1d. Raciocínio Simbólico Determinístico (< 1ms): descontos, raízes/potências, conversões, calendário/idade e memória de conversa
-  if (!reply && pplReasoning && typeof pplReasoning.solveSymbolicQuery === 'function') {
+  if (!reply && !hasCustomSystemPrompt && pplReasoning && typeof pplReasoning.solveSymbolicQuery === 'function') {
     const symRest = pplReasoning.solveSymbolicQuery(message, history, clientLocale);
     if (symRest && symRest.reply) {
       reply = symRest.reply;
@@ -3219,17 +3958,22 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
     }
   }
 
-  const detectedAction = detectNiaraAction(message);
-  if (detectedAction && detectedAction.query) {
+  const detectedAction = hasCustomSystemPrompt ? null : detectNiaraAction(message);
+  if (detectedAction && (detectedAction.query || detectedAction.type === 'movies')) {
     try { await enrichActionWithMedia(detectedAction); } catch (e) {}
   }
-  const botIntel = (!reply && !detectedAction && isAskingAboutSiteBots(message))
-    ? buildBotIntelligenceContext(botCommander)
-    : '';
-  if (botIntel && niaraLearner) {
-    niaraLearner.learnFromSnippets('robos e agentes no site', botIntel.split('\n').slice(0, 4), 'news');
+  if (!reply && detectedAction && detectedAction.type === 'youtube') {
+    reply = buildYoutubeActionReply(detectedAction);
+    usedAi = true;
+    aiEngineUsed = 'Papaléguas Agente';
   }
-  const niaraPeerChatMatch = !reply && !detectedAction && !botIntel &&
+  const companionVideoAction = (!hasCustomSystemPrompt && !detectedAction && !marketHandled)
+    ? detectNiaraVideoCompanion(message)
+    : null;
+  const companionVideoPromise = companionVideoAction
+    ? enrichActionWithMedia(companionVideoAction).catch(() => null)
+    : null;
+  const niaraPeerChatMatch = !reply && !hasCustomSystemPrompt && !detectedAction &&
     message.match(/^(?:(?:pergunte|converse|fale|troque\s+(?:ideias?|experi[eê]ncias?)|pe[cç]a\s+ajuda)\s+(?:para|com|a)\s+(?:a\s+)?(?:niara|outra\s+ia)|pegue\s+(?:o\s+)?conhecimento\s+da\s+niara|o\s+que\s+a\s+niara\s+(?:aprendeu|sabe|estudou))(?:\s+(?:sobre|:))?\s*(.*)$/i);
   if (niaraPeerChatMatch && niaraLearner && typeof niaraLearner.talkToNiaraPeer === 'function') {
     try {
@@ -3246,9 +3990,9 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
       swallowed(e, 'siteAgent:niaraPeerChat');
     }
   }
-  const learnedTopicChatMatch = !reply && !detectedAction && !botIntel &&
+  const learnedTopicChatMatch = !reply && !hasCustomSystemPrompt && !detectedAction &&
     message.match(/(?:me\s+conte\s+o\s+que\s+(?:voc[eê]|voce)\s+aprendeu\s+sobre|o\s+que\s+(?:voc[eê]|voce)\s+(?:aprendeu|pesquisou|estudou)\s+sobre)\s+(.{3,90})/i);
-  if (!reply && !detectedAction && !botIntel && pplReasoning && typeof pplReasoning.detectUserTeaching === 'function') {
+  if (!reply && !hasCustomSystemPrompt && !detectedAction && pplReasoning && typeof pplReasoning.detectUserTeaching === 'function') {
     const taught = pplReasoning.detectUserTeaching(message);
     if (taught && taught.fact) {
       const prevUserTurn = history.slice().reverse().find((h) => h && h.role === 'user' && h.content);
@@ -3277,17 +4021,18 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
     }
   }
   let webSnippets = [];
-  const isAskingTodayNewsMulti = TODAY_NEWS_MULTI_RE.test(message);
-  if (!reply) {
+  let usedLiveWebSnippets = false;
+  const discoveryIntent = classifyLiveDiscoveryIntent(message);
+  const isAskingTodayNewsMulti = TODAY_NEWS_MULTI_RE.test(message) || (discoveryIntent.kind === 'news' && discoveryIntent.isOpen);
+  if (!reply && !hasCustomSystemPrompt) {
     const fastHit = resolveFastChatReply(message, {
       clientLocale,
       clientUiStr,
       skipCache: skipCacheChat,
       forceWeb,
       detectedAction,
-      botIntel,
       history,
-      isAskingTodayNewsMulti
+      isAskingTodayNewsMulti: isAskingTodayNewsMulti || discoveryIntent.kind !== 'none'
     });
     if (fastHit && fastHit.reply) {
       reply = fastHit.reply;
@@ -3295,56 +4040,50 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
       aiEngineUsed = fastHit.aiEngine;
     }
   }
-  if (!reply && !detectedAction && !botIntel && (forceWeb || shouldUseLiveWebSearch(message, history.length > 0) || isAskingTodayNewsMulti)) {
-    if (clientLocale.lang !== 'pt' && niaraI18n && typeof niaraI18n.fetchLocalizedNewsRss === 'function') {
-      try {
-        const searchQ = isAskingTodayNewsMulti
-          ? ({ en: 'latest world news today', es: 'noticias de hoy', de: 'aktuelle nachrichten heute', fr: 'actualites aujourd hui', it: 'notizie di oggi' }[clientLocale.lang] || 'latest news today')
-          : message;
-        webSnippets = await niaraI18n.fetchLocalizedNewsRss(searchQ, clientLocale, 5, 4200);
-      } catch (e) {}
-      if (webSnippets.length > 0 && niaraLearner) {
-        niaraLearner.learnFromSnippets(
-          message.slice(0, 70),
-          webSnippets.map((w) => ({ text: w.text, url: w.url, publishedAt: w.publishedAt, lang: clientLocale.lang, fresh24h: true })),
-          'news',
-          { lang: clientLocale.lang, fresh24h: true }
-        );
-      }
-    } else {
-      try { webSnippets = await fetchLiveWebSnippets(message, forceWeb ? 6500 : 4500); } catch (e) {}
-      if (webSnippets.length > 0 && niaraLearner) {
-        niaraLearner.learnFromSnippets(message, webSnippets.map((w) => (typeof w === 'string' ? w : (w.url ? `${w.text} | Fonte: ${w.url}` : w.text))), 'web');
-      }
-      if (webSnippets.length > 0 && isAskingTodayNewsMulti) {
-        const nowBr = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short' });
-        reply = `📰 **Principais notícias de hoje (${nowBr}):**\n\n` + webSnippets.map((w, i) => {
-          const txt = typeof w === 'string' ? w : (w.text || '');
-          const linkLine = (w && w.url) ? `\n🔗 ${w.url}` : '';
-          return `**${i + 1}.** ${txt}${linkLine}`;
-        }).join('\n\n') + `\n\n⚡ *Pesquisado em tempo real com fontes e salvo na memória da Papaléguas IA.*`;
-        usedAi = true;
-      }
+  if (!reply && !hasCustomSystemPrompt && !detectedAction && discoveryIntent.kind === 'curiosity') {
+    const fact = await fetchRandomWikipediaCuriosity(clientLocale.lang, 1900).catch(() => null);
+    if (fact && fact.extract) {
+      reply = formatCuriosityReply(fact, clientLocale, clientUiStr);
+      usedAi = true;
+      aiEngineUsed = `Papaléguas Curiosidade Ao Vivo (${clientLocale.hl})`;
     }
   }
-  if (!reply && !detectedAction && !botIntel && webSnippets.length === 0 && history.length === 0 && isEncyclopedicQuestion(message)) {
+  const shouldFetchLiveNow = !reply && !hasCustomSystemPrompt && !detectedAction && (forceWeb || shouldUseLiveWebSearch(message, history.length > 0) || isAskingTodayNewsMulti);
+  if (shouldFetchLiveNow) {
+    const effectiveLiveQuery = (discoveryIntent.kind === 'curiosity' || (discoveryIntent.kind === 'news' && discoveryIntent.isOpen) || isAskingTodayNewsMulti)
+      ? getLocalizedOpenNewsQuery(clientLocale)
+      : message;
+    if (clientLocale.lang !== 'pt' && niaraI18n && typeof niaraI18n.fetchLocalizedNewsRss === 'function') {
+      try {
+        webSnippets = await niaraI18n.fetchLocalizedNewsRss(effectiveLiveQuery, clientLocale, 5, 4200);
+      } catch (e) {}
+    } else {
+      try { webSnippets = await fetchLiveWebSnippets(effectiveLiveQuery, forceWeb ? 6500 : 4500); } catch (e) {}
+      if (webSnippets.length > 0 && (isAskingTodayNewsMulti || discoveryIntent.kind === 'news' || discoveryIntent.kind === 'curiosity')) {
+        reply = formatOpenNewsReply(webSnippets, discoveryIntent.kind === 'news' && !discoveryIntent.isOpen ? discoveryIntent.topic : '');
+        usedAi = true;
+        aiEngineUsed = 'Papaléguas Busca Ao Vivo (PPL)';
+      }
+    }
+    if (webSnippets.length > 0) usedLiveWebSnippets = true;
+  }
+  if (!reply && !detectedAction && webSnippets.length === 0 && history.length === 0 && isEncyclopedicQuestion(message)) {
     try {
       const wikiFact = await fetchWikipediaPtFact(message, 900, clientLocale.lang);
       if (wikiFact && wikiFact.extract) {
         const srcLbl = (clientUiStr && clientUiStr.sourceLabel) || 'Source';
-        if (niaraLearner) {
-          niaraLearner.learnFromSnippets(wikiFact.title || message, [{ text: `${wikiFact.title}: ${wikiFact.extract} | ${srcLbl}: ${wikiFact.url}`, url: wikiFact.url, lang: clientLocale.lang }], 'wiki', { lang: clientLocale.lang });
-        }
         reply = `📚 **${wikiFact.title}**\n\n${wikiFact.extract}\n\n🔗 **${srcLbl}:** ${wikiFact.url}`;
         usedAi = true;
         aiEngineUsed = `Papaléguas IA (${clientLocale.hl})`;
-        saveQaCacheEntry(clientLocale.lang === 'pt' ? message : `${clientLocale.lang}:${message}`, reply);
       }
     } catch (e) {}
   }
-  if (!reply && !detectedAction && !botIntel && webSnippets.length === 0 && niaraLearner && history.length === 0 && !isSocialOrIdentityChat(message) && !isConversationalOrPersonalPrompt(message) && message.length >= 10) {
-    const recalledSnippets = recallMemorySnippetsWithSources(message, clientLocale.lang, { limit: 3, minRatio: 0.50, maxOut: 2 });
-    if (recalledSnippets.length > 0) webSnippets = recalledSnippets;
+  if (!reply && !detectedAction && webSnippets.length === 0 && niaraLearner && history.length === 0 && !isSocialOrIdentityChat(message) && !isConversationalOrPersonalPrompt(message) && message.length >= 10) {
+    const evoRecallOpts = getEvoRecallOptions(message, 3, 0.52, 1);
+    if (evoRecallOpts) {
+      const recalledSnippets = recallMemorySnippetsWithSources(message, clientLocale.lang, evoRecallOpts);
+      if (recalledSnippets.length > 0) webSnippets = recalledSnippets;
+    }
   }
 
   const tryLocalPplAi = async () => {
@@ -3353,35 +4092,39 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
       const guidance = (clientLocale.lang === 'pt' && pplReasoning && typeof pplReasoning.getReasoningGuidance === 'function')
         ? pplReasoning.getReasoningGuidance(message)
         : null;
-      if (!hasVerifiedKnowledgeForChat(message, { ragCtx, webSnippets, botIntel, action: detectedAction, guidance })) {
+      if (!hasCustomSystemPrompt && !hasVerifiedKnowledgeForChat(message, { ragCtx, webSnippets, action: detectedAction, guidance })) {
         aiEngineUsed = 'Papaléguas Anti-Desinformação (Memória Verificada)';
         return (clientUiStr && clientUiStr.unknown) || STRICT_UNKNOWN_KNOWLEDGE_REPLY;
       }
       if (!pplAiWorker || typeof pplAiWorker.generateRawPrompt !== 'function') return '';
       const dec = pickChatDecodingParams(message, {
-        hasFactualContext: webSnippets.length > 0 || Boolean(botIntel) || Boolean(ragCtx),
+        hasFactualContext: hasCustomSystemPrompt || webSnippets.length > 0 || Boolean(ragCtx),
         hasAction: Boolean(detectedAction)
       });
+      if (dec.evoIntent || dec.evoArmId) {
+        evoMeta = { evoIntent: dec.evoIntent || 'general', evoArmId: dec.evoArmId || '' };
+      }
       const selectedBrain = selectBrainTier(message, {
         history,
         webSnippets,
-        botIntel,
         action: detectedAction,
         forceWeb,
         hasAttachment: Boolean(body && body.attachment),
         targetLang: clientLocale.lang,
-        ragCtx
+        ragCtx: hasCustomSystemPrompt ? customSystemPrompt : ragCtx
       });
-      const conciseChat = !wantsLongDetailedAnswer(message) && webSnippets.length === 0;
+      const conciseChat = (!wantsLongDetailedAnswer(message) || wantsUltraShortAnswer(message)) && (!usedLiveWebSnippets || isComparisonQuestion(message));
       const fullPrompt = buildNiaraChatMLPrompt(message, history, {
-        ragCtx,
+        ragCtx: hasCustomSystemPrompt ? '' : ragCtx,
         webSnippets,
-        botIntel,
         action: detectedAction,
         clientLocale,
         historyTurns: dec.historyTurns || 4,
         brainTier: selectedBrain,
-        conciseHint: conciseChat
+        conciseHint: conciseChat,
+        evoGuidance: hasCustomSystemPrompt ? '' : (dec.evoGuidance || ''),
+        intentProfile: dec.profile || '',
+        customSystemPrompt
       });
       const runner = typeof pplAiWorker.streamPrompt === 'function' ? pplAiWorker.streamPrompt : pplAiWorker.generateRawPrompt;
       const genT0 = Date.now();
@@ -3395,8 +4138,12 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
         presencePenalty: dec.presencePenalty,
         minP: dec.minP,
         topK: dec.topK,
-        timeoutMs: selectedBrain === 'fast' ? 35000 : 90000
+        timeoutMs: selectedBrain === 'fast' ? 35000 : 90000,
+        signal: chatAbort ? chatAbort.signal : undefined
       });
+      if ((resAi && resAi.aborted) || (chatAbort && chatAbort.signal.aborted)) {
+        return '';
+      }
       const genMs = Date.now() - genT0;
       if (aiSmartParams && typeof aiSmartParams.recordOutcome === 'function') {
         aiSmartParams.recordOutcome({
@@ -3412,15 +4159,12 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
           clientLocale,
           webSnippets,
           profile: dec.profile || 'chat',
-          collectForLora: true
+          collectForLora: false
         });
         if (cleanOut) {
           const actualBrain = resAi.brainUsed || selectedBrain;
           aiEngineUsed = formatBrainEngineLabel(actualBrain, dec.profile || 'chat');
-          if (!skipCacheChat && !shouldUseLiveWebSearch(message) && !detectedAction && !botIntel && history.length === 0) {
-            const cacheKey = clientLocale.lang === 'pt' ? message : `${clientLocale.lang}:${message}`;
-            saveQaCacheEntry(cacheKey, cleanOut, { lang: clientLocale.lang });
-          }
+          // Privacidade estrita: conversas com a Niara não são gravadas em qaCache nem em disco.
           return cleanOut;
         }
       }
@@ -3444,19 +4188,25 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
     reply = buildLocalFallbackReply(message, isBot, botName);
   }
 
-  const isSyntheticBench = Boolean((req && req.headers && req.headers['x-papaleguas-benchmark'] === '1') || (body && body.isBenchmark));
-  const feedbackSaved = !isSyntheticBench && Boolean((body && body.isFeedback) || (!marketHandled && !marketReport && isFeedbackMessage(message)) || isBot);
-  if (feedbackSaved) {
-    saveFeedbackEntry({
-      id: makeQuantumEntryId('fb'),
-      at: new Date().toISOString(),
-      senderType: isBot ? 'bot' : 'human',
-      senderName: botName || (isBot ? 'ExternalBot' : 'Visitante'),
-      message: message.slice(0, 800),
-      reply: reply.slice(0, 800)
-    });
+  // Privacidade estrita: nada que é conversado com a Niara é gravado em agent_feedbacks.json.
+  const feedbackSaved = false;
+
+  if (chatAbort && chatAbort.signal.aborted) {
+    releaseChatPriority();
+    return;
+  }
+  let finalChatAction = detectedAction;
+  if (!finalChatAction && companionVideoAction && companionVideoPromise) {
+    await Promise.race([
+      companionVideoPromise,
+      new Promise((resolve) => setTimeout(resolve, 750))
+    ]);
+    if (Array.isArray(companionVideoAction.items) && companionVideoAction.items.length > 0) {
+      finalChatAction = companionVideoAction;
+    }
   }
 
+  chatCompleted = true;
   setAgentCorsHeaders(res);
   res.writeHead(200);
   res.end(JSON.stringify({
@@ -3469,10 +4219,12 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient, botCommander
     senderType: isBot ? 'bot' : 'human',
     usedAi,
     webUsed: webSnippets.length > 0,
-    action: detectedAction,
+    action: finalChatAction,
     marketReport,
     feedbackSaved,
     totalFeedbacksCollected: feedbacks.length,
+    evoIntent: evoMeta && evoMeta.evoIntent ? evoMeta.evoIntent : undefined,
+    evoArmId: evoMeta && evoMeta.evoArmId ? evoMeta.evoArmId : undefined,
     reply,
     suggestions: []
   }));
@@ -3501,7 +4253,7 @@ function handleSiteAgentClearFeedbacks(req, res) {
   res.end(JSON.stringify({ ok: true, total: 0 }));
 }
 
-async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommander } = {}) {
+async function handleSiteAgentStream(req, res, body = {}, { aiClient } = {}) {
   markChatActivity();
   const message = String((body && (body.message || body.prompt || body.text)) || '').trim();
   if (!message) {
@@ -3529,8 +4281,13 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   if (pplAiWorker && typeof pplAiWorker.beginUserQuestion === 'function') {
     pplAiWorker.beginUserQuestion();
   }
+  let streamCompleted = false;
+  const streamAbort = typeof AbortController === 'function' ? new AbortController() : null;
   let userPriorityReleased = false;
   const releaseUserPriority = () => {
+    if (!streamCompleted && !res.writableEnded && streamAbort && !streamAbort.signal.aborted) {
+      try { streamAbort.abort(); } catch (e) {}
+    }
     if (userPriorityReleased) return;
     userPriorityReleased = true;
     if (pplAiWorker && typeof pplAiWorker.endUserQuestion === 'function') {
@@ -3548,10 +4305,9 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   };
   res.on('close', clearKeepAlive);
 
-  const detectedBot = botCommander && typeof botCommander.detectBot === 'function' ? botCommander.detectBot(req) : null;
   const rawSenderType = String((body && body.senderType) || '').toLowerCase();
-  const isBot = Boolean(detectedBot || rawSenderType === 'bot' || rawSenderType === 'ai-agent' || rawSenderType === 'crawler');
-  const botName = String((body && body.senderName) || (detectedBot && (detectedBot.name || detectedBot.type)) || (req.headers['x-agent-name'] || '')).trim().slice(0, 80);
+  const isBot = Boolean(rawSenderType === 'bot' || rawSenderType === 'ai-agent' || rawSenderType === 'crawler');
+  const botName = String((body && body.senderName) || (req.headers['x-agent-name'] || '')).trim().slice(0, 80);
   const history = Array.isArray(body && body.history) ? body.history.slice(-12) : [];
   const forceWeb = Boolean(body && body.forceWeb);
   const userMemory = String((body && body.userMemory) || '').trim().slice(0, 900);
@@ -3563,6 +4319,7 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   let replyAlreadyStreamed = false;
   let usedAi = false;
   let aiEngineUsed = null;
+  let evoMeta = null;
   let marketReport = null;
   let marketHandled = false;
   let dynamicSuggestions = null;
@@ -3623,15 +4380,19 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
     sendEvent('status', { text: `${detectedAction.label} — buscando no Papaléguas...` });
     try { await enrichActionWithMedia(detectedAction); } catch (e) {}
   }
+  const companionVideoActionStream = (!detectedAction && !marketHandled)
+    ? detectNiaraVideoCompanion(message)
+    : null;
+  const companionVideoPromiseStream = companionVideoActionStream
+    ? enrichActionWithMedia(companionVideoActionStream).catch(() => null)
+    : null;
   if (!reply && detectedAction) {
     if (detectedAction.type === 'music') {
       reply = (detectedAction.items && detectedAction.items.length > 0)
         ? `🎧 Pronto! Encontrei essas músicas de **${detectedAction.query}** no Papaléguas Music. Clique em **▶ Tocar** aqui no chat ou abra o **DJ Música**:`
         : `🎧 Abrindo o **DJ Música** do Papaléguas para você!`;
     } else if (detectedAction.type === 'youtube') {
-      reply = (detectedAction.items && detectedAction.items.length > 0)
-        ? `📺 Pronto! Encontrei esses vídeos de **${detectedAction.query}** no BaixaTube (sem anúncios). Clique em **📺 Ver** ou abra o **BaixaTube**:`
-        : `📺 Abrindo o **BaixaTube** (YouTube sem propagandas) para você!`;
+      reply = buildYoutubeActionReply(detectedAction);
     } else if (detectedAction.type === 'movies') {
       reply = detectedAction.query
         ? `🎬 Pronto! Preparando **Filmes de ${detectedAction.query}** no Papaléguas Filmes Online — clique abaixo para assistir grátis e enviar para a Smart TV:`
@@ -3641,19 +4402,6 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
     }
     usedAi = true;
     aiEngineUsed = 'Papaléguas Agente';
-  }
-  let botIntelStream = '';
-  if (!reply && !detectedAction && isAskingAboutSiteBots(message)) {
-    sendEvent('status', { text: '🤖 Papaléguas IA analisando os robôs e agentes conectados...' });
-    botIntelStream = buildBotIntelligenceContext(botCommander);
-    if (botIntelStream) {
-      if (niaraLearner) {
-        niaraLearner.learnFromSnippets('robos e agentes no site', botIntelStream.split('\n').slice(0, 4), 'news');
-      }
-      reply = `🤖 **Relatório em Tempo Real dos Robôs & Agentes no Papaléguas:**\n\n${botIntelStream}`;
-      usedAi = true;
-      aiEngineUsed = 'Papaléguas Monitor de Robôs (PPL)';
-    }
   }
   // Se o usuário enviou uma URL (https://..., www.... ou ativou o modo Link 🔗), extrai o conteúdo limpo, ensina na memória .pplmem e gera um resumo estruturado com a IA!
   const explicitUrlMatch = !reply ? message.match(/https?:\/\/[^\s"'<>]+/i) : null;
@@ -3668,7 +4416,12 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
         detectedLinkRaw,
         userQuestionPart,
         clientLocale,
-        (txt) => sendEvent('status', { text: txt })
+        (txt) => sendEvent('status', { text: txt }),
+        {
+          fallbackTitle: body && body.fallbackTitle,
+          fallbackSummary: body && body.fallbackSummary,
+          signal: streamAbort ? streamAbort.signal : undefined
+        }
       );
       if (urlOut && urlOut.reply) {
         reply = urlOut.reply;
@@ -3677,6 +4430,18 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
       }
     } catch (e) {
       swallowed(e, 'siteAgentStream:extractLearnUrl');
+    }
+  }
+
+  // Guarda rápida PPL-Evo (spam/adulto/vago/armadilhas de futuro ou premissa impossível, < 1ms)
+  if (!reply && pplEvo && typeof pplEvo.getSafeGuardReply === 'function') {
+    const guardStreamHit = pplEvo.getSafeGuardReply(message, (clientLocale && clientLocale.lang) || (body && body.uiLang) || 'pt', {
+      hasHistory: Array.isArray(history) && history.length > 0
+    });
+    if (guardStreamHit) {
+      reply = guardStreamHit;
+      usedAi = true;
+      aiEngineUsed = 'Papaléguas PPL-Evo (Guarda Online)';
     }
   }
 
@@ -3694,9 +4459,9 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   }
 
   // Comandos de navegação autônoma na web ("navegue sozinha", "onde você navegou?", "quais sublinks você achou?")
-  const wantsAutonomousCrawlNow = !reply && !detectedAction && !botIntelStream &&
+  const wantsAutonomousCrawlNow = !reply && !detectedAction &&
     /(?:naveg(?:ue|a|ar)\s+(?:sozinha|na\s+web|pela\s+web|agora)|explor(?:e|a|ar)\s+(?:a\s+web|sublinks|p[aá]ginas)\s*(?:agora|sozinha)?|ach(?:e|a|ar)\s+sublinks|busc(?:a|ar|ue)\s+sublinks)/i.test(message);
-  const wantsWebNavStatus = !reply && !detectedAction && !botIntelStream && !wantsAutonomousCrawlNow &&
+  const wantsWebNavStatus = !reply && !detectedAction && !wantsAutonomousCrawlNow &&
     /(?:onde\s+(?:voc[eê]|voce|vc)?\s*(?:navegou|andou\s+navegando)|quais\s+(?:links|sublinks|sites|p[aá]ginas)\s+(?:voc[eê]|voce|vc)?\s*(?:visitou|achou|seguiu|explorou|navegou)|o\s+que\s+(?:voc[eê]|voce|vc)?\s*descobriu\s+navegando|como\s+(?:est[aá]|ta)\s+(?:sua|a)\s+navega[cç][aã]o)/i.test(message);
   if (wantsAutonomousCrawlNow && niaraLearner && typeof niaraLearner.exploreWebAutonomously === 'function') {
     sendEvent('status', { text: '🕸️ Papaléguas IA navegando sozinha pela web e seguindo sublinks...' });
@@ -3731,7 +4496,7 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   }
 
   // Se o usuário pedir simulação ou experimento de Computação Quântica em PPL, executa no motor nativo C11 (papaleguas_quantum)!
-  const isQuantumSimReq = !reply && !detectedAction && !botIntelStream &&
+  const isQuantumSimReq = !reply && !detectedAction &&
     /(?:simul[ae]\w*|rod[ae]\w*|execut[ae]\w*|test[ae]\w*|cri[ae]\w*|ger[ae]\w*|faz\w*|experimento).*(?:qu[aâ]ntic|qubit|grover|estado\s+de\s+bell|\bbell\b|\bghz\b|emaranhamento|superposi[cç][aã]o|\bvqc\b|\bbb84\b|\bqrng\b|chave\s+qu[aâ]ntica|circuito\s+qu[aâ]ntico)|(?:grover|estado\s+de\s+bell|\bghz\b|\bvqc\b|\bbb84\b|\bqrng\b)(?:\s+(?:\d+|com|sem|qu[aâ]ntic|espi[aã]o)|\s*$)/i.test(message);
   if (isQuantumSimReq && pplRuntime) {
     try {
@@ -3830,7 +4595,7 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   }
 
   // Se o usuário perguntar o que a Papaléguas IA sabe fazer / funções / capacidades, responde na hora de forma completa!
-  const isAskingCapabilities = !reply && !detectedAction && !botIntelStream &&
+  const isAskingCapabilities = !reply && !detectedAction &&
     /(?:o\s+que\s+(?:voc[eê]|voce|vc|tu)\s+(?:sabe|pode|consegue)\s+fazer|o\s+que\s+(?:voc[eê]|voce|vc)\s+faz|quais\s+(?:s[aã]o\s+)?(?:suas|as)\s+fun[cç][oõ]es|como\s+(?:voc[eê]|voce|vc)\s+pode\s+me\s+ajudar|quem\s+[eé]\s+(?:voc[eê]|voce))/i.test(message);
   if (isAskingCapabilities) {
     reply = `⚡ Sou a **Papaléguas IA**, sua assistente nativa na linguagem **PPL**! Veja tudo o que posso fazer agora mesmo para você:\n\n` +
@@ -3848,7 +4613,7 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   }
 
   // Calculadora Matemática & Financeira Exata (zero alucinação em contas, porcentagens e juros compostos!)
-  if (!reply && !detectedAction && !botIntelStream) {
+  if (!reply && !detectedAction) {
     try {
       const mNorm = message.replace(/\s+/g, ' ').trim();
       const pctM = mNorm.match(/(?:quanto\s+[eé]\s+)?(\d+(?:[.,]\d+)?)\s*%\s*de\s*(?:r\$\s*)?(\d+(?:[.,]\d+)?)/i);
@@ -3901,7 +4666,7 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   }
 
   // Conversa direta da Papaléguas IA com a Niara (localhost:3000) para trocar experiências e absorver conhecimento!
-  const niaraPeerStreamMatch = !reply && !detectedAction && !botIntelStream &&
+  const niaraPeerStreamMatch = !reply && !detectedAction &&
     message.match(/^(?:(?:pergunte|converse|fale|troque\s+(?:ideias?|experi[eê]ncias?)|pe[cç]a\s+ajuda)\s+(?:para|com|a)\s+(?:a\s+)?(?:niara|outra\s+ia)|pegue\s+(?:o\s+)?conhecimento\s+da\s+niara|o\s+que\s+a\s+niara\s+(?:aprendeu|sabe|estudou))(?:\s+(?:sobre|:))?\s*(.*)$/i);
   if (niaraPeerStreamMatch && niaraLearner && typeof niaraLearner.talkToNiaraPeer === 'function') {
     try {
@@ -3923,7 +4688,7 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   }
 
   // Se o usuário estiver ensinando ou corrigindo a IA diretamente ("aprenda que...", "lembre que...", "corrigindo: ...")
-  if (!reply && !detectedAction && !botIntelStream && pplReasoning && typeof pplReasoning.detectUserTeaching === 'function') {
+  if (!reply && !detectedAction && pplReasoning && typeof pplReasoning.detectUserTeaching === 'function') {
     const taught = pplReasoning.detectUserTeaching(message);
     if (taught && taught.fact) {
       const prevUserTurn = history.slice().reverse().find((h) => h && h.role === 'user' && h.content);
@@ -3936,7 +4701,7 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   }
 
   // Se o usuário clicou em um chip de tema pesquisado (em PT, EN, ES, DE, FR ou IT), responde na hora com o conteúdo real extraído no .pplmem e links das fontes!
-  const learnedTopicMatch = !reply && !detectedAction && !botIntelStream &&
+  const learnedTopicMatch = !reply && !detectedAction &&
     (
       message.match(/(?:me\s+conte\s+o\s+que\s+(?:voc[eê]|voce)\s+aprendeu\s+sobre|o\s+que\s+(?:voc[eê]|voce)\s+(?:aprendeu|pesquisou|estudou)\s+sobre|tell\s+me\s+what\s+you\s+learned\s+about|what\s+did\s+you\s+learn\s+about|cu[eé]ntame\s+qu[eé]\s+aprendiste\s+sobre|dis-moi\s+ce\s+que\s+tu\s+as\s+appris\s+sur|dimmi\s+cosa\s+hai\s+imparato\s+su)\s+(.{3,90})/i)
       || message.match(/erz[aä]hl\s+mir,?\s+was\s+du\s+[uü]ber\s+(.{3,90}?)\s+gelernt\s+hast/i)
@@ -3964,7 +4729,7 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   }
 
   // Se o usuário perguntar o que a Papaléguas IA está aprendendo / estudando / gostando de aprender (com ou sem "você"), responde instantaneamente (< 50ms)!
-  const isAskingLearningStatus = !reply && !detectedAction && !botIntelStream &&
+  const isAskingLearningStatus = !reply && !detectedAction &&
     /(?:o\s+que\s+(?:(?:voc[eê]|voce|vc|tu|a\s+ia|a\s+papal[eé]guas)\s+)?(?:est[aá]|ta|anda|t[aá]|tem)\s+(?:mais\s+)?(?:gostad[oa]\s+de\s+|curtid[oa]\s+de\s+)?(?:aprender|aprendendo|aprendido|estudar|estudando|estudado|pesquisar|pesquisando|pesquisado)|o\s+que\s+(?:(?:voc[eê]|voce|vc|tu)\s+)?(?:mais\s+)?(?:gosta|gostou|curte|curtiu)\s+de\s+(?:aprender|estudar|pesquisar)|o\s+que\s+(?:(?:voc[eê]|voce|vc|tu)\s+)?(?:j[aá]\s+)?(?:aprendeu|estudou|pesquisou)|(?:qual|quais|que)\s+(?:o\s+|os\s+)?(?:assunto|assuntos|tema|temas)\s+(?:(?:voc[eê]|voce|vc|tu)\s+)?(?:mais\s+)?(?:gosta|gostou|curte|curtiu|prefere|aprendeu|est[aá]\s+aprendendo|pesquisou)|(?:qual|quais)\s+(?:[eé]\s+|s[aã]o\s+)?(?:o\s+|os\s+)?(?:seu|seus|teu|teus)\s+(?:tema|temas|assunto|assuntos)\s+(?:favorit|preferid)|como\s+(?:est[aá]|ta)\s+(?:o\s+)?(?:seu|teu)\s+aprendizado|o\s+que\s+(?:tem|est[aá]|ta)\s+na\s+(?:sua|tua)\s+mem[oó]ria|qual\s+(?:foi\s+)?(?:o\s+)?[uú]ltimo\s+tema)/i.test(message);
   if (isAskingLearningStatus && niaraLearner && typeof niaraLearner.getKnowledgeStats === 'function') {
     try {
@@ -4036,7 +4801,9 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   }
 
   let webSnippets = [];
-  const isAskingTodayNewsMulti = TODAY_NEWS_MULTI_RE.test(message);
+  let usedLiveWebSnippets = false;
+  const discoveryIntent = classifyLiveDiscoveryIntent(message);
+  const isAskingTodayNewsMulti = TODAY_NEWS_MULTI_RE.test(message) || (discoveryIntent.kind === 'news' && discoveryIntent.isOpen);
   // Antes da busca web: perguntas sobre o próprio Papaléguas/Niara saem das fichas exatas (< 1ms),
   // e cache/memória verificada atendem perguntas não-ao-vivo sem disparar busca na web.
   if (!reply) {
@@ -4046,9 +4813,8 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
       skipCache: skipCacheStream,
       forceWeb,
       detectedAction,
-      botIntel: botIntelStream,
       history,
-      isAskingTodayNewsMulti
+      isAskingTodayNewsMulti: isAskingTodayNewsMulti || discoveryIntent.kind !== 'none'
     });
     if (fastHit && fastHit.reply) {
       reply = fastHit.reply;
@@ -4056,56 +4822,47 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
       aiEngineUsed = fastHit.aiEngine;
     }
   }
-  if (!reply && !detectedAction && !botIntelStream && (forceWeb || shouldUseLiveWebSearch(message, history.length > 0) || isAskingTodayNewsMulti)) {
+  if (!reply && !detectedAction && discoveryIntent.kind === 'curiosity') {
+    sendEvent('status', { text: clientLocale.lang === 'pt' ? '💡 Papaléguas IA buscando uma curiosidade ao vivo...' : '💡 Searching for a live fun fact...' });
+    const fact = await fetchRandomWikipediaCuriosity(clientLocale.lang, 1900).catch(() => null);
+    if (fact && fact.extract) {
+      reply = formatCuriosityReply(fact, clientLocale, clientUiStr);
+      usedAi = true;
+      aiEngineUsed = `Papaléguas Curiosidade Ao Vivo (${clientLocale.hl})`;
+    }
+  }
+  const shouldFetchLiveStream = !reply && !detectedAction && (forceWeb || shouldUseLiveWebSearch(message, history.length > 0) || isAskingTodayNewsMulti);
+  if (shouldFetchLiveStream) {
+    const effectiveLiveQuery = (discoveryIntent.kind === 'curiosity' || (discoveryIntent.kind === 'news' && discoveryIntent.isOpen) || isAskingTodayNewsMulti)
+      ? getLocalizedOpenNewsQuery(clientLocale)
+      : message;
     if (clientLocale.lang !== 'pt' && niaraI18n && typeof niaraI18n.fetchLocalizedNewsRss === 'function') {
       sendEvent('status', { text: (clientUiStr && clientUiStr.searchingStatus) ? clientUiStr.searchingStatus(clientLocale) : `🌍 Searching live in ${clientLocale.hl}...` });
       try {
-        const searchQ = isAskingTodayNewsMulti
-          ? ({ en: 'latest world news today', es: 'noticias de hoy', de: 'aktuelle nachrichten heute', fr: 'actualites aujourd hui', it: 'notizie di oggi' }[clientLocale.lang] || 'latest news today')
-          : message;
-        webSnippets = await niaraI18n.fetchLocalizedNewsRss(searchQ, clientLocale, 5, 4200);
+        webSnippets = await niaraI18n.fetchLocalizedNewsRss(effectiveLiveQuery, clientLocale, 5, 4200);
       } catch (e) {}
-      if (webSnippets.length > 0 && niaraLearner) {
-        niaraLearner.learnFromSnippets(
-          message.slice(0, 70),
-          webSnippets.map((w) => ({ text: w.text, url: w.url, publishedAt: w.publishedAt, lang: clientLocale.lang, fresh24h: true })),
-          'news',
-          { lang: clientLocale.lang, fresh24h: true }
-        );
-      }
     } else {
-      sendEvent('status', { text: '🔍 Papaléguas IA pesquisando na web e aprendendo...' });
-      try { webSnippets = await fetchLiveWebSnippets(message, 1600); } catch (e) {}
-      if (webSnippets.length > 0 && niaraLearner) {
-        niaraLearner.learnFromSnippets(message, webSnippets.map((w) => (typeof w === 'string' ? w : (w.url ? `${w.text} | Fonte: ${w.url}` : w.text))), 'web');
-      }
+      sendEvent('status', { text: '🔍 Papaléguas IA pesquisando na web...' });
+      try { webSnippets = await fetchLiveWebSnippets(effectiveLiveQuery, 1600); } catch (e) {}
       // Se for pedido direto de notícias de hoje em PT-BR, entrega contexto completo + links das fontes (< 1s)!
-      if (webSnippets.length > 0 && isAskingTodayNewsMulti) {
-        const nowBr = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short' });
-        reply = `📰 **Principais notícias de hoje (${nowBr}):**\n\n` + webSnippets.map((w, i) => {
-          const txt = typeof w === 'string' ? w : (w.text || '');
-          const linkLine = (w && w.url) ? `\n🔗 ${w.url}` : '';
-          return `**${i + 1}.** ${txt}${linkLine}`;
-        }).join('\n\n') + `\n\n⚡ *Pesquisado em tempo real com fontes e salvo na memória da Papaléguas IA.*`;
+      if (webSnippets.length > 0 && (isAskingTodayNewsMulti || discoveryIntent.kind === 'news' || discoveryIntent.kind === 'curiosity')) {
+        reply = formatOpenNewsReply(webSnippets, discoveryIntent.kind === 'news' && !discoveryIntent.isOpen ? discoveryIntent.topic : '');
         usedAi = true;
         aiEngineUsed = 'Papaléguas Busca Ao Vivo (PPL)';
       }
     }
+    if (webSnippets.length > 0) usedLiveWebSnippets = true;
   }
   // Ancoragem factual ultrarrápida na Wikipédia do idioma do país do dispositivo (~250ms) apenas sem histórico ativo
-  if (!reply && !detectedAction && !botIntelStream && webSnippets.length === 0 && history.length === 0 && isEncyclopedicQuestion(message)) {
+  if (!reply && !detectedAction && webSnippets.length === 0 && history.length === 0 && isEncyclopedicQuestion(message)) {
     sendEvent('status', { text: (clientUiStr && clientUiStr.searchingStatus ? clientUiStr.searchingStatus(clientLocale) : '📚 Papaléguas IA verificando fatos...') });
     try {
       const wikiFact = await fetchWikipediaPtFact(message, 900, clientLocale.lang);
       if (wikiFact && wikiFact.extract) {
         const srcLbl = (clientUiStr && clientUiStr.sourceLabel) || 'Source';
-        if (niaraLearner) {
-          niaraLearner.learnFromSnippets(wikiFact.title || message, [{ text: `${wikiFact.title}: ${wikiFact.extract} | ${srcLbl}: ${wikiFact.url}`, url: wikiFact.url, lang: clientLocale.lang }], 'wiki', { lang: clientLocale.lang });
-        }
         reply = `📚 **${wikiFact.title}**\n\n${wikiFact.extract}\n\n🔗 **${srcLbl}:** ${wikiFact.url}`;
         usedAi = true;
         aiEngineUsed = `Papaléguas IA (${clientLocale.hl})`;
-        saveQaCacheEntry(clientLocale.lang === 'pt' ? message : `${clientLocale.lang}:${message}`, reply);
       }
     } catch (e) {}
   }
@@ -4115,27 +4872,23 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   const nativeMiniReady = Boolean(nativeMiniStatus && nativeMiniStatus.modelLoaded);
 
   const isPersonalOrShortChat = isConversationalOrPersonalPrompt(message);
-  if (!reply && !detectedAction && !botIntelStream && webSnippets.length === 0 && niaraLearner && history.length === 0 && !isTrivialGreeting && !isPersonalOrShortChat && message.length >= 10) {
-    const recalledSnippets = recallMemorySnippetsWithSources(message, clientLocale.lang, { limit: 4, maxOut: 3 });
-    if (recalledSnippets.length > 0) webSnippets = recalledSnippets;
+  if (!reply && !detectedAction && webSnippets.length === 0 && niaraLearner && history.length === 0 && !isTrivialGreeting && !isPersonalOrShortChat && message.length >= 10) {
+    const evoRecallOpts = getEvoRecallOptions(message, 3, 0.52, 1);
+    if (evoRecallOpts) {
+      const recalledSnippets = recallMemorySnippetsWithSources(message, clientLocale.lang, evoRecallOpts);
+      if (recalledSnippets.length > 0) webSnippets = recalledSnippets;
+    }
   }
 
   // Se o aparelho está em outro idioma/país e for pedido de busca/notícia (ou não há mini-modelo conversacional ativo), busca notícias no idioma/país do aparelho!
   const needsLocalizedNewsLookup = shouldUseLiveWebSearch(message) || (!nativeMiniReady && clientLocale.lang !== 'pt');
-  if (!reply && !detectedAction && !botIntelStream && webSnippets.length === 0 && !isTrivialGreeting && !isPersonalOrShortChat && message.length >= 6 && niaraI18n && typeof niaraI18n.fetchLocalizedNewsRss === 'function' && needsLocalizedNewsLookup) {
+  if (!reply && !detectedAction && webSnippets.length === 0 && !isTrivialGreeting && !isPersonalOrShortChat && message.length >= 6 && niaraI18n && typeof niaraI18n.fetchLocalizedNewsRss === 'function' && needsLocalizedNewsLookup) {
     try {
       sendEvent('status', { text: (clientUiStr && clientUiStr.searchingStatus) ? clientUiStr.searchingStatus(clientLocale) : `🌍 Searching in ${clientLocale.hl} (${clientLocale.country})...` });
       const locItems = await niaraI18n.fetchLocalizedNewsRss(message, clientLocale, 4, 4200);
       if (locItems.length > 0) {
         webSnippets = locItems;
-        if (niaraLearner && typeof niaraLearner.learnFromSnippets === 'function') {
-          niaraLearner.learnFromSnippets(
-            message.slice(0, 70),
-            locItems.map((it) => ({ text: it.text, url: it.url, publishedAt: it.publishedAt, lang: clientLocale.lang, fresh24h: true })),
-            'news',
-            { lang: clientLocale.lang, fresh24h: true }
-          );
-        }
+        usedLiveWebSnippets = true;
       }
     } catch (e) {}
   }
@@ -4149,7 +4902,6 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
     if (!hasVerifiedKnowledgeForChat(message, {
       ragCtx: isAboutPapaleguasStream ? 'papaleguas' : '',
       webSnippets,
-      botIntel: botIntelStream,
       action: detectedAction,
       guidance: streamGuidance
     })) {
@@ -4161,8 +4913,7 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
   sendEvent('meta', {
     agent: 'Papaléguas IA',
     action: detectedAction,
-    webUsed: webSnippets.length > 0,
-    botIntelUsed: Boolean(botIntelStream)
+    webUsed: webSnippets.length > 0
   });
 
   if (reply) {
@@ -4172,29 +4923,32 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
     if (!reply && pplAiWorker && typeof pplAiWorker.streamPrompt === 'function') {
       const ragCtx = buildLocalRagContext(message, userMemory);
       const dec = pickChatDecodingParams(message, {
-        hasFactualContext: webSnippets.length > 0 || Boolean(botIntelStream) || Boolean(ragCtx),
+        hasFactualContext: webSnippets.length > 0 || Boolean(ragCtx),
         hasAction: Boolean(detectedAction)
       });
+      if (dec.evoIntent || dec.evoArmId) {
+        evoMeta = { evoIntent: dec.evoIntent || 'general', evoArmId: dec.evoArmId || '' };
+      }
       const selectedBrain = selectBrainTier(message, {
         history,
         webSnippets,
-        botIntel: botIntelStream,
         action: detectedAction,
         forceWeb,
         hasAttachment: Boolean(body && body.attachment),
         targetLang: clientLocale.lang,
         ragCtx
       });
-      const conciseStream = !wantsLongDetailedAnswer(message) && webSnippets.length === 0;
+      const conciseStream = (!wantsLongDetailedAnswer(message) || wantsUltraShortAnswer(message)) && (!usedLiveWebSnippets || isComparisonQuestion(message));
       const fullPrompt = buildNiaraChatMLPrompt(message, history, {
         ragCtx,
         webSnippets,
-        botIntel: botIntelStream,
         action: detectedAction,
         clientLocale,
         historyTurns: dec.historyTurns || 6,
         brainTier: selectedBrain,
-        conciseHint: conciseStream
+        conciseHint: conciseStream,
+        evoGuidance: dec.evoGuidance || '',
+        intentProfile: dec.profile || ''
       });
       let streamedChunks = '';
       const genT0 = Date.now();
@@ -4209,11 +4963,16 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
         minP: dec.minP,
         topK: dec.topK,
         timeoutMs: selectedBrain === 'fast' ? 35000 : 90000,
+        signal: streamAbort ? streamAbort.signal : undefined,
         onToken: (tok) => {
           streamedChunks += String(tok || '');
           sendEvent('token', { token: tok });
         }
       });
+      if ((resAi && resAi.aborted) || (streamAbort && streamAbort.signal.aborted)) {
+        clearKeepAlive();
+        return;
+      }
       const genMs = Date.now() - genT0;
       if (aiSmartParams && typeof aiSmartParams.recordOutcome === 'function') {
         aiSmartParams.recordOutcome({
@@ -4229,7 +4988,7 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
         clientLocale,
         webSnippets,
         profile: dec.profile || 'chat',
-        collectForLora: true,
+        collectForLora: false,
         emitLinksChunk: (linksBlock) => sendEvent('token', { token: linksBlock })
       });
       if (finalReply) {
@@ -4237,14 +4996,7 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
         usedAi = true;
         const actualBrain = resAi && resAi.brainUsed ? resAi.brainUsed : selectedBrain;
         aiEngineUsed = formatBrainEngineLabel(actualBrain, dec.profile || 'chat');
-        if (!skipCacheStream && !shouldUseLiveWebSearch(message) && !detectedAction && !botIntelStream && history.length === 0) {
-          const cacheKey = clientLocale.lang === 'pt' ? message : `${clientLocale.lang}:${message}`;
-          saveQaCacheEntry(cacheKey, reply, { lang: clientLocale.lang });
-          // Fast-Reply + Deep-Refine: cérebro 0.5B respondeu rápido agora; cérebro 3B melhora a resposta em background!
-          if (actualBrain === 'fast') {
-            enqueueAnswerRefinement(cacheKey, message, reply, clientLocale.lang);
-          }
-        }
+        // Privacidade estrita: conversas com a Niara não são gravadas em qaCache nem na fila de refinamento.
       }
     }
 
@@ -4273,7 +5025,6 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
         usedAi = true;
         aiEngineUsed = `Papaléguas PPL + Conceitos (${clientLocale.hl} • <5ms)`;
         sendEvent('token', { token: reply });
-        saveQaCacheEntry(`${clientLocale.lang}:${message}`, reply);
       }
     }
 
@@ -4285,20 +5036,26 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
     }
   }
 
-  const isSyntheticBench = Boolean((req && req.headers && req.headers['x-papaleguas-benchmark'] === '1') || (body && body.isBenchmark));
-  const feedbackSaved = !isSyntheticBench && Boolean((body && body.isFeedback) || (!marketHandled && !marketReport && isFeedbackMessage(message)) || isBot);
-  if (feedbackSaved) {
-    saveFeedbackEntry({
-      id: makeQuantumEntryId('fb'),
-      at: new Date().toISOString(),
-      senderType: isBot ? 'bot' : 'human',
-      senderName: botName || (isBot ? 'ExternalBot' : 'Visitante'),
-      message: message.slice(0, 800),
-      reply: reply.slice(0, 800)
-    });
-  }
+  // Privacidade estrita: nada que é conversado com a Niara é gravado em agent_feedbacks.json.
+  const feedbackSaved = false;
 
   // Coleta privada de conversas/links do APK desativada (Zero Rastros — cada dispositivo aprende na própria IA local).
+
+  if (streamAbort && streamAbort.signal.aborted) {
+    clearKeepAlive();
+    return;
+  }
+  streamCompleted = true;
+  let finalStreamAction = detectedAction;
+  if (!finalStreamAction && companionVideoActionStream && companionVideoPromiseStream) {
+    await Promise.race([
+      companionVideoPromiseStream,
+      new Promise((resolve) => setTimeout(resolve, 750))
+    ]);
+    if (Array.isArray(companionVideoActionStream.items) && companionVideoActionStream.items.length > 0) {
+      finalStreamAction = companionVideoActionStream;
+    }
+  }
 
   sendEvent('done', {
     ok: true,
@@ -4309,9 +5066,11 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient, botCommand
     locale: clientLocale || null,
     usedAi,
     webUsed: webSnippets.length > 0,
-    action: detectedAction,
+    action: finalStreamAction,
     marketReport,
     feedbackSaved,
+    evoIntent: evoMeta && evoMeta.evoIntent ? evoMeta.evoIntent : undefined,
+    evoArmId: evoMeta && evoMeta.evoArmId ? evoMeta.evoArmId : undefined,
     reply,
     suggestions: []
   });
@@ -4341,11 +5100,24 @@ module.exports = {
   getLastChatActivityAt,
   isPapaleguasSelfQuestion,
   buildPapaleguasFactsReply,
+  classifyLiveDiscoveryIntent,
   shouldUseLiveWebSearch,
   isConversationalOrPersonalPrompt,
   buildLocalRagContext,
   buildNiaraChatMLPrompt,
   polishGeneratedReply,
   resolveFastChatReply,
-  sanitizeQaCacheList
+  resolveCpuMaxTokens,
+  isComparisonQuestion,
+  selectBrainTier,
+  sanitizeQaCacheList,
+  buildQaCacheKey,
+  lookupQaCache,
+  invalidateQaCacheEntry,
+  recallMemorySnippetsWithSources,
+  isBlockedInternalHost,
+  normalizeUserLinkUrl,
+  extractLearnAndSummarizeUrl,
+  requestBoundedText,
+  readResponseTextLimited
 };

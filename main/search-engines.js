@@ -24,16 +24,21 @@ function filterOffTopic(items, tokens, normalizeForMatchFn) {
   const norm = typeof normalizeForMatchFn === 'function'
     ? normalizeForMatchFn
     : (s) => String(s || '').toLowerCase();
-  const minimum = tokens.length >= 4 ? 2 : 1;
+  const minimum = tokens.length >= 4 ? 2 : (tokens.length >= 2 ? 2 : 1);
+  const countMatches = (text) => tokens.filter((token) => {
+    if (text.includes(token)) return true;
+    if (token.length >= 5 && text.includes(token.slice(0, token.length - 1))) return true;
+    return false;
+  }).length;
   const kept = items.filter((item) => {
-    const text = norm((item.title || '') + ' ' + (item.snippet || '') + ' ' + (item.url || ''));
-    return tokens.filter((token) => {
-      if (text.includes(token)) return true;
-      if (token.length >= 5 && text.includes(token.slice(0, token.length - 1))) return true;
-      return false;
-    }).length >= minimum;
+    const titleText = norm(item.title || '');
+    const fullText = norm((item.title || '') + ' ' + (item.snippet || '') + ' ' + (item.url || ''));
+    const fullHits = countMatches(fullText);
+    if (fullHits >= minimum) return true;
+    if (tokens.length >= 2 && countMatches(titleText) >= 1 && fullHits >= 1) return true;
+    return false;
   });
-  return kept.length > 0 ? kept : items;
+  return kept.length >= Math.min(3, items.length) ? kept : (kept.length > 0 ? kept : items);
 }
 
 function spreadResultsByHost(items, safeHostnameFn, maxPerHost = 2) {

@@ -1,8 +1,8 @@
-const net = require('net');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
+const { checkPortAvailability, attachDaemonChildHandlers, ensureDaemonRunning } = require('./security/socks-daemon-helper');
 
 class WarpManager {
   constructor(options = {}) {
@@ -10,30 +10,21 @@ class WarpManager {
     this.socksHost = options.socksHost || '127.0.0.1';
     this.isConnected = false;
     this.startAttempted = false;
+    this.retryCooldownMs = Number.isFinite(options.retryCooldownMs) ? options.retryCooldownMs : 30000;
+    this.maxStartAttempts = options.maxAttempts || 20;
+    this.pollIntervalMs = options.intervalMs || 300;
     this.dataDir = options.dataDir || path.join(os.homedir(), '.papaleguas_warp');
     this.configPath = path.join(this.dataDir, 'config.json');
     this.binPath = options.binPath || path.join(__dirname, '..', 'bin', 'usque');
     this.child = null;
+    this._lastSpawnAt = 0;
+    this._ensurePromise = null;
+    this._spawnFailed = false;
+    this._childExited = false;
   }
 
   checkPortAvailability(host, port) {
-    return new Promise((resolve) => {
-      const socket = new net.Socket();
-      socket.setTimeout(1000);
-      socket.on('connect', () => {
-        socket.destroy();
-        resolve(true);
-      });
-      socket.on('timeout', () => {
-        socket.destroy();
-        resolve(false);
-      });
-      socket.on('error', () => {
-        socket.destroy();
-        resolve(false);
-      });
-      socket.connect(port, host);
-    });
+    return checkPortAvailability(host, port, 1000);
   }
 
   async checkWarpStatus() {
@@ -78,6 +69,7 @@ class WarpManager {
       );
       if (child && child.unref) child.unref();
       this.child = child;
+      attachDaemonChildHandlers(this, child);
       return true;
     } catch (e) {
       return false;
@@ -85,18 +77,13 @@ class WarpManager {
   }
 
   async ensureRunning() {
-    let status = await this.checkWarpStatus();
-    if (status.connected) return status;
-    if (!this.startAttempted) {
-      this.startAttempted = true;
-      this.spawnDaemon();
-    }
-    for (let i = 0; i < 20; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      status = await this.checkWarpStatus();
-      if (status.connected) return status;
-    }
-    return status;
+    return ensureDaemonRunning(this, {
+      checkStatus: () => this.checkWarpStatus(),
+      spawnDaemon: () => this.spawnDaemon(),
+      retryCooldownMs: this.retryCooldownMs,
+      maxAttempts: this.maxStartAttempts,
+      intervalMs: this.pollIntervalMs
+    });
   }
 }
 

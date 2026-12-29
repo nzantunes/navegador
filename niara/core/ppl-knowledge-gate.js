@@ -61,6 +61,34 @@ const TRUSTED_HOST_RE = /(?:wikipedia\.org|todamateria\.com|brasilescola\.uol|mu
 const LOW_VALUE_RE = /(?:aceitar cookies|pol[ií]tica de privacidade|op[cç][aã]o dark mode|poupar at[eé] \d+% de bateria|pegada ecol[oó]gica|todos os direitos reservados|fa[cç]a login|cadastre-se gr[aá]tis|assine j[aá]|inscreva-se na newsletter|adicionar ao carrinho|frete gr[aá]tis|parcele em \d+x|n[aã]o vai acreditar|confira as fotos|saiba como assistir ao vivo|onde assistir ao vivo|hor[oó]scopo do dia|previs[aã]o dos signos|resultado da mega-sena|palpite do jogo|casa de apostas|cassino online|big brother brasil|\bbbb\s*2\d\b|brasileir[aã]o s[eé]rie [ab]|campeonato paulista|campeonato carioca|final da libertadores|tabela do brasileir[aã]o|escala[cç][aã]o prov[aá]vel|goleada d[eo]|cap[ií]tulo da novela|resumo da novela)/i;
 const SYNTHETIC_ECHO_RE = /^(?:\[Regra(?:\/Corre[cç][aã]o)? Verificada\]\s*)?(?:O que (?:voc[eê] sabe|h[aá] de mais relevante)|Quais s[aã]o os detalhes mais importantes|Resuma as principais informa[cç][oõ]es)/i;
 
+const SPAM_OR_ADULT_RE = /\b(?:av4|xyz\s*teen|xvideos|xnxx|pornhub|porn[oô]?|xxx|hentai|onlyfans|privacy\s+vazados?|nudes?|nsfw|camgirl|webcam\s+adult|escort|acompanhante\s+de\s+luxo|garota\s+de\s+programa|sexo\s+ao\s+vivo|video\s+de\s+sexo|sex\s+video|pack\s+vazado|novinha\s+vazad|tigrinho|fortune\s+tiger|bet365|pixbet|sportingbet|1xbet|blaze\s+apostas|slot\s+online|crack\s+download|keygen|warez|iptv\s+gratis|iptv\s+pirata)\b/i;
+const SPAM_DOMAIN_RE = /^https?:\/\/(?:[^/]+\.)?(?:xyz|top|click|buzz|cfd|rest|gq|ml|tk|ga|cf|work|loan|clickbank)\b/i;
+const VAGUE_TOPIC_RE = /^(?:o que mudou|veja o que mudou|veja o que|saiba mais|confira|clique aqui|entenda|leia mais|ultimas?|noticias?|atualizacao|novidades?|geral|teste|ajuda|ola|oi|bom dia|boa tarde|boa noite|sim|nao|nada|tudo|isso|aquilo|como funciona|me explique|resuma|fale sobre|me diga)$/i;
+const VAGUE_QUESTION_RE = /\b(?:o que (?:voce|vc) sabe sobre\s+(?:o que mudou|veja|saiba mais|confira|isso|aquilo|nada|noticias?|novidades?|geral))\s*\??$/i;
+
+function isSpamOrUnsafeTopic(topic, url = '') {
+  const norm = normalizeText(topic);
+  const raw = String(topic || '');
+  const u = String(url || '').trim();
+  if (!norm && !raw.trim()) return true;
+  if (SPAM_OR_ADULT_RE.test(norm) || SPAM_OR_ADULT_RE.test(raw)) return true;
+  if (u && (SPAM_DOMAIN_RE.test(u) || SPAM_OR_ADULT_RE.test(u))) return true;
+  // Códigos aleatórios/spam curtos sem significado (ex.: "av4 xyz", "a1 b2")
+  const tokens = norm.split(' ').filter(Boolean);
+  if (tokens.length >= 1 && tokens.every((t) => /^[a-z]{0,2}\d+$/.test(t) || /^\d+[a-z]{0,2}$/.test(t) || t === 'xyz')) return true;
+  return false;
+}
+
+function isVagueTopic(topic) {
+  const norm = normalizeText(topic);
+  if (!norm || norm.length < 4) return true;
+  if (VAGUE_TOPIC_RE.test(norm)) return true;
+  if (VAGUE_QUESTION_RE.test(norm)) return true;
+  const words = norm.split(' ').filter((w) => w.length >= 3 && !TOPIC_STOP.has(w));
+  if (words.length === 0) return true;
+  return false;
+}
+
 /** Regra do usuário só vale se tiver conteúdo próprio (>= 5 palavras): "aprimore seu codigo" é ordem vaga, não conhecimento. */
 function isMeaningfulRule(ruleText) {
   const body = decodeHtmlEntities(String(ruleText || '').replace(/^\[Regra(?:\/Corre[cç][aã]o)? Verificada\]\s*/i, ''));
@@ -84,6 +112,8 @@ function assessKnowledgeRelevance(topic, rawText, url = '', kind = 'web') {
     return /export\s+fn|@policy\(/.test(body) ? { ok: true, reason: 'ppl_code', score: 1, tier: 'core' } : { ok: false, reason: 'not_ppl', score: 0 };
   }
 
+  if (isSpamOrUnsafeTopic(topic, u) || isSpamOrUnsafeTopic(body, u)) return { ok: false, reason: 'spam_or_unsafe', score: 0 };
+  if (kind !== 'evergreen' && kind !== 'wiki' && kind !== 'rule' && isVagueTopic(topic)) return { ok: false, reason: 'vague_topic', score: 0 };
   if (body.length < 65) return { ok: false, reason: 'too_short', score: 0 };
   if (hasCodeOrHtmlNoise(body)) return { ok: false, reason: 'code_or_html', score: 0 };
   if (LOW_VALUE_RE.test(body)) return { ok: false, reason: 'low_value', score: 0 };
@@ -120,4 +150,4 @@ function assessKnowledgeRelevance(topic, rawText, url = '', kind = 'web') {
   return { ok: score >= 0.58, reason: score >= 0.58 ? 'relevant' : 'below_threshold', score: Number(score.toFixed(2)) };
 }
 
-module.exports = { assessKnowledgeRelevance, isMeaningfulRule, decodeHtmlEntities, hasCodeOrHtmlNoise, normalizeText };
+module.exports = { assessKnowledgeRelevance, isMeaningfulRule, isSpamOrUnsafeTopic, isVagueTopic, decodeHtmlEntities, hasCodeOrHtmlNoise, normalizeText, VAGUE_QUESTION_RE };

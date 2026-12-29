@@ -45,7 +45,24 @@ function generateC(ast, verificationResult, options = {}) {
   const modulePolicy = (verificationResult && verificationResult.policy) || {};
   const defaultMaxLoops = Number(modulePolicy.max_loops) > 0 ? Number(modulePolicy.max_loops) : 1000000;
   const structSet = new Set((ast.structs || []).map((s) => s.name));
-  const enumSet = new Set((ast.enums || []).map((e) => e.name));
+  const enumVariantsMap = new Map();
+  for (const e of ast.enums || []) {
+    enumVariantsMap.set(e.name, (e.variants || []).map((v) => v.name));
+  }
+  const enumSet = new Set(enumVariantsMap.keys());
+  function isExhaustiveEnumMatch(subjType, condArms) {
+    const variants = subjType ? enumVariantsMap.get(subjType) : null;
+    if (!variants || variants.length === 0) return false;
+    const covered = new Set();
+    for (const arm of condArms) {
+      for (const pat of arm.patterns || []) {
+        if (pat && pat.type === 'MemberExpr' && pat.target && pat.target.type === 'IdentExpr' && pat.target.name === subjType) {
+          covered.add(pat.field);
+        }
+      }
+    }
+    return variants.every((v) => covered.has(v));
+  }
   const arrayTypeDefs = new Map();
 
   function registerArrayType(t) {
@@ -205,8 +222,18 @@ function generateC(ast, verificationResult, options = {}) {
   lines.push('static inline int64_t ppl_max_i64(int64_t a, int64_t b) { return a > b ? a : b; }');
   lines.push('');
   lines.push('static inline uint64_t ppl_safe_div_u64(uint64_t a, uint64_t b) { return b == 0 ? 0 : a / b; }');
+  lines.push('static inline int64_t ppl_safe_div_i64(int64_t a, int64_t b) {');
+  lines.push('  if (b == 0) return 0;');
+  lines.push('  if (a == INT64_MIN && b == -1) return INT64_MAX;');
+  lines.push('  return a / b;');
+  lines.push('}');
   lines.push('static inline double ppl_safe_div_f64(double a, double b) { return b == 0.0 ? 0.0 : a / b; }');
   lines.push('static inline uint64_t ppl_safe_mod_u64(uint64_t a, uint64_t b) { return b == 0 ? 0 : a % b; }');
+  lines.push('static inline int64_t ppl_safe_mod_i64(int64_t a, int64_t b) {');
+  lines.push('  if (b == 0) return 0;');
+  lines.push('  if (a == INT64_MIN && b == -1) return 0;');
+  lines.push('  return a % b;');
+  lines.push('}');
   lines.push('static inline uint64_t ppl_math_pct_u64(uint64_t part, uint64_t total) { return total == 0 ? 0ULL : (part * 100ULL) / total; }');
   lines.push('static inline uint64_t ppl_math_pow_u64(uint64_t base, uint64_t exp) {');
   lines.push('  uint64_t r = 1ULL;');
@@ -308,17 +335,45 @@ function generateC(ast, verificationResult, options = {}) {
   lines.push('static inline bool ppl_str_contains_ci(const char* h, const char* n) {');
   lines.push('  if (!h || !n || !*n) return false;');
   lines.push('  size_t nl = strlen(n);');
-  lines.push('  for (size_t i = 0; h[i]; i++) {');
-  lines.push('    size_t j = 0;');
-  lines.push('    while (j < nl && h[i + j]) {');
+  lines.push('  unsigned char c0 = (unsigned char)n[0];');
+  lines.push('  unsigned char c0_lo = (c0 >= \'A\' && c0 <= \'Z\') ? (unsigned char)(c0 + 32) : c0;');
+  lines.push('  unsigned char c0_hi = (c0_lo >= \'a\' && c0_lo <= \'z\') ? (unsigned char)(c0_lo - 32) : c0_lo;');
+  lines.push('  if (nl == 1U) {');
+  lines.push('    if (c0_lo == c0_hi) return strchr(h, (int)c0_lo) != NULL;');
+  lines.push('    for (const unsigned char* p = (const unsigned char*)h; *p; p++) {');
+  lines.push('      if (*p == c0_lo || *p == c0_hi) return true;');
+  lines.push('    }');
+  lines.push('    return false;');
+  lines.push('  }');
+  lines.push('  size_t hl = strlen(h);');
+  lines.push('  if (hl < nl) return false;');
+  lines.push('  size_t limit = hl - nl;');
+  lines.push('  unsigned char cl = (unsigned char)n[nl - 1U];');
+  lines.push('  unsigned char cl_lo = (cl >= \'A\' && cl <= \'Z\') ? (unsigned char)(cl + 32) : cl;');
+  lines.push('  unsigned char cl_hi = (cl_lo >= \'a\' && cl_lo <= \'z\') ? (unsigned char)(cl_lo - 32) : cl_lo;');
+  lines.push('  for (size_t i = 0; i <= limit; i++) {');
+  lines.push('    if (c0_lo == c0_hi) {');
+  lines.push('      const char* hit = (const char*)memchr(h + i, (int)c0_lo, (limit - i) + 1U);');
+  lines.push('      if (!hit) return false;');
+  lines.push('      i = (size_t)(hit - h);');
+  lines.push('    } else {');
+  lines.push('      unsigned char h0 = (unsigned char)h[i];');
+  lines.push('      if (h0 != c0_lo && h0 != c0_hi) continue;');
+  lines.push('    }');
+  lines.push('    unsigned char hlast = (unsigned char)h[i + nl - 1U];');
+  lines.push('    if (hlast != cl_lo && hlast != cl_hi) continue;');
+  lines.push('    size_t j = 1U;');
+  lines.push('    while (j < nl - 1U) {');
   lines.push('      unsigned char a = (unsigned char)h[i + j];');
   lines.push('      unsigned char b = (unsigned char)n[j];');
-  lines.push('      if (a >= \'A\' && a <= \'Z\') a = (unsigned char)(a + 32);');
-  lines.push('      if (b >= \'A\' && b <= \'Z\') b = (unsigned char)(b + 32);');
-  lines.push('      if (a != b) break;');
+  lines.push('      if (a != b) {');
+  lines.push('        if (a >= \'A\' && a <= \'Z\') a = (unsigned char)(a + 32);');
+  lines.push('        if (b >= \'A\' && b <= \'Z\') b = (unsigned char)(b + 32);');
+  lines.push('        if (a != b) break;');
+  lines.push('      }');
   lines.push('      j++;');
   lines.push('    }');
-  lines.push('    if (j == nl) return true;');
+  lines.push('    if (j == nl - 1U) return true;');
   lines.push('  }');
   lines.push('  return false;');
   lines.push('}');
@@ -1421,9 +1476,17 @@ function generateC(ast, verificationResult, options = {}) {
           if (isFloatExpr(node.left, scopeTypes) || isFloatExpr(node.right, scopeTypes)) {
             return `ppl_safe_div_f64((double)(${l}), (double)(${r}))`;
           }
+          if (inferQuickType(node.left, scopeTypes) === 'i64' || inferQuickType(node.right, scopeTypes) === 'i64') {
+            return `ppl_safe_div_i64((int64_t)(${l}), (int64_t)(${r}))`;
+          }
           return `ppl_safe_div_u64((uint64_t)(${l}), (uint64_t)(${r}))`;
         }
-        if (node.op === '%') return `ppl_safe_mod_u64((uint64_t)(${l}), (uint64_t)(${r}))`;
+        if (node.op === '%') {
+          if (inferQuickType(node.left, scopeTypes) === 'i64' || inferQuickType(node.right, scopeTypes) === 'i64') {
+            return `ppl_safe_mod_i64((int64_t)(${l}), (int64_t)(${r}))`;
+          }
+          return `ppl_safe_mod_u64((uint64_t)(${l}), (uint64_t)(${r}))`;
+        }
         return `((${l}) ${node.op} (${r}))`;
       }
       case 'CallExpr': {
@@ -1677,7 +1740,10 @@ function generateC(ast, verificationResult, options = {}) {
   function inferQuickType(node, scopeTypes) {
     if (!node) return 'u64';
     if (node.inferredType) return node.inferredType;
-    if (node.type === 'IntLiteral') return 'u64';
+    if (node.type === 'IntLiteral') {
+      const neg = typeof node.value === 'string' ? node.value.startsWith('-') : Number(node.value) < 0;
+      return neg ? 'i64' : 'u64';
+    }
     if (node.type === 'FloatLiteral') return 'f64';
     if (node.type === 'BoolLiteral') return 'bool';
     if (node.type === 'StringLiteral') return 'str';
@@ -1689,9 +1755,13 @@ function generateC(ast, verificationResult, options = {}) {
       return arrType;
     }
     if (node.type === 'IdentExpr' && scopeTypes && scopeTypes.has(node.name)) return scopeTypes.get(node.name);
-    if (node.type === 'UnaryExpr' && node.op === '!') return 'bool';
+    if (node.type === 'UnaryExpr') {
+      if (node.op === 'not' || node.op === '!') return 'bool';
+      if (node.op === '-') return inferQuickType(node.operand, scopeTypes) === 'f64' ? 'f64' : 'i64';
+      return inferQuickType(node.operand, scopeTypes);
+    }
     if (node.type === 'BinaryExpr') {
-      if (['==', '!=', '<', '<=', '>', '>=', '&&', '||'].includes(node.op)) return 'bool';
+      if (['==', '!=', '<', '<=', '>', '>=', '&&', '||', 'and', 'or'].includes(node.op)) return 'bool';
       const lt = inferQuickType(node.left, scopeTypes);
       const rt = inferQuickType(node.right, scopeTypes);
       if (lt === 'f64' || rt === 'f64') return 'f64';
@@ -1741,6 +1811,12 @@ function generateC(ast, verificationResult, options = {}) {
       }
       case 'ExprStmt': {
         lines.push(`${pad}${emitExpr(stmt.expr, scopeTypes)};`);
+        break;
+      }
+      case 'Block': {
+        lines.push(`${pad}{`);
+        emitBlock(stmt, indent + 1, maxLoops, new Map(scopeTypes));
+        lines.push(`${pad}}`);
         break;
       }
       case 'IfStmt': {
@@ -1798,21 +1874,39 @@ function generateC(ast, verificationResult, options = {}) {
         const arms = stmt.arms || [];
         let openedIf = false;
         let wildcardArm = null;
+        const condArms = [];
         for (const arm of arms) {
           if (arm.isWildcard && (!arm.patterns || arm.patterns.length === 0)) {
             wildcardArm = arm;
             continue;
           }
-          const conds = (arm.patterns || []).map((pat) => {
+          if (arm.isWildcard) wildcardArm = arm;
+          if ((arm.patterns || []).length > 0) condArms.push(arm);
+        }
+        const exhaustiveEnum = !wildcardArm && isExhaustiveEnumMatch(subjType, condArms);
+        if (exhaustiveEnum && condArms.length === 1) {
+          lines.push(`${pad}(void)ppl_match_${lid};`);
+          lines.push(`${pad}{`);
+          emitBlock(condArms[0].body, indent + 1, maxLoops, scopeTypes);
+          lines.push(`${pad}}`);
+          break;
+        }
+        for (let i = 0; i < condArms.length; i++) {
+          const arm = condArms[i];
+          if (exhaustiveEnum && openedIf && i === condArms.length - 1) {
+            lines.push(`${pad}} else {`);
+            emitBlock(arm.body, indent + 1, maxLoops, scopeTypes);
+            lines.push(`${pad}}`);
+            openedIf = false;
+            break;
+          }
+          const conds = arm.patterns.map((pat) => {
             const pExpr = emitExpr(pat, scopeTypes);
             return isStr ? `ppl_str_eq(ppl_match_${lid}, ${pExpr})` : `(ppl_match_${lid} == (${pExpr}))`;
           });
-          if (arm.isWildcard) wildcardArm = arm;
-          if (conds.length > 0) {
-            lines.push(`${pad}${openedIf ? '} else if' : 'if'} (${conds.join(' || ')}) {`);
-            openedIf = true;
-            emitBlock(arm.body, indent + 1, maxLoops, scopeTypes);
-          }
+          lines.push(`${pad}${openedIf ? '} else if' : 'if'} (${conds.join(' || ')}) {`);
+          openedIf = true;
+          emitBlock(arm.body, indent + 1, maxLoops, scopeTypes);
         }
         if (wildcardArm) {
           if (openedIf) {

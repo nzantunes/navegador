@@ -12,12 +12,27 @@
   }
   applyAntiWarningCookie();
 
+  function isElectronFileContext() {
+    try {
+      return !!(window.torBrowserAPI && window.torBrowserAPI.isElectron && window.location && window.location.protocol === 'file:');
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function getBridgeApiBaseUrl() {
+    return isElectronFileContext() ? 'http://localhost:8080' : '';
+  }
+
   // Só injeta o cabeçalho em requisições para o PRÓPRIO servidor. Em domínios de terceiros
   // (ipify, Google etc.) um cabeçalho customizado força preflight CORS e a requisição falha.
   function isSameOriginUrl(u) {
     try {
       if (!u) return true;
-      const parsed = new URL(u, window.location.href);
+      const raw = String(u).trim();
+      if (/^(data|blob|file|about|chrome|devtools):/i.test(raw)) return false;
+      const parsed = new URL(raw, window.location.href);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
       return parsed.origin === window.location.origin || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
     } catch (e) {
       return true;
@@ -60,7 +75,12 @@
     const reqMethod = String((init && init.method) || (isReqObj && resource.method) || 'GET').toUpperCase();
     const reqSignal = (init && init.signal) || (isReqObj ? resource.signal : undefined);
 
-    const t0 = Date.now();
+    const markSuccess = (res, startMs) => {
+      window.__pplLastRttMs = Math.max(1, Date.now() - startMs);
+      window.__pplConnErrorStreak = 0;
+      return res;
+    };
+
     const doCall = () => {
       if (typeof resource === 'string' || isUrlObj) {
         return originalFetch.call(this, url, reqInit);
@@ -73,21 +93,40 @@
       }
     };
 
-    return doCall().then((res) => {
-      window.__pplLastRttMs = Math.max(1, Date.now() - t0);
-      window.__pplConnErrorStreak = 0;
-      return res;
-    }).catch((err) => {
+    const t0 = Date.now();
+    return doCall().then((res) => markSuccess(res, t0)).catch((err) => {
+      const isAborted = Boolean((err && err.name === 'AbortError') || (reqSignal && reqSignal.aborted));
+      if (isAborted) throw err;
       window.__pplConnErrorStreak = (window.__pplConnErrorStreak || 0) + 1;
       const isGet = reqMethod === 'GET';
-      if (!isGet || (reqSignal && reqSignal.aborted) || (isReqObj && resource.bodyUsed)) throw err;
+      if (!isGet || (isReqObj && resource.bodyUsed)) throw err;
       const isMobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || '');
       const waitMs = (typeof window.__pplAdaptiveBackoffMs === 'function')
         ? window.__pplAdaptiveBackoffMs(window.__pplConnErrorStreak, window.__pplLastRttMs || 120, isMobile)
         : 350;
       return new Promise((resolve, reject) => {
-        setTimeout(() => {
-          doCall().then(resolve).catch(reject);
+        let timerId = null;
+        const onAbort = () => {
+          if (timerId !== null) {
+            clearTimeout(timerId);
+            timerId = null;
+          }
+          reject((reqSignal && reqSignal.reason) || err);
+        };
+        if (reqSignal && typeof reqSignal.addEventListener === 'function') {
+          reqSignal.addEventListener('abort', onAbort, { once: true });
+        }
+        timerId = setTimeout(() => {
+          timerId = null;
+          if (reqSignal && typeof reqSignal.removeEventListener === 'function') {
+            try { reqSignal.removeEventListener('abort', onAbort); } catch (e) {}
+          }
+          if (reqSignal && reqSignal.aborted) {
+            reject(reqSignal.reason || err);
+            return;
+          }
+          const t1 = Date.now();
+          doCall().then((res) => markSuccess(res, t1)).then(resolve).catch(reject);
         }, waitMs);
       });
     });
@@ -184,16 +223,26 @@
     const appVer = (metaVer && metaVer.content) || '';
 
     function flushClientErrors() {
-      flushTimer = null;
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
       if (!errQueue.length) return;
+      const isFileProto = Boolean(typeof location !== 'undefined' && location && location.protocol === 'file:');
+      const isElectronFile = isElectronFileContext();
+      if (isFileProto && !isElectronFile) {
+        errQueue.length = 0;
+        return;
+      }
       const batch = errQueue.splice(0, 15);
       const body = JSON.stringify({ errors: batch });
+      const logUrl = getBridgeApiBaseUrl() + '/api/client-log';
       try {
-        if (navigator.sendBeacon) {
+        if (!isFileProto && navigator.sendBeacon) {
           const blob = new Blob([body], { type: 'application/json' });
-          if (navigator.sendBeacon('/api/client-log', blob)) return;
+          if (navigator.sendBeacon(logUrl, blob)) return;
         }
-        originalFetch('/api/client-log', {
+        originalFetch(logUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body,
@@ -257,19 +306,52 @@
         stack: (r && r.stack) || ''
       });
     });
+    let cancelActiveVoiceOnHide = null;
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', () => {
+        flushClientErrors();
+        if (typeof cancelActiveVoiceOnHide === 'function') {
+          try { cancelActiveVoiceOnHide(); } catch (e) {}
+        }
+      });
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden && errQueue.length) flushClientErrors();
+      });
+    }
 
     // =========================================================================
     // MOTOR UNIVERSAL DE VOZ PAPALÉGUAS (APK Android Nativo + Web Speech + Whisper)
     // =========================================================================
     let pendingTopNativeVoice = null;
     const iframeVoiceWaiters = new Map();
+    const relayedVoiceCancels = new Map();
+
+    function isTopFrame() {
+      try {
+        return (!window.parent || window.parent === window) && (!window.top || window.top === window);
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function hasSupportedNativeVoice(bridge) {
+      try {
+        if (!bridge || typeof bridge.startVoiceRecognition !== 'function') return false;
+        if (typeof bridge.supportsNativeVoice === 'function' && !bridge.supportsNativeVoice()) return false;
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
 
     function getLocalAndroidVoiceBridge() {
+      // MainActivity.deliverNativeVoiceResult() executa window.__pplDeliverNativeVoiceResult apenas no frame topo.
+      // Em iframes (ex.: newtab.html / chat.html dentro de index.html), precisamos retransmitir via postMessage ao topo.
+      if (!isTopFrame()) return null;
       try {
-        if (window.PapaleguasAndroid && typeof window.PapaleguasAndroid.startVoiceRecognition === 'function') {
-          if (typeof window.PapaleguasAndroid.supportsNativeVoice === 'function' && !window.PapaleguasAndroid.supportsNativeVoice()) {
-            return null;
-          }
+        if (hasSupportedNativeVoice(window.PapaleguasAndroid)) {
           return window.PapaleguasAndroid;
         }
       } catch (e) {}
@@ -279,20 +361,19 @@
     function canUseAndroidNativeVoice() {
       if (getLocalAndroidVoiceBridge()) return true;
       try {
-        if (window.parent && window.parent !== window && window.parent.PapaleguasAndroid
-            && typeof window.parent.PapaleguasAndroid.startVoiceRecognition === 'function') {
-          if (typeof window.parent.PapaleguasAndroid.supportsNativeVoice === 'function'
-              && !window.parent.PapaleguasAndroid.supportsNativeVoice()) {
-            return false;
-          }
+        if (window.parent && window.parent !== window && hasSupportedNativeVoice(window.parent.PapaleguasAndroid)) {
+          return true;
+        }
+      } catch (e) {}
+      try {
+        if (window.top && window.top !== window && hasSupportedNativeVoice(window.top.PapaleguasAndroid)) {
           return true;
         }
       } catch (e) {}
       return false;
     }
 
-    // Recebe resposta do RecognizerIntent nativo do Android na janela principal (MainActivity.java)
-    window.__pplDeliverNativeVoiceResult = function (transcript, errorCode) {
+    function settlePendingTopVoice(transcript, errorCode) {
       const target = pendingTopNativeVoice;
       pendingTopNativeVoice = null;
       const text = String(transcript || '').trim();
@@ -312,14 +393,38 @@
           }, '*');
         } catch (e) {}
       }
-    };
+    }
+
+    // Recebe resposta do RecognizerIntent nativo do Android na janela principal (MainActivity.java)
+    window.__pplDeliverNativeVoiceResult = settlePendingTopVoice;
 
     window.addEventListener('message', (ev) => {
       const d = ev && ev.data;
       if (!d || typeof d !== 'object') return;
       if (d.type === 'ppl-native-voice-request' && d.reqId) {
+        const reqKey = String(d.reqId);
         const bridge = getLocalAndroidVoiceBridge();
         if (!bridge) {
+          if (window.parent && window.parent !== window) {
+            requestAndroidNativeVoice(d.lang, d.prompt, (cancelFn) => {
+              relayedVoiceCancels.set(reqKey, cancelFn);
+            }).then((res) => {
+              const wasCancelled = !relayedVoiceCancels.has(reqKey);
+              relayedVoiceCancels.delete(reqKey);
+              if (wasCancelled) return;
+              try {
+                if (ev.source) {
+                  ev.source.postMessage({
+                    type: 'ppl-native-voice-response',
+                    reqId: d.reqId,
+                    transcript: res && res.transcript ? res.transcript : '',
+                    errorCode: res && res.errorCode ? res.errorCode : ''
+                  }, '*');
+                }
+              } catch (e) {}
+            });
+            return;
+          }
           try {
             if (ev.source) {
               ev.source.postMessage({
@@ -332,9 +437,12 @@
           } catch (e) {}
           return;
         }
+        if (pendingTopNativeVoice) {
+          settlePendingTopVoice('', 'cancelled');
+        }
         pendingTopNativeVoice = {
           sourceWindow: ev.source,
-          reqId: String(d.reqId)
+          reqId: reqKey
         };
         try {
           bridge.startVoiceRecognition(String(d.lang || 'pt-BR'), String(d.prompt || ''));
@@ -351,6 +459,16 @@
             }
           } catch (err2) {}
         }
+      } else if (d.type === 'ppl-native-voice-cancel' && d.reqId) {
+        const reqKey = String(d.reqId);
+        const relayCancel = relayedVoiceCancels.get(reqKey);
+        if (relayCancel) {
+          relayedVoiceCancels.delete(reqKey);
+          try { relayCancel(); } catch (e) {}
+        }
+        if (pendingTopNativeVoice && pendingTopNativeVoice.reqId === reqKey) {
+          pendingTopNativeVoice = null;
+        }
       } else if (d.type === 'ppl-native-voice-response' && d.reqId) {
         const waiter = iframeVoiceWaiters.get(String(d.reqId));
         if (waiter) {
@@ -360,34 +478,66 @@
       }
     });
 
-    function requestAndroidNativeVoice(lang, promptText) {
+    function requestAndroidNativeVoice(lang, promptText, onCancel) {
       return new Promise((resolve) => {
         let settled = false;
+        let topEntry = null;
+        let iframeReqId = '';
+        let timer = null;
         const finish = (txt, err) => {
           if (settled) return;
           settled = true;
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          if (iframeReqId) {
+            const cancelledReqId = iframeReqId;
+            iframeVoiceWaiters.delete(cancelledReqId);
+            iframeReqId = '';
+            if (err === 'cancelled' && window.parent && window.parent !== window) {
+              try {
+                window.parent.postMessage({
+                  type: 'ppl-native-voice-cancel',
+                  reqId: cancelledReqId
+                }, '*');
+              } catch (e) {}
+            }
+          }
+          if (topEntry && pendingTopNativeVoice === topEntry) {
+            pendingTopNativeVoice = null;
+          }
+          topEntry = null;
           resolve({ transcript: String(txt || '').trim(), errorCode: String(err || '').trim() });
         };
-        const timer = setTimeout(() => finish('', 'timeout'), 30000);
-        const done = (txt, err) => {
-          clearTimeout(timer);
-          finish(txt, err);
-        };
+        const timeoutMs = (typeof window !== 'undefined' && Number(window.__pplNativeVoiceTimeoutMs) > 0)
+          ? Number(window.__pplNativeVoiceTimeoutMs)
+          : 30000;
+        timer = setTimeout(() => finish('', 'timeout'), timeoutMs);
+        const done = (txt, err) => finish(txt, err);
+
+        if (typeof onCancel === 'function') {
+          try { onCancel(() => finish('', 'cancelled')); } catch (e) {}
+        }
 
         const localBridge = getLocalAndroidVoiceBridge();
         if (localBridge) {
-          pendingTopNativeVoice = { callback: done };
+          if (pendingTopNativeVoice) {
+            settlePendingTopVoice('', 'cancelled');
+          }
+          topEntry = { callback: done };
+          pendingTopNativeVoice = topEntry;
           try {
             localBridge.startVoiceRecognition(String(lang || 'pt-BR'), String(promptText || ''));
           } catch (e) {
-            pendingTopNativeVoice = null;
-            done('', 'unavailable');
+            finish('', 'unavailable');
           }
           return;
         }
 
         if (window.parent && window.parent !== window) {
           const reqId = 'v_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+          iframeReqId = reqId;
           iframeVoiceWaiters.set(reqId, done);
           try {
             window.parent.postMessage({
@@ -399,9 +549,10 @@
             return;
           } catch (e) {
             iframeVoiceWaiters.delete(reqId);
+            iframeReqId = '';
           }
         }
-        done('', 'unavailable');
+        finish('', 'unavailable');
       });
     }
 
@@ -439,7 +590,38 @@
       else container.appendChild(st);
     }
 
+    function getOriginalPlaceholder(el) {
+      if (!el) return '';
+      if (typeof el._pplOrigPlaceholder === 'string') return el._pplOrigPlaceholder;
+      const raw = (typeof el.getAttribute === 'function' ? el.getAttribute('placeholder') : el.placeholder) || '';
+      const clean = /^(⚠️|🎙️|⏳)\s/.test(raw) ? '' : raw;
+      el._pplOrigPlaceholder = clean;
+      return clean;
+    }
+
+    function clearPlaceholderTimer(el) {
+      if (el && el._pplPlaceholderTimer) {
+        clearTimeout(el._pplPlaceholderTimer);
+        el._pplPlaceholderTimer = null;
+      }
+    }
+
+    function scheduleTempPlaceholder(el, msg, matchToken, restoreVal, delayMs) {
+      if (!el || !msg) return;
+      clearPlaceholderTimer(el);
+      el.placeholder = msg;
+      el._pplPlaceholderTimer = setTimeout(() => {
+        el._pplPlaceholderTimer = null;
+        if (el && matchToken && String(el.placeholder || '').indexOf(matchToken) !== -1) {
+          el.placeholder = restoreVal;
+        }
+      }, delayMs);
+    }
+
     let currentUniversalVoiceSession = null;
+    cancelActiveVoiceOnHide = () => {
+      if (currentUniversalVoiceSession) currentUniversalVoiceSession.cancel();
+    };
 
     async function startUniversalVoice(opts) {
       opts = opts || {};
@@ -466,10 +648,16 @@
         try { inputEl.blur(); } catch (e) {}
       }
 
-      const prevPlaceholder = inputEl ? (inputEl.getAttribute('placeholder') || '') : '';
-      const prevTitle = buttonEl ? (buttonEl.getAttribute('title') || '') : '';
+      const prevPlaceholder = getOriginalPlaceholder(inputEl);
+      const prevTitle = (buttonEl && typeof buttonEl._pplOrigTitle === 'string')
+        ? buttonEl._pplOrigTitle
+        : (buttonEl ? (buttonEl.getAttribute('title') || '') : '');
+      if (buttonEl && typeof buttonEl._pplOrigTitle !== 'string') {
+        buttonEl._pplOrigTitle = prevTitle;
+      }
 
       const setUiListening = (active, customPlaceholder) => {
+        if (active) clearPlaceholderTimer(inputEl);
         if (buttonEl) {
           buttonEl.classList.toggle('listening', !!active);
           buttonEl.classList.toggle('is-listening', !!active);
@@ -485,6 +673,7 @@
 
       const deliverFinalText = (rawText) => {
         const clean = String(rawText || '').trim();
+        clearPlaceholderTimer(inputEl);
         setUiListening(false);
         currentUniversalVoiceSession = null;
         if (!clean) {
@@ -514,47 +703,60 @@
       // 1. APK Android Nativo (RecognizerIntent oficial do sistema Android)
       if (canUseAndroidNativeVoice()) {
         let cancelled = false;
-        currentUniversalVoiceSession = {
-          buttonEl,
-          inputEl,
-          stop: () => {},
-          cancel: () => {
-            cancelled = true;
-            setUiListening(false);
+        let cancelNativeWait = null;
+        const cancelNativeSession = () => {
+          if (cancelled) return;
+          cancelled = true;
+          if (cancelNativeWait) {
+            try { cancelNativeWait(); } catch (e) {}
+            cancelNativeWait = null;
+          }
+          setUiListening(false);
+          if (currentUniversalVoiceSession === nativeSession) {
             currentUniversalVoiceSession = null;
-            if (typeof opts.onEnd === 'function') {
-              try { opts.onEnd(false, ''); } catch (e) {}
-            }
+          }
+          if (typeof opts.onEnd === 'function') {
+            try { opts.onEnd(false, ''); } catch (e) {}
           }
         };
+        const nativeSession = {
+          buttonEl,
+          inputEl,
+          stop: cancelNativeSession,
+          cancel: cancelNativeSession
+        };
+        currentUniversalVoiceSession = nativeSession;
         setUiListening(true);
-        const nativeRes = await requestAndroidNativeVoice(lang, promptText);
+        const nativeRes = await requestAndroidNativeVoice(lang, promptText, (fn) => { cancelNativeWait = fn; });
+        cancelNativeWait = null;
         if (cancelled) return;
         if (nativeRes.transcript) {
           deliverFinalText(nativeRes.transcript);
           return;
         }
         if (nativeRes.errorCode === 'cancelled' || nativeRes.errorCode === 'no-match') {
+          setUiListening(false);
           if (nativeRes.errorCode === 'no-match' && inputEl) {
-            inputEl.placeholder = '⚠️ Não entendi. Toque no microfone e fale novamente.';
-            setTimeout(() => {
-              if (inputEl && inputEl.placeholder.indexOf('Não entendi') !== -1) inputEl.placeholder = prevPlaceholder;
-            }, 2400);
-          } else {
-            setUiListening(false);
+            scheduleTempPlaceholder(
+              inputEl,
+              '⚠️ Não entendi. Toque no microfone e fale novamente.',
+              'Não entendi',
+              prevPlaceholder,
+              2400
+            );
           }
-          if (buttonEl) {
-            buttonEl.classList.remove('listening', 'is-listening');
-            buttonEl.title = prevTitle;
+          if (currentUniversalVoiceSession === nativeSession) {
+            currentUniversalVoiceSession = null;
           }
-          currentUniversalVoiceSession = null;
           if (typeof opts.onEnd === 'function') {
             try { opts.onEnd(false, ''); } catch (e) {}
           }
           return;
         }
         // Se retornou 'unavailable' ou 'timeout', cai automaticamente para captura via WebView (Whisper / SpeechRecognition)
-        currentUniversalVoiceSession = null;
+        if (currentUniversalVoiceSession === nativeSession) {
+          currentUniversalVoiceSession = null;
+        }
       }
 
       // 2. Captura via MediaRecorder + /api/whisper (com fallback bidirecional para Web Speech API)
@@ -562,11 +764,75 @@
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
           return false;
         }
+        let stream = null;
+        let audioCtx = null;
+        let rafId = null;
+        let silenceTimer = null;
+        let maxTimer = null;
+        let whisperTimeoutId = null;
+        let whisperAbortCtrl = null;
+        let stopping = false;
+        let cancelling = false;
+        let ended = false;
+        let sessionRef = null;
+
+        const cleanupStream = () => {
+          if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+          if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+          if (maxTimer) { clearTimeout(maxTimer); maxTimer = null; }
+          if (whisperTimeoutId) { clearTimeout(whisperTimeoutId); whisperTimeoutId = null; }
+          if (stream) {
+            try { stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+            stream = null;
+          }
+          if (audioCtx && audioCtx.state !== 'closed') {
+            try { audioCtx.close(); } catch (e) {}
+          }
+          audioCtx = null;
+        };
+
+        const endWithoutResult = (customPlaceholder, matchToken, err) => {
+          if (ended) return;
+          ended = true;
+          setUiListening(false);
+          if (currentUniversalVoiceSession === sessionRef) {
+            currentUniversalVoiceSession = null;
+          }
+          if (customPlaceholder && inputEl) {
+            scheduleTempPlaceholder(inputEl, customPlaceholder, matchToken, prevPlaceholder, 2500);
+          }
+          if (err && typeof opts.onError === 'function') {
+            try { opts.onError(err); } catch (e) {}
+          }
+          if (typeof opts.onEnd === 'function') {
+            try { opts.onEnd(false, ''); } catch (e) {}
+          }
+        };
+
+        let cancelledBeforeStart = false;
+        const pendingSession = {
+          buttonEl,
+          inputEl,
+          stop: () => { pendingSession.cancel(); },
+          cancel: () => {
+            if (cancelledBeforeStart) return;
+            cancelledBeforeStart = true;
+            endWithoutResult();
+          }
+        };
+        sessionRef = pendingSession;
+        currentUniversalVoiceSession = pendingSession;
+        setUiListening(true);
+
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({
+          stream = await navigator.mediaDevices.getUserMedia({
             audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true },
             video: false
           });
+          if (cancelledBeforeStart) {
+            cleanupStream();
+            return true;
+          }
           const mimeType = pickBestRecorderMimeType();
           const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
           const chunks = [];
@@ -574,13 +840,7 @@
             if (ev.data && ev.data.size > 0) chunks.push(ev.data);
           };
 
-          let audioCtx = null;
           let analyser = null;
-          let rafId = null;
-          let silenceTimer = null;
-          let maxTimer = null;
-          let stopping = false;
-          let cancelling = false;
           let hasSpoken = false;
 
           try {
@@ -590,22 +850,20 @@
               if (audioCtx.state === 'suspended') {
                 await audioCtx.resume().catch(() => {});
               }
+              if (cancelledBeforeStart) {
+                cleanupStream();
+                return true;
+              }
               const srcNode = audioCtx.createMediaStreamSource(stream);
               analyser = audioCtx.createAnalyser();
               analyser.fftSize = 512;
               srcNode.connect(analyser);
             }
           } catch (e) {}
-
-          const cleanupStream = () => {
-            if (rafId) cancelAnimationFrame(rafId);
-            if (silenceTimer) clearTimeout(silenceTimer);
-            if (maxTimer) clearTimeout(maxTimer);
-            try { stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
-            if (audioCtx && audioCtx.state !== 'closed') {
-              try { audioCtx.close(); } catch (e) {}
-            }
-          };
+          if (cancelledBeforeStart) {
+            cleanupStream();
+            return true;
+          }
 
           const finishRecording = () => {
             if (stopping) return;
@@ -619,89 +877,102 @@
             recorder.onstop = async () => {
               cleanupStream();
               if (cancelling) {
-                setUiListening(false);
-                currentUniversalVoiceSession = null;
-                if (typeof opts.onEnd === 'function') {
-                  try { opts.onEnd(false, ''); } catch (e) {}
-                }
+                endWithoutResult();
                 return;
               }
               const blobType = mimeType || recorder.mimeType || 'audio/webm';
               const blob = new Blob(chunks, { type: blobType });
               if (!chunks.length || blob.size < 600) {
-                setUiListening(false);
-                currentUniversalVoiceSession = null;
-                if (inputEl) {
-                  inputEl.placeholder = '⚠️ Áudio muito curto. Fale novamente.';
-                  setTimeout(() => {
-                    if (inputEl && inputEl.placeholder.indexOf('muito curto') !== -1) inputEl.placeholder = prevPlaceholder;
-                  }, 2400);
-                }
-                if (typeof opts.onEnd === 'function') {
-                  try { opts.onEnd(false, ''); } catch (e) {}
-                }
+                endWithoutResult('⚠️ Áudio muito curto. Fale novamente.', 'muito curto');
                 return;
               }
 
+              let timedOut = false;
+              const whisperTimeoutMs = Math.max(3000, Number(opts.whisperTimeoutMs) || 20000);
+              whisperAbortCtrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+              whisperTimeoutId = setTimeout(() => {
+                timedOut = true;
+                if (whisperAbortCtrl) {
+                  try { whisperAbortCtrl.abort(); } catch (e) {}
+                }
+              }, whisperTimeoutMs);
+
               try {
-                const isElectronFile = !!(window.torBrowserAPI && window.torBrowserAPI.isElectron && window.location.protocol === 'file:');
-                const baseUrl = isElectronFile ? 'http://localhost:8080' : '';
+                const baseUrl = getBridgeApiBaseUrl();
                 const res = await window.fetch(baseUrl + '/api/whisper', {
                   method: 'POST',
                   headers: { 'Content-Type': blobType },
-                  body: blob
+                  body: blob,
+                  signal: whisperAbortCtrl ? whisperAbortCtrl.signal : undefined
                 });
                 const data = await res.json().catch(() => ({}));
+                if (cancelling) {
+                  endWithoutResult();
+                  return;
+                }
                 if (res.ok && data && typeof data.text === 'string' && data.text.trim()) {
+                  ended = true;
                   deliverFinalText(data.text.trim());
                   return;
                 }
                 if (allowSpeechFallback && startWebSpeechCapture(false)) {
+                  ended = true;
                   return;
                 }
-                setUiListening(false);
-                currentUniversalVoiceSession = null;
-                if (inputEl) {
-                  inputEl.placeholder = '⚠️ Não entendi. Tente falar mais perto.';
-                  setTimeout(() => {
-                    if (inputEl && inputEl.placeholder.indexOf('Não entendi') !== -1) inputEl.placeholder = prevPlaceholder;
-                  }, 2600);
-                }
-                if (typeof opts.onEnd === 'function') {
-                  try { opts.onEnd(false, ''); } catch (e) {}
-                }
+                endWithoutResult('⚠️ Não entendi. Tente falar mais perto.', 'Não entendi');
               } catch (err) {
-                if (allowSpeechFallback && startWebSpeechCapture(false)) {
+                if (cancelling) {
+                  endWithoutResult();
                   return;
                 }
-                setUiListening(false);
-                currentUniversalVoiceSession = null;
-                if (typeof opts.onError === 'function') {
-                  try { opts.onError(err); } catch (e) {}
+                if (allowSpeechFallback && startWebSpeechCapture(false)) {
+                  ended = true;
+                  return;
                 }
-                if (typeof opts.onEnd === 'function') {
-                  try { opts.onEnd(false, ''); } catch (e) {}
+                if (timedOut) {
+                  endWithoutResult('⚠️ Tempo esgotado na transcrição. Tente novamente.', 'Tempo esgotado', err);
+                  return;
                 }
+                endWithoutResult('', '', err);
+              } finally {
+                if (whisperTimeoutId) { clearTimeout(whisperTimeoutId); whisperTimeoutId = null; }
+                whisperAbortCtrl = null;
               }
             };
             try {
               recorder.stop();
             } catch (e) {
               cleanupStream();
-              setUiListening(false);
-              currentUniversalVoiceSession = null;
+              endWithoutResult();
             }
           };
 
-          currentUniversalVoiceSession = {
+          sessionRef = {
             buttonEl,
             inputEl,
-            stop: () => finishRecording(),
+            stop: () => {
+              if (stopping && whisperAbortCtrl) {
+                sessionRef.cancel();
+                return;
+              }
+              finishRecording();
+            },
             cancel: () => {
               cancelling = true;
-              finishRecording();
+              if (whisperTimeoutId) { clearTimeout(whisperTimeoutId); whisperTimeoutId = null; }
+              if (whisperAbortCtrl) {
+                try { whisperAbortCtrl.abort(); } catch (e) {}
+                whisperAbortCtrl = null;
+              }
+              if (!stopping) {
+                finishRecording();
+              } else {
+                cleanupStream();
+              }
+              endWithoutResult();
             }
           };
+          currentUniversalVoiceSession = sessionRef;
 
           setUiListening(true);
           recorder.start(120);
@@ -736,6 +1007,15 @@
           }, 8500);
           return true;
         } catch (err) {
+          cleanupStream();
+          if (currentUniversalVoiceSession === sessionRef || currentUniversalVoiceSession === pendingSession) {
+            currentUniversalVoiceSession = null;
+          }
+          if (cancelledBeforeStart) {
+            endWithoutResult();
+            return true;
+          }
+          setUiListening(false);
           return false;
         }
       };
@@ -756,6 +1036,7 @@
           let fellBack = false;
 
           rec.onresult = (ev) => {
+            if (gotFinal || fellBack) return;
             let interim = '';
             let finalTxt = '';
             for (let i = ev.resultIndex || 0; i < ev.results.length; i++) {
@@ -774,6 +1055,7 @@
             }
             if (finalTxt && finalTxt.trim()) {
               gotFinal = true;
+              try { rec.stop(); } catch (e) {}
               deliverFinalText(finalTxt.trim());
             }
           };

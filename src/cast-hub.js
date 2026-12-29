@@ -569,7 +569,8 @@
       const sub = connecting
         ? 'Conectando ao dispositivo…'
         : (ip ? protoLabel + ' · IP ' + esc(ip) : 'Pronta para conectar');
-      const btn = (isCast && !canServerCast)
+      const needsGoogleCastSdk = isCast && (!d.protocol || d.protocol === 'castv2');
+      const btn = (needsGoogleCastSdk && !canServerCast)
         ? '<button type="button" data-cast="1">▶ Conectar</button>'
         : (connecting
           ? '<button type="button" class="is-busy" disabled data-ip="' + esc(ip) + '"><i class="pch-spin"></i>Conectando…</button>'
@@ -612,7 +613,8 @@
     if (state.scanning && !force) return;
     const token = ++scanToken;
     if (scanAbortCtrl) { try { scanAbortCtrl.abort(); } catch (e) {} }
-    scanAbortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    scanAbortCtrl = ctrl;
     state.devices = [];
     setScanning(true, state.remote ? 'Descobrindo o Wi-Fi do celular e testando os endereços mais comuns…' : 'Consultando o servidor e o seu aparelho…');
     renderDevices();
@@ -633,10 +635,13 @@
       setScanning(true, (slow ? 'Demorando mais que o normal, ainda procurando… ' : '') + (txt || 'Procurando…') + ' · ' + secs + 's');
     }, 700);
 
-    const hardTimeout = new Promise((r) => setTimeout(() => {
-      if (scanAbortCtrl) { try { scanAbortCtrl.abort(); } catch (e) {} }
-      r();
-    }, hardLimitMs));
+    let hardTimer = null;
+    const hardTimeout = new Promise((r) => {
+      hardTimer = setTimeout(() => {
+        if (token === scanToken && ctrl) { try { ctrl.abort(); } catch (e) {} }
+        r();
+      }, hardLimitMs);
+    });
     try {
       await Promise.race([
         c.scanDevices((dev) => {
@@ -644,14 +649,17 @@
           if (state.devices.some((d) => d.ip === dev.ip)) return;
           state.devices.push(dev);
           renderDevices();
-          if (!state.scanning) setScanning(false, state.devices.length + ' TV(s) encontrada(s).');
           const ipInput = document.getElementById('pch-ip');
           if (ipInput && !ipInput.value) ipInput.value = dev.ip;
-        }, { force: Boolean(force), signal: scanAbortCtrl ? scanAbortCtrl.signal : undefined }),
+        }, { force: Boolean(force), signal: ctrl ? ctrl.signal : undefined }),
         hardTimeout
       ]);
-    } catch (e) {}
-    clearInterval(noteTimer);
+    } catch (e) {
+    } finally {
+      clearInterval(noteTimer);
+      if (hardTimer !== null) clearTimeout(hardTimer);
+      if (scanAbortCtrl === ctrl) scanAbortCtrl = null;
+    }
     if (token !== scanToken) return;
     if (state.devices.length > 1 && root.PplClientOffload && typeof root.PplClientOffload.rankCastDevices === 'function') {
       try {
@@ -721,11 +729,19 @@
     const c = cc();
     const lanOrigin = (c && c.lastScanInfo && c.lastScanInfo.serverLanOrigin) || '';
     const sameNet = Boolean(c && c.lastScanInfo && c.lastScanInfo.serverSameNetwork);
-    if (m && m.videoId && lanOrigin && sameNet) {
+    const rawStream = String((m && m.streamUrl) || '').trim();
+    const usableStream = rawStream && !/^blob:/i.test(rawStream) ? rawStream : '';
+    if (m && m.videoId && lanOrigin && sameNet && !usableStream) {
       return lanOrigin + '/api/stream-video?v=' + encodeURIComponent(m.videoId);
     }
-    const raw = (m && m.streamUrl) || (m && m.videoId ? (location.origin + '/api/stream-video?v=' + encodeURIComponent(m.videoId)) : '');
+    const raw = usableStream || (m && m.videoId ? ((lanOrigin && sameNet ? lanOrigin : location.origin) + '/api/stream-video?v=' + encodeURIComponent(m.videoId)) : '');
     if (!raw) return '';
+    if (lanOrigin && sameNet) {
+      if (raw.startsWith('/')) return lanOrigin + raw;
+      if (/^https?:\/\/(?:www\.)?papaleguas\.app(?::\d+)?/i.test(raw)) {
+        return raw.replace(/^https?:\/\/(?:www\.)?papaleguas\.app(?::\d+)?/i, lanOrigin);
+      }
+    }
     if (lanOrigin && /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?/i.test(raw)) {
       return raw.replace(/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?/i, lanOrigin);
     }
@@ -983,5 +999,5 @@
     setScanning(false, '');
   }
 
-  root.PapaleguasCastHub = { open, close, castToIp, castViaPhone, scan, isRemote };
+  root.PapaleguasCastHub = { open, close, castToIp, castViaPhone, scan, isRemote, _resolveCastStreamUrl: resolveCastStreamUrl };
 })(typeof window !== 'undefined' ? window : globalThis);

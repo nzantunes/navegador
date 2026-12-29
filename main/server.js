@@ -92,7 +92,6 @@ function tryOffloadToNativePpl(req, res, targetPath, extraHeaders, onFallback) {
   // Modo unificado na porta 8080: atende direto in-process sem salto TCP para :8081
   onFallback();
 }
-const botCommander = require('./bot-commander');
 const scannerShieldAgent = require('./scanner-shield-agent');
 const { searchOnionLinks, crawlOnionSublinks, crawlWebForOnionLinks, setTorCountry, checkOnionAlive, startBackgroundUptimeScanner, getOnionStatusSync } = require('./onion-search');
 const { createLruCache, applyHardwareTunerToCaches } = require('./lru-cache');
@@ -112,10 +111,10 @@ function runPplCacheAutoTune() {
 }
 const pplCacheTuneTimer = setInterval(runPplCacheAutoTune, 30000);
 if (pplCacheTuneTimer && typeof pplCacheTuneTimer.unref === 'function') pplCacheTuneTimer.unref();
-const { sanitizeSearchText, scoreSearchRelevance, computeAntiSpamPenalty, computePplBatchBoost, suggestQueryCorrection } = require('./search-utils');
+const { sanitizeSearchText, scoreSearchRelevance, computeAntiSpamPenalty, computePplBatchBoost, suggestQueryCorrection, correctQuerySpelling } = require('./search-utils');
 const { sendCompressed } = require('./compression');
 const { searchPublicIpCameras: searchPublicIpCamerasImpl } = require('./ipcam-search');
-const { buildIpCamLiveHtml } = require('./routes/ipcam-live');
+const { buildIpCamLiveHtml, buildFreshIpCamFrameUrl } = require('./routes/ipcam-live');
 const {
   encryptPplPayload,
   decryptPplPayload,
@@ -640,6 +639,11 @@ function isTorRoutingEnabled(session) {
   return Boolean(appTorEnabled);
 }
 
+/** Resolve o roteamento Tor efetivo priorizando a flag explícita da sessão/requisição sobre o padrão global. */
+function resolveEffectiveTor(useTor) {
+  return Boolean(typeof useTor === 'boolean' ? useTor : isAppTorEnabled());
+}
+
 function applyServerTorRouting(enabled) {
   const on = Boolean(enabled);
   setAppTorEnabled(on);
@@ -664,6 +668,20 @@ function getOutboundAgent(force) {
   }
   // Sempre usa o agente Tor SOCKS5h (DNS remoto sem vazamento de IP) quando habilitado ou forçado
   return torAgent || undefined;
+}
+
+/**
+ * Seleciona o agente de saída com privacidade para buscas, sugestões, APIs abertas e prévias:
+ * usa Tor quando efetivo na sessão/requisição e, caso contrário, roteia via WARP (salvo bypass direto).
+ */
+function getPrivacyOutboundAgent(useTor, hostname = '') {
+  if (resolveEffectiveTor(useTor)) {
+    return torAgent || undefined;
+  }
+  if (hostname && isDirectBypassHost(hostname)) {
+    return undefined;
+  }
+  return (warpReady && warpAgent) ? warpAgent : undefined;
 }
 
 // ----------------------------------------------------
@@ -1364,21 +1382,17 @@ const THEME_SEO_MAP = {
 
 function getLandingSeoMetadata(landingKey, trends = []) {
   const liveTrends = Array.isArray(trends) && trends.length > 0 ? trends : getCachedGoogleTrends('BR');
-  const top2 = formatTopTrendSnippet(liveTrends, 2, 42);
-  const top4 = formatTopTrendSnippet(liveTrends, 4, 95);
-  const topKeywords = liveTrends.slice(0, 12).map(t => t && t.title).filter(Boolean).join(', ');
-  const trendTitleSuffix = top2 ? ` | Em Alta: ${top2}` : '';
-  const trendDescSuffix = top4 ? ` Em alta hoje no Google Trends Brasil: ${top4}.` : '';
-  const trendKwPrefix = topKeywords ? `${topKeywords}, ` : '';
 
   if (landingKey === 'baixar-video-youtube') {
     return {
       query: 'noticias',
       canonicalKey: 'noticias',
       focusKey: 'baixar-video-youtube',
-      title: `Baixar Vídeo do YouTube Grátis em MP4 e MP3${trendTitleSuffix} | Papaléguas`,
-      description: `Baixar vídeo no YouTube grátis em MP4 Full HD (1080p/720p) ou converter para música MP3 em segundos, sem programas e sem propaganda.${trendDescSuffix}`,
-      keywords: `baixar video no youtube, baixar video do youtube, baixar video youtube mp4, baixar musica youtube mp3, download youtube gratis, ${trendKwPrefix}${CORE_SEO_KEYWORDS}`,
+      title: 'Baixar Vídeo do YouTube Grátis em MP4 e MP3 | Papaléguas',
+      description: 'Baixe vídeos do YouTube grátis em MP4 Full HD (1080p/720p) ou converta para música MP3 direto no navegador, sem programas e sem propaganda.',
+      keywords: `baixar video no youtube, baixar video do youtube, baixar video youtube mp4, baixar musica youtube mp3, download youtube gratis, ${CORE_SEO_KEYWORDS}`,
+      h1Title: 'Baixar Vídeo do YouTube em MP4 e MP3',
+      h2Subtitle: 'Converta e baixe vídeos em Full HD ou áudio MP3 grátis, sem programas',
       heading: '⬇️ Baixar Vídeo do YouTube em MP4 e MP3 Grátis',
       footerIntro: 'Baixe vídeos do YouTube em MP4 HD ou áudio MP3 gratuitamente direto no celular ou computador, sem instalar aplicativos extras.',
       url: 'https://papaleguas.app/baixar-video-youtube',
@@ -1392,9 +1406,11 @@ function getLandingSeoMetadata(landingKey, trends = []) {
       query: 'noticias',
       canonicalKey: 'noticias',
       focusKey: 'youtube-sem-propaganda',
-      title: `Assistir Vídeo no YouTube Sem Propaganda Grátis (2º Plano)${trendTitleSuffix} | Papaléguas`,
-      description: `Assista vídeo no YouTube sem propaganda e sem anúncios, ouça com a tela apagada em segundo plano, baixe em MP4/MP3 e transmita na Smart TV.${trendDescSuffix}`,
-      keywords: `assistir video youtube sem propaganda, assistir youtube sem propaganda, youtube sem anuncios, youtube segundo plano tela apagada, ${trendKwPrefix}${CORE_SEO_KEYWORDS}`,
+      title: 'Assistir YouTube Sem Propaganda e em 2º Plano | Papaléguas',
+      description: 'Assista vídeos do YouTube sem anúncios e sem interrupções, ouça com a tela apagada em segundo plano e transmita direto para sua Smart TV ou Chromecast.',
+      keywords: `assistir video youtube sem propaganda, assistir youtube sem propaganda, youtube sem anuncios, youtube segundo plano tela apagada, ${CORE_SEO_KEYWORDS}`,
+      h1Title: 'Assistir YouTube Sem Propaganda',
+      h2Subtitle: 'Vídeos sem anúncios, modo 2º plano com tela apagada e transmissão para Smart TV',
       heading: '📺 Assistir Vídeo no YouTube Sem Propaganda',
       footerIntro: 'Assista a qualquer vídeo do YouTube sem anúncios e sem interrupções, com modo 2º plano (tela apagada) e envio para Chromecast e Smart TV.',
       url: 'https://papaleguas.app/youtube-sem-propaganda',
@@ -1404,15 +1420,12 @@ function getLandingSeoMetadata(landingKey, trends = []) {
   }
 
   if (landingKey === 'musica-online' || landingKey === 'musica') {
-    const isLanding = landingKey === 'musica-online';
     return {
-      focusKey: landingKey,
-      title: isLanding
-        ? `Música Online Grátis Sem Propaganda — Ouvir e Baixar MP3${trendTitleSuffix} | Papaléguas`
-        : `Papaléguas Music — Ouvir Música Online Grátis Sem Propaganda${trendTitleSuffix}`,
-      description: `Ouça música online grátis sem propaganda, crie playlists personalizadas, escute com a tela apagada em segundo plano e baixe músicas em MP3 no Papaléguas Music.${trendDescSuffix}`,
-      keywords: `musica online, ouvir musica online gratis, musica online sem propaganda, musicas sem anuncios, baixar musica mp3, playlists gratis, ${trendKwPrefix}${CORE_SEO_KEYWORDS}`,
-      url: isLanding ? 'https://papaleguas.app/musica-online' : 'https://papaleguas.app/musica',
+      focusKey: 'musica',
+      title: 'Papaléguas Music — Ouvir Música Online Grátis Sem Propaganda',
+      description: 'Ouça música online grátis sem propaganda, crie playlists personalizadas, escute com a tela apagada em segundo plano e baixe músicas em MP3.',
+      keywords: `musica online, ouvir musica online gratis, musica online sem propaganda, musicas sem anuncios, baixar musica mp3, playlists gratis, ${CORE_SEO_KEYWORDS}`,
+      url: 'https://papaleguas.app/musica',
       footerIntro: 'Ouça música online sem propaganda no Papaléguas Music: sertanejo, funk, pop, rock, gospel, MPB e playlists criadas na hora com o DJ IA.',
       googleTrends: liveTrends.slice(0, 15),
       isVideo: false
@@ -1422,9 +1435,9 @@ function getLandingSeoMetadata(landingKey, trends = []) {
   // Portal principal '/'
   return {
     focusKey: 'home',
-    title: `Papaléguas — Baixar Vídeo YouTube, Sem Propaganda, Filmes e Música Online${trendTitleSuffix}`,
-    description: `Baixar vídeo do YouTube em MP4 e MP3 grátis, assistir vídeo no YouTube sem propaganda em segundo plano, assistir filmes online completos dublados HD e ouvir música online sem anúncios.${trendDescSuffix}`,
-    keywords: `${CORE_SEO_KEYWORDS}${topKeywords ? `, ${topKeywords}` : ''}`,
+    title: 'Papaléguas — Notícias, Vídeos Sem Propaganda, Música e Filmes',
+    description: 'Leia as últimas notícias do Brasil e do mundo com resumo por IA, assista vídeos sem propaganda em 2º plano, ouça música online grátis e veja filmes em HD.',
+    keywords: `${CORE_SEO_KEYWORDS}, ultimas noticias hoje, navegador privado, ia local`,
     url: 'https://papaleguas.app/',
     googleTrends: liveTrends.slice(0, 15),
     isVideo: false
@@ -1461,46 +1474,21 @@ function getThemeSeoMetadata(query, landingKey = null, prefetchedTrends = null) 
   if (matchedKey && THEME_SEO_MAP[matchedKey]) {
     const entry = THEME_SEO_MAP[matchedKey];
 
-    // Se a categoria for "Notícias" (home do BaixaTube), combina os 4 termos-chave + Google Trends Brasil ao vivo
-    if (matchedKey === 'noticias') {
-      if (Array.isArray(liveTrends) && liveTrends.length > 0) {
-        const top3Names = formatTopTrendSnippet(liveTrends, 3, 52);
-        const top5Names = formatTopTrendSnippet(liveTrends, 5, 110);
-        const topKeywords = liveTrends.slice(0, 12).map(t => t.title).join(', ');
-        return {
-          query: 'noticias',
-          canonicalKey: 'noticias',
-          focusKey: 'home',
-          title: `Baixar Vídeo do YouTube e Assistir Sem Propaganda | Em Alta: ${top3Names} | Papaléguas`,
-          description: `Assista vídeo no YouTube sem propaganda em segundo plano, baixe vídeo do YouTube em MP4 e MP3 grátis, veja filmes online e ouça música online. Em alta hoje no Google Trends Brasil: ${top5Names}.`,
-          keywords: `${topKeywords}, ${CORE_SEO_KEYWORDS}, notícias brasil, últimas notícias`,
-          heading: `📰 Notícias das últimas horas & 🔥 Em Alta no Google Trends`,
-          url: 'https://papaleguas.app/baixatube',
-          googleTrends: liveTrends.slice(0, 15),
-          isVideo: false
-        };
-      }
-    }
-
-    // Se a categoria for "Em Alta", destaca os tópicos mais buscados hoje no Google Trends Brasil
-    if (matchedKey === 'em alta') {
-      if (Array.isArray(liveTrends) && liveTrends.length > 0) {
-        const top3Names = formatTopTrendSnippet(liveTrends, 3, 55);
-        const top5Names = formatTopTrendSnippet(liveTrends, 5, 110);
-        const topKeywords = liveTrends.slice(0, 15).map(t => t.title).join(', ');
-        return {
-          query: 'em alta',
-          canonicalKey: 'em alta',
-          focusKey: 'youtube-sem-propaganda',
-          title: `Em Alta no Google Trends Brasil: ${top3Names} | Assistir Sem Propaganda | Papaléguas`,
-          description: `Assista aos vídeos dos temas mais buscados hoje no Google Trends Brasil (${top5Names}) no YouTube sem propaganda e baixe em MP4 ou MP3 grátis no Papaléguas BaixaTube.`,
-          keywords: `${topKeywords}, ${CORE_SEO_KEYWORDS}, em alta hoje, assuntos mais buscados brasil`,
-          heading: `🔥 Em Alta no Google Trends: ${top3Names}`,
-          url: 'https://papaleguas.app/baixatube?q=em+alta',
-          googleTrends: liveTrends.slice(0, 15),
-          isVideo: false
-        };
-      }
+    // Home principal do BaixaTube (sem ?q=): título limpo sem keyword stuffing de trends
+    if (matchedKey === 'noticias' && !rawQ) {
+      return {
+        query: 'noticias',
+        canonicalKey: 'noticias',
+        focusKey: 'home',
+        title: 'BaixaTube — Assistir YouTube Sem Propaganda e Baixar MP4/MP3',
+        description: 'Assista vídeos do YouTube sem propaganda, ouça com a tela apagada em 2º plano e baixe em MP4 HD ou áudio MP3 grátis no Papaléguas BaixaTube.',
+        keywords: `${CORE_SEO_KEYWORDS}, baixatube, assistir youtube sem anuncios, baixar video mp4 mp3`,
+        heading: '📰 Notícias de hoje & Vídeos em Alta',
+        url: 'https://papaleguas.app/baixatube',
+        googleTrends: liveTrends.slice(0, 15),
+        isVideo: false,
+        noIndex: false
+      };
     }
 
     return {
@@ -1511,53 +1499,36 @@ function getThemeSeoMetadata(query, landingKey = null, prefetchedTrends = null) 
       description: entry.description,
       keywords: entry.keywords,
       heading: entry.heading,
-      url: matchedKey === 'noticias' ? 'https://papaleguas.app/baixatube' : `https://papaleguas.app/baixatube?q=${encodeURIComponent(matchedKey)}`,
+      url: 'https://papaleguas.app/baixatube',
       googleTrends: liveTrends.slice(0, 15),
-      isVideo: false
+      isVideo: false,
+      noIndex: Boolean(rawQ)
     };
   }
 
-  // Se a busca for exatamente sobre um assunto do Google Trends, enriquece título, descrição e palavras-chave
-  const matchedTrend = findGoogleTrendMatch(rawQ, 'BR');
-  if (matchedTrend) {
-    const safeQ = matchedTrend.title;
-    const headline = matchedTrend.newsTitle ? ` (${matchedTrend.newsTitle})` : '';
-    return {
-      query: safeQ,
-      canonicalKey: safeQ,
-      focusKey: 'youtube-sem-propaganda',
-      title: `${safeQ} — Em Alta no Google Trends | Assistir Sem Propaganda e Baixar | Papaléguas`,
-      description: `Assista aos vídeos mais recentes sobre "${safeQ}" (${matchedTrend.traffic || 'Em alta'} buscas)${headline} no YouTube sem propaganda e baixe vídeo em MP4 ou áudio MP3 grátis no Papaléguas BaixaTube.`,
-      keywords: `${safeQ}, google trends ${safeQ}, vídeos de ${safeQ}, assistir ${safeQ} sem propaganda, baixar ${safeQ} mp4 mp3, ${CORE_SEO_KEYWORDS}`,
-      heading: `🔥 Em Alta no Google Trends: ${safeQ}`,
-      url: `https://papaleguas.app/baixatube?q=${encodeURIComponent(safeQ)}`,
-      googleTrends: liveTrends.slice(0, 15),
-      isVideo: false
-    };
-  }
-
-  // Busca personalizada
+  // Busca interna (?q=...): marcada como noindex para não poluir o índice do Google com buscas temporárias
   const safeQ = rawQ || 'Vídeos';
   return {
     query: safeQ,
     canonicalKey: safeQ,
     focusKey: 'baixar-video-youtube',
-    title: `${safeQ} — Assistir Vídeo Sem Propaganda e Baixar MP4/MP3 | Papaléguas BaixaTube`,
-    description: `Assista aos vídeos mais recentes sobre "${safeQ}" no YouTube sem propaganda em alta qualidade e baixe em MP4 ou MP3 grátis no Papaléguas BaixaTube.`,
-    keywords: `${safeQ}, vídeos de ${safeQ}, assistir ${safeQ} sem propaganda, baixar ${safeQ} mp4, baixar ${safeQ} mp3, ${CORE_SEO_KEYWORDS}`,
-    heading: `Vídeos de "${safeQ}" nas últimas horas`,
-    url: `https://papaleguas.app/baixatube?q=${encodeURIComponent(safeQ)}`,
+    title: `${safeQ} — BaixaTube | Papaléguas`,
+    description: `Assista vídeos sobre "${safeQ}" sem propaganda e baixe em MP4 ou MP3 grátis no Papaléguas BaixaTube.`,
+    keywords: `${CORE_SEO_KEYWORDS}`,
+    heading: `Vídeos de "${safeQ}"`,
+    url: 'https://papaleguas.app/baixatube',
     googleTrends: liveTrends.slice(0, 15),
-    isVideo: false
+    isVideo: false,
+    noIndex: Boolean(rawQ)
   };
 }
 
 function getVideoSeoMetadata(videoId, videoTitle) {
   const cleanVid = escapeHtml(videoId);
   const rawTitle = String(videoTitle || 'Vídeo no Papaléguas BaixaTube').replace(/^[▶\s]+|[▶\s]+$/g, '').trim();
-  const title = `${rawTitle} — Assistir Sem Propaganda e Baixar MP4/MP3 | Papaléguas`;
-  const description = `Assista "${rawTitle}" no YouTube sem propaganda em alta definição, em segundo plano com a tela apagada, ou baixe vídeo em MP4 e áudio MP3 grátis no Papaléguas BaixaTube.`;
-  const keywords = `${rawTitle}, assistir ${rawTitle} sem propaganda, baixar ${rawTitle} mp4, baixar ${rawTitle} mp3, ${CORE_SEO_KEYWORDS}`;
+  const title = `${rawTitle} — Papaléguas BaixaTube`;
+  const description = `Assista "${rawTitle}" sem propaganda em alta definição, em segundo plano com a tela apagada, ou baixe em MP4 e MP3 no Papaléguas BaixaTube.`;
+  const keywords = `${CORE_SEO_KEYWORDS}`;
   const url = `https://papaleguas.app/baixatube?v=${cleanVid}`;
   const thumbUrl = `https://papaleguas.app/api/thumb/${cleanVid}.jpg`;
 
@@ -1571,7 +1542,8 @@ function getVideoSeoMetadata(videoId, videoTitle) {
     url,
     thumbUrl,
     googleTrends: getCachedGoogleTrends('BR').slice(0, 15),
-    isVideo: true
+    isVideo: true,
+    noIndex: true
   };
 }
 
@@ -1603,10 +1575,13 @@ function injectSeoIntoHtml(html, seoData) {
     cleanTitle: seoData.cleanTitle || ''
   });
 
+  const robotsDirective = seoData.noIndex
+    ? 'noindex, follow'
+    : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
   const seoBlock = `<title>${cleanTitle}</title>
   <meta name="description" content="${cleanDesc}">
   <meta name="keywords" content="${cleanKeywords}">
-  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <meta name="robots" content="${robotsDirective}">
   <link rel="canonical" href="${cleanUrl}">
   <meta name="google-site-verification" content="SJH0DPmzrPqP6IQsWjyW-z1b_rAyECfY8s3XKWeyiD0">
   <meta name="google-site-verification" content="google4acffdc77e16ecda">
@@ -1643,6 +1618,19 @@ ${schemaJson}
     }
   }
 
+  // Pre-renderização SSR de H1/H2 específicos por landing page (evita canibalização entre /baixatube, /baixar-video-youtube e /youtube-sem-propaganda)
+  if (seoData.h1Title) {
+    modifiedHtml = modifiedHtml.replace(
+      /(<h1\s+class="baixatube-title"\s+id="baixatube-main-title"[^>]*>)([\s\S]*?)(<\/h1>)/i,
+      (_, a, _mid, c) => `${a}${escapeHtml(seoData.h1Title)}${c}`
+    );
+  }
+  if (seoData.h2Subtitle) {
+    modifiedHtml = modifiedHtml.replace(
+      /(<h2\s+class="baixatube-subtitle"\s+id="baixatube-main-subtitle"[^>]*>)([\s\S]*?)(<\/h2>)/i,
+      (_, a, _mid, c) => `${a}${escapeHtml(seoData.h2Subtitle)}${c}`
+    );
+  }
   // Pre-renderização SSR do título no feed
   if (seoData.heading) {
     modifiedHtml = modifiedHtml.replace(
@@ -1676,16 +1664,6 @@ ${schemaJson}
       /(<div\s+class="google-trends-scroll-track"\s+id="google-trends-scroll-track"[^>]*>)([\s\S]*?)(<\/div>)/i,
       (_, a, _mid, c) => `${a}\n        ${trendsPillsHtml}\n      ${c}`
     );
-  }
-
-  // Pre-renderização SSR do rodapé semântico com resumo e títulos ao vivo do Google Trends Brasil
-  if (modifiedHtml.includes('<!-- SSR_TRENDS_SEO_FOOTER -->')) {
-    const introText = escapeHtml(seoData.footerIntro || 'No Papaléguas você pode baixar vídeo do YouTube em MP4 e MP3 grátis, assistir vídeo no YouTube sem propaganda em segundo plano, assistir filmes online dublados HD e ouvir música online sem anúncios.');
-    const footerTrendsHtml = `<p style="margin:0 0 10px;color:#94a3b8;">${introText}</p>
-      <div><strong style="display:block;color:#f8fafc;margin-bottom:8px;">🔥 Títulos em Alta Hoje no Google Trends Brasil:</strong>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;">${buildTrendsLinksHtml(trendsList, 15)}</div>
-      </div>`;
-    modifiedHtml = modifiedHtml.replace('<!-- SSR_TRENDS_SEO_FOOTER -->', () => footerTrendsHtml);
   }
 
   // Pre-renderização SSR dos primeiros cards de vídeo (LCP instantâneo governado por video_stream.ppl)
@@ -1791,15 +1769,17 @@ function injectPortalPageSeo(html, pageType = 'home', prefetchedTrends = null) {
   }
 
   if (out.includes('<!-- SSR_HOME_TRENDS_LIST -->')) {
-    out = out.replace('<!-- SSR_HOME_TRENDS_LIST -->', () => buildTrendsLinksHtml(liveTrends, 15));
-  }
-  if (out.includes('<!-- SSR_MUSICA_SEO_FOOTER -->')) {
-    const intro = escapeHtml(seo.footerIntro || 'Ouça música online grátis sem propaganda, crie playlists e baixe músicas em MP3 no Papaléguas Music.');
-    const musicFooterHtml = `<p style="margin:0 0 8px;">${intro}</p>
-          <div><strong style="display:block;color:#f1f5f9;margin-bottom:6px;">🔥 Em Alta Hoje no Google Trends Brasil:</strong>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;">${buildTrendsLinksHtml(liveTrends, 12)}</div>
-          </div>`;
-    out = out.replace('<!-- SSR_MUSICA_SEO_FOOTER -->', () => musicFooterHtml);
+    const cachedNewsEntry = global.__pplLatestNewsCache && global.__pplLatestNewsCache.get('latest_news:pt');
+    const latestNewsItems = (cachedNewsEntry && Array.isArray(cachedNewsEntry.items)) ? cachedNewsEntry.items.slice(0, 12) : [];
+    const newsListHtml = latestNewsItems.length > 0
+      ? `<div style="margin-bottom:14px;"><h2 style="font-size:15px;margin:0 0 8px;color:#f8fafc;">📰 Últimas Notícias de Hoje</h2><ul style="margin:0;padding-left:18px;display:grid;gap:6px;">${latestNewsItems.map((it) => {
+          const t = escapeHtml(String(it && it.title || '').trim());
+          const s = escapeHtml(String(it && it.summary || '').trim().slice(0, 180));
+          const src = escapeHtml(String(it && it.source || '').trim());
+          return t ? `<li><strong>${t}</strong>${src ? ` (${src})` : ''}${s ? ` — ${s}` : ''}</li>` : '';
+        }).filter(Boolean).join('')}</ul></div>`
+      : '';
+    out = out.replace('<!-- SSR_HOME_TRENDS_LIST -->', () => newsListHtml + buildTrendsLinksHtml(liveTrends, 10));
   }
   return out;
 }
@@ -2195,7 +2175,7 @@ function buildIpCheckPage(info) {
 }
 
 function ytdlpProxyArgs() {
-  return ['-4', '--proxy', ''];
+  return ['--proxy', ''];
 }
 
 function rewriteGoogleFamilyThroughProxy(html, clientId, pageOrigin) {
@@ -3525,92 +3505,90 @@ function unwrapDuckUrl(raw) {
   return u;
 }
 
-function decodeMaybeGzip(buffer, encoding) {
+function decodeBufferWithCharset(rawBuf, contentType = '') {
+  if (!rawBuf || !rawBuf.length) return '';
+  const ctMatch = String(contentType || '').match(/charset\s*=\s*["']?([^"';\s]+)/i);
+  let declared = ctMatch ? ctMatch[1].toLowerCase().trim() : '';
+  if (!declared) {
+    const headAscii = rawBuf.subarray(0, 1200).toString('latin1');
+    const xmlEnc = headAscii.match(/<\?xml[^>]*encoding\s*=\s*["']([^"']+)["']/i);
+    const metaEnc = headAscii.match(/<meta[^>]*charset\s*=\s*["']?([^"';\s/>]+)/i);
+    declared = ((xmlEnc && xmlEnc[1]) || (metaEnc && metaEnc[1]) || '').toLowerCase().trim();
+  }
+  const decodeWin1252 = () => {
+    try { return new TextDecoder('windows-1252').decode(rawBuf); } catch (e) { return rawBuf.toString('latin1'); }
+  };
+  if (/^(?:iso-?8859-?1|latin-?1|windows-?1252|cp1252|us-ascii)$/i.test(declared)) {
+    return decodeWin1252();
+  }
+  const utf8Text = rawBuf.toString('utf8');
+  // Fallback heurístico para feeds/sites BR que omitem charset ISO-8859-1 (evita "não" -> "no")
+  if (utf8Text.includes('\uFFFD')) {
+    const badCount = (utf8Text.match(/\uFFFD/g) || []).length;
+    if (badCount >= 1) {
+      const winText = decodeWin1252();
+      if (!winText.includes('\uFFFD')) return winText;
+    }
+  }
+  return utf8Text;
+}
+
+function decodeMaybeGzip(buffer, encoding, contentType = '') {
   if (!buffer || !buffer.length) return '';
   const enc = String(encoding || '').toLowerCase().trim();
-  
+  const finish = (rawBuf) => decodeBufferWithCharset(rawBuf, contentType);
+
   // 1. Verificação explícita por cabeçalho
   if (enc.includes('gzip')) {
-    try { return zlib.gunzipSync(buffer).toString('utf8'); } catch (e) { swallowed(e, 'server:decodeMaybeGzip@2373'); }
+    try { return finish(zlib.gunzipSync(buffer)); } catch (e) { swallowed(e, 'server:decodeMaybeGzip@2373'); }
   }
   if (enc.includes('deflate')) {
-    try { return zlib.inflateSync(buffer).toString('utf8'); } catch (e) {
-      try { return zlib.inflateRawSync(buffer).toString('utf8'); } catch (e2) { swallowed(e2, 'server:decodeMaybeGzip@2377'); }
+    try { return finish(zlib.inflateSync(buffer)); } catch (e) {
+      try { return finish(zlib.inflateRawSync(buffer)); } catch (e2) { swallowed(e2, 'server:decodeMaybeGzip@2377'); }
     }
   }
   if (enc.includes('br') && typeof zlib.brotliDecompressSync === 'function') {
-    try { return zlib.brotliDecompressSync(buffer).toString('utf8'); } catch (e) { swallowed(e, 'server:decodeMaybeGzip@2381'); }
+    try { return finish(zlib.brotliDecompressSync(buffer)); } catch (e) { swallowed(e, 'server:decodeMaybeGzip@2381'); }
   }
   if (enc.includes('zstd') && typeof zlib.zstdDecompressSync === 'function') {
-    try { return zlib.zstdDecompressSync(buffer).toString('utf8'); } catch (e) { swallowed(e, 'server:decodeMaybeGzip@zstd'); }
+    try { return finish(zlib.zstdDecompressSync(buffer)); } catch (e) { swallowed(e, 'server:decodeMaybeGzip@zstd'); }
   }
 
   // 2. Detecção automática por Magic Bytes (servidores que mandam comprimido sem Content-Encoding)
-  // GZIP magic number: 0x1F 0x8B
   if (buffer.length >= 2 && buffer[0] === 0x1f && buffer[1] === 0x8b) {
-    try { return zlib.gunzipSync(buffer).toString('utf8'); } catch (e) { swallowed(e, 'server:decodeMaybeGzip@2387'); }
+    try { return finish(zlib.gunzipSync(buffer)); } catch (e) { swallowed(e, 'server:decodeMaybeGzip@2387'); }
   }
-  // ZSTD magic number: 0x28 0xB5 0x2F 0xFD
   if (buffer.length >= 4 && buffer[0] === 0x28 && buffer[1] === 0xb5 && buffer[2] === 0x2f && buffer[3] === 0xfd && typeof zlib.zstdDecompressSync === 'function') {
-    try { return zlib.zstdDecompressSync(buffer).toString('utf8'); } catch (e) { swallowed(e, 'server:decodeMaybeGzip@zstd-magic'); }
+    try { return finish(zlib.zstdDecompressSync(buffer)); } catch (e) { swallowed(e, 'server:decodeMaybeGzip@zstd-magic'); }
   }
-
-  // ZLIB Deflate magic bytes: 0x78 (ex: 0x78 0x01, 0x78 0x9c, 0x78 0xda)
   if (buffer.length >= 2 && buffer[0] === 0x78) {
-    try { return zlib.inflateSync(buffer).toString('utf8'); } catch (e) {
-      try { return zlib.inflateRawSync(buffer).toString('utf8'); } catch (e2) { swallowed(e2, 'server:decodeMaybeGzip@2393'); }
+    try { return finish(zlib.inflateSync(buffer)); } catch (e) {
+      try { return finish(zlib.inflateRawSync(buffer)); } catch (e2) { swallowed(e2, 'server:decodeMaybeGzip@2393'); }
     }
   }
 
-  return buffer.toString('utf8');
+  return finish(buffer);
 }
 
-function fetchHttpsText(options, body, timeoutMs = 9000) {
-  return new Promise((resolve) => {
-    const lib = options.protocol === 'http:' ? http : https;
-    const headers = Object.assign({ 'Accept-Encoding': 'gzip, deflate, br' }, options.headers || {});
-    delete headers.cookie;
-    delete headers.Cookie;
-    const req = lib.request({ ...options, headers }, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        try {
-          const next = new URL(res.headers.location, `${options.protocol === 'http:' ? 'http' : 'https'}://${options.hostname}${options.path || '/'}`);
-          const nextHeaders = Object.assign({}, options.headers || {});
-          delete nextHeaders.cookie;
-          delete nextHeaders.Cookie;
-          return fetchHttpsText({
-            hostname: next.hostname,
-            port: next.port || options.port,
-            path: next.pathname + next.search,
-            method: 'GET',
-            protocol: next.protocol,
-            agent: options.agent,
-            headers: nextHeaders,
-            maxBytes: options.maxBytes
-          }, null, timeoutMs).then(resolve);
-        } catch (e) {
-          return resolve('');
-        }
-      }
-      const chunks = [];
-      let size = 0;
-      const limit = options.maxBytes || 700000;
-      res.on('data', (chunk) => {
-        if (size < limit) {
-          chunks.push(chunk);
-          size += chunk.length;
-        }
-      });
-      res.on('end', () => resolve(decodeMaybeGzip(Buffer.concat(chunks), res.headers['content-encoding'])));
+let _browserHttpFetcher = null;
+function getBrowserHttpFetcher() {
+  if (!_browserHttpFetcher) {
+    _browserHttpFetcher = searchTurbo.createBrowserHttpFetcher({
+      http,
+      https,
+      decodeMaybeGzip,
+      getPrivacyOutboundAgent,
+      webSourceHeaders,
+      browserH2Headers: BROWSER_H2_HEADERS,
+      openHttp2Session,
+      swallowed
     });
-    req.setTimeout(timeoutMs, () => {
-      req.destroy();
-      resolve('');
-    });
-    req.on('error', () => resolve(''));
-    if (body) req.write(body);
-    req.end();
-  });
+  }
+  return _browserHttpFetcher;
+}
+
+function fetchHttpsText(options, body, timeoutMs = 9000, _hops = 0) {
+  return getBrowserHttpFetcher().fetchHttpsText(options, body, timeoutMs, _hops);
 }
 
 function parseDuckDuckGoHtml(html) {
@@ -3752,7 +3730,7 @@ async function searchDuckInstantApi(query, useTor = false) {
     hostname: 'api.duckduckgo.com',
     path: '/?q=' + encodeURIComponent(query) + '&format=json&no_html=1&no_redirect=1&kl=br-pt',
     method: 'GET',
-    agent: getOutboundAgent(useTor),
+    agent: getPrivacyOutboundAgent(useTor, 'api.duckduckgo.com'),
     headers: {
       'Accept': 'application/json',
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
@@ -3799,14 +3777,17 @@ const BROWSER_H2_HEADERS = {
   'user-agent': BROWSER_UA
 };
 
-function decodeCompressed(buffer, encoding) {
-  return decodeMaybeGzip(buffer, encoding);
+function decodeCompressed(buffer, encoding, contentType = '') {
+  return decodeMaybeGzip(buffer, encoding, contentType);
 }
 
-async function openHttp2Session(targetUrl, useTor) {
-  const options = { ALPNProtocols: ['h2'] };
+async function openHttp2Session(targetUrl, useTor, timeoutMs) {
+  const options = { ALPNProtocols: ['h2'], settings: { enablePush: false } };
   const useWarp = !useTor && shouldUseWarpForHost(targetUrl.hostname);
   if ((useTor || useWarp) && SocksClient) {
+    const budget = Number(timeoutMs) > 0 ? Number(timeoutMs) : (useTor ? 9000 : 5000);
+    const deadlineAt = Date.now() + budget;
+    const socksTimeout = Math.max(400, Math.min(useTor ? 7000 : 4500, Math.round(budget * 0.6)));
     const proxyCfg = useTor
       ? { host: '127.0.0.1', port: 9050, type: 5 }
       : { host: warpManager.socksHost, port: warpManager.socksPort, type: 5 };
@@ -3816,13 +3797,19 @@ async function openHttp2Session(targetUrl, useTor) {
         proxy: proxyCfg,
         command: 'connect',
         destination: { host: targetUrl.hostname, port: Number(targetUrl.port) || 443 },
-        timeout: useTor ? 7000 : 4500
+        timeout: socksTimeout
       });
     } catch (socksErr) {
       if (useWarp && socksErr && /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH/i.test(String(socksErr.message || socksErr.code || ''))) {
         warpReady = false;
       }
       throw socksErr;
+    }
+    info.socket.on('error', () => {});
+    const tlsBudget = Math.min(useTor ? 6000 : 4500, deadlineAt - Date.now());
+    if (tlsBudget < 350) {
+      try { info.socket.destroy(); } catch (e) {}
+      throw new Error('H2_BUDGET_EXCEEDED');
     }
     const tlsSocket = tls.connect({
       socket: info.socket,
@@ -3832,107 +3819,43 @@ async function openHttp2Session(targetUrl, useTor) {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         tlsSocket.destroy();
+        try { info.socket.destroy(); } catch (e) {}
         reject(new Error('TLS_TIMEOUT'));
-      }, useTor ? 6000 : 4500);
+      }, tlsBudget);
       tlsSocket.once('secureConnect', () => {
         clearTimeout(timer);
         resolve();
       });
       tlsSocket.once('error', (err) => {
         clearTimeout(timer);
+        try { info.socket.destroy(); } catch (e) {}
         reject(err);
       });
     });
+    tlsSocket.on('error', () => {});
     if (tlsSocket.alpnProtocol !== 'h2') {
       tlsSocket.destroy();
+      try { info.socket.destroy(); } catch (e) {}
       throw new Error('ALPN_NOT_H2');
     }
     options.createConnection = () => tlsSocket;
   }
-  return http2.connect(targetUrl.origin, options);
+  const session = http2.connect(targetUrl.origin, options);
+  // Previne ERR_UNHANDLED_ERROR antes de fetchBrowserText anexar listeners (ex: GOAWAY code 2)
+  session.__earlyError = null;
+  session.on('error', (err) => {
+    if (!session.__earlyError) session.__earlyError = err || true;
+  });
+  // Recusa PUSH_PROMISE em voo antes do peer processar SETTINGS enablePush=false (evita ClientHttp2Stream sem listener de 'error' no GOAWAY)
+  session.on('stream', (pushedStream) => {
+    pushedStream.on('error', () => {});
+    try { pushedStream.close(http2.constants.NGHTTP2_REFUSED_STREAM); } catch (e) {}
+  });
+  return session;
 }
 
-async function fetchBrowserText(url, { headers = {}, useTor = true, timeoutMs = 9000, hops = 0 } = {}) {
-  let target;
-  try {
-    target = new URL(url);
-  } catch (e) {
-    return '';
-  }
-
-  // Modo estritamente sem cookies: remove qualquer cabeçalho de cookie
-  const reqHeaders = Object.assign({}, headers);
-  delete reqHeaders.cookie;
-  delete reqHeaders.Cookie;
-
-  // Se o HTTP/2 não subir ou o servidor negociar HTTP/1.1 via ALPN, cai para HTTP/1.1 sem cookies (mantendo Tor ou WARP!)
-  const viaHttp1 = () => fetchHttpsText({
-    hostname: target.hostname,
-    path: target.pathname + target.search,
-    method: 'GET',
-    agent: getOutboundAgent(useTor ? true : target.hostname),
-    headers: { ...webSourceHeaders(), ...reqHeaders }
-  }, null, timeoutMs);
-
-  let session = null;
-  try {
-    session = await openHttp2Session(target, useTor);
-  } catch (e) {
-    return viaHttp1();
-  }
-
-  const text = await new Promise((resolve) => {
-    let settled = false;
-    const done = (value) => {
-      if (settled) return;
-      settled = true;
-      resolve(value);
-    };
-    const timer = setTimeout(() => done(''), timeoutMs);
-    session.on('error', () => { clearTimeout(timer); done(''); });
-
-    let stream;
-    try {
-      stream = session.request({
-        ...BROWSER_H2_HEADERS,
-        ...reqHeaders,
-        ':method': 'GET',
-        ':path': target.pathname + target.search,
-        ':authority': target.host,
-        ':scheme': 'https'
-      });
-    } catch (e) {
-      clearTimeout(timer);
-      return done('');
-    }
-
-    let status = 0;
-    let encoding = '';
-    let location = '';
-    const chunks = [];
-    stream.on('response', (head) => {
-      status = Number(head[':status']) || 0;
-      encoding = head['content-encoding'] || '';
-      location = head.location || '';
-      // Ignora completamente head['set-cookie'] para não salvar cookies
-    });
-    stream.on('data', (chunk) => chunks.push(chunk));
-    stream.on('error', () => { clearTimeout(timer); done(''); });
-    stream.on('end', async () => {
-      clearTimeout(timer);
-      if (status >= 300 && status < 400 && location && hops < 4) {
-        let next = '';
-        try { next = new URL(location, url).href; } catch (e) { swallowed(e, 'server:fetchBrowserText@2754'); }
-        done(next ? await fetchBrowserText(next, { headers: reqHeaders, useTor, timeoutMs, hops: hops + 1 }) : '');
-        return;
-      }
-      done(decodeCompressed(Buffer.concat(chunks), encoding));
-    });
-    stream.end();
-  });
-
-  try { session.close(); } catch (e) { swallowed(e, 'server:fetchBrowserText@2766'); }
-  return text || viaHttp1();
+async function fetchBrowserText(url, opts = {}) {
+  return getBrowserHttpFetcher().fetchBrowserText(url, opts);
 }
 
 // Atenção aos parâmetros: com "count" na URL, ou com "setlang" e "cc" juntos, o Bing
@@ -4667,20 +4590,11 @@ async function searchYoutubeVideosForTopic(query, limit = 8, page = 0) {
   if (!q) return [];
   const pageNum = Math.max(0, parseInt(page, 10) || 0);
   const offset = pageNum * limit;
-  const cacheKey = `topic_vid_${q.toLowerCase()}`;
-  let videos = [];
-  const cached = youtubeSearchCache.get(cacheKey);
-  if (cached && (Date.now() - cached.timestamp < YT_CACHE_TTL) && cached.videos.length > 0) {
-    videos = cached.videos;
-  } else {
-    const rawYt = (await fetchRawYoutubeQuery(q) || []).map((v) => ({ ...v, _origin: 'youtube' }));
-    videos = filterAndRankTopicVideos(rawYt, q);
-    if (!videos || videos.length === 0) {
-      videos = await fetchBingVideosFallback(q, 0);
-    }
-    if (videos && videos.length > 0) {
-      youtubeSearchCache.set(cacheKey, { timestamp: Date.now(), videos });
-    }
+  // Privacidade total: buscas de vídeo não ficam armazenadas em cache por termo pesquisado.
+  const rawYt = (await fetchRawYoutubeQuery(q) || []).map((v) => ({ ...v, _origin: 'youtube' }));
+  let videos = filterAndRankTopicVideos(rawYt, q);
+  if (!videos || videos.length === 0) {
+    videos = await fetchBingVideosFallback(q, 0);
   }
 
   // Se a página solicitada precisa de mais vídeos do que os armazenados, busca páginas adicionais
@@ -4715,7 +4629,6 @@ async function searchYoutubeVideosForTopic(query, limit = 8, page = 0) {
         videos.push(v);
       }
     }
-    youtubeSearchCache.set(cacheKey, { timestamp: Date.now(), videos });
   }
 
   const resultSlice = (videos || []).slice(offset, offset + limit);
@@ -4733,11 +4646,7 @@ async function searchTopicVideos(query, limit = 16, page = 0, useTor = true) {
   if (!q) return [];
   const pageNum = Math.max(0, parseInt(page, 10) || 0);
   const maxItems = Math.max(1, Math.min(36, parseInt(limit, 10) || 16));
-  const cacheKey = `${q.toLowerCase()}:${pageNum}:${maxItems}`;
-  const cached = topicVideosCache.get(cacheKey);
-  if (cached && (Date.now() - cached.time < 300000) && cached.list.length > 0) {
-    return cached.list;
-  }
+  // Privacidade total: não armazena termos pesquisados em topicVideosCache.
 
   const vsMod = getPplVideoStreamMod();
   const bingTimeoutMs = (vsMod && typeof vsMod.optimal_search_timeout_ms === 'function')
@@ -4802,11 +4711,8 @@ async function searchTopicVideos(query, limit = 16, page = 0, useTor = true) {
 
   const onTopicRanked = filterAndRankTopicVideos(deduped, q);
   const diversified = spreadResultsByHostHelper(onTopicRanked, safeHostname, 6).slice(0, maxItems);
-  if (diversified.length > 0) {
-    topicVideosCache.set(cacheKey, { time: Date.now(), list: diversified });
-    if (pageNum === 0) {
-      prewarmVideoStreams(diversified, 'pt', 3);
-    }
+  if (diversified.length > 0 && pageNum === 0) {
+    prewarmVideoStreams(diversified, 'pt', 3);
   }
   return diversified;
 }
@@ -4826,11 +4732,7 @@ async function searchTopicImages(query, useTor = true, page = 0) {
   const q = String(query || '').trim();
   if (!q) return [];
   const pageNum = Math.max(0, parseInt(page, 10) || 0);
-  const cacheKey = `${q.toLowerCase()}:${pageNum}`;
-  const cached = topicImagesCache.get(cacheKey);
-  if (cached && (Date.now() - cached.time < 300000) && cached.list.length > 0) {
-    return cached.list;
-  }
+  // Privacidade total: não armazena termos pesquisados em topicImagesCache.
 
   const vsMod = getPplVideoStreamMod();
   const thumbWidth = (vsMod && typeof vsMod.optimal_thumb_width === 'function')
@@ -4936,14 +4838,6 @@ async function searchTopicImages(query, useTor = true, page = 0) {
     }
   }
 
-  if (list.length > 0) {
-    topicImagesCache.set(cacheKey, { time: Date.now(), list });
-    if (topicImagesCache.size > 200) {
-      const firstK = topicImagesCache.keys().next().value;
-      topicImagesCache.delete(firstK);
-    }
-  }
-
   return list;
 }
 
@@ -4953,60 +4847,18 @@ function isMediaStreamingUrl(url) {
 }
 
 // =========================================================================
-// SPIDER / CRAWLER AUTÔNOMO DO MOTOR DE BUSCA NATIVO EM RUST (BM25)
+// CRAWLER INDEPENDENTE PAPALÉGUAS (100% autônomo — zero vínculo com buscas/navegação do usuário)
 // =========================================================================
-const rustSpiderQueue = [];
-const rustSpiderVisited = new Set();
+const { createPplWebCrawler } = require('./ppl-web-crawler');
+const pplWebCrawler = createPplWebCrawler({
+  fetchText: (url, opts) => fetchBrowserText(url, opts),
+  nativeCore,
+  shouldUseTor: () => true
+});
+pplWebCrawler.start();
 
-function enqueueRustSpiderUrls(urls) {
-  if (!Array.isArray(urls)) return;
-  for (const raw of urls) {
-    if (!raw || typeof raw !== 'string') continue;
-    if (rustSpiderQueue.length >= 400) break;
-    const clean = nativeCore.stripTrackingParams(raw.trim());
-    if (!/^https?:\/\//i.test(clean) || isMediaStreamingUrl(clean) || nativeCore.isTrackerOrAd(clean)) continue;
-    const key = normalizeSearchUrl(clean);
-    if (!key || rustSpiderVisited.has(key)) continue;
-    rustSpiderVisited.add(key);
-    rustSpiderQueue.push(clean);
-  }
-}
-
-async function runRustSpiderStep() {
-  if (!rustSpiderQueue.length || !isAppTorEnabled()) return;
-  const targetUrl = rustSpiderQueue.shift();
-  if (!targetUrl) return;
-  try {
-    const isOnion = /\.onion(\/|$)/i.test(targetUrl);
-    const html = await fetchBrowserText(targetUrl, {
-      useTor: true,
-      timeoutMs: isOnion ? 12000 : 6500
-    });
-    if (html && html.length > 200) {
-      const extracted = nativeCore.extractPageMetadataAndLinks(targetUrl, html);
-      if (extracted && Array.isArray(extracted.links) && extracted.links.length) {
-        enqueueRustSpiderUrls(extracted.links.slice(0, 12));
-      }
-      const foundOnions = (extracted && (extracted.onionLinks || extracted.onion_links)) || [];
-      if (Array.isArray(foundOnions) && foundOnions.length) {
-        for (const onionUrl of foundOnions.slice(0, 8)) {
-          nativeCore.indexDocument(
-            onionUrl,
-            extracted.title ? `${extracted.title} (Mirror .onion)` : onionUrl,
-            extracted.description || extracted.textExcerpt || 'Serviço oculto .onion descoberto pelo Spider Rust.',
-            'tor onion spider',
-            'Descoberto pelo Spider Rust'
-          );
-        }
-        enqueueRustSpiderUrls(foundOnions.slice(0, 4));
-      }
-    }
-  } catch (e) {}
-}
-
-setInterval(() => {
-  runRustSpiderStep().catch(() => {});
-}, 25000).unref();
+// Mantidos como no-op de segurança para qualquer chamada residual que tente enviar links do usuário ao índice.
+function enqueueRustSpiderUrls() {}
 
 const ADULT_QUERY_RE = /\b(porn|porno|pornografia|xvideos|xnxx|pornhub|redtube|xhamster|youporn|brazzers|spankbang|eporner|sexo\s+explicito|putaria|hentai|xxx)\b/i;
 const ADULT_RESULT_RE = /\b(xvideos|xnxx|pornhub|redtube|xhamster|youporn|brazzers|spankbang|eporner|chaturbate|stripchat|cam4|bongacams|porno|pornografia)\b/i;
@@ -5025,7 +4877,7 @@ function isAdultSearchResult(item) {
 async function searchWebSources(query, useTor = false) {
   const q = String(query || '').trim();
   if (!q) return [];
-  const viaTor = Boolean(useTor && isAppTorEnabled());
+  const viaTor = resolveEffectiveTor(useTor);
   const allowAdult = isAdultSearchQuery(q);
   const queryTokens = searchQueryTokens(q);
   const engineTimeoutMs = viaTor ? 2800 : 2100;
@@ -5062,7 +4914,7 @@ async function searchWebSources(query, useTor = false) {
         auxiliary: true,
         fn: () => searchOpenApis.searchOpenKnowledgeApis(q, {
           timeoutMs: viaTor ? 2300 : 1750,
-          agent: viaTor ? getOutboundAgent(true) : undefined
+          agent: getPrivacyOutboundAgent(viaTor)
         })
       }
     ];
@@ -5072,21 +4924,7 @@ async function searchWebSources(query, useTor = false) {
       minPrimaryEngines: 1,
       minItems: 18,
       graceMs: 360,
-      hardTimeoutMs: engineTimeoutMs,
-      onLateBatch: (_engineName, lateItems) => {
-        try {
-          const cleanLate = (lateItems || [])
-            .filter((it) => it && it.url && /^https?:\/\//i.test(it.url) && !isOnionHref(it.url) && !nativeCore.isTrackerOrAd(it.url))
-            .slice(0, 12)
-            .map((it) => ({
-              url: nativeCore.stripTrackingParams(it.url),
-              title: searchTurbo.cleanSearchTitle(it.title || '', safeHostname(it.url)),
-              snippet: it.snippet || '',
-              source: it.source || _engineName
-            }));
-          if (cleanLate.length > 0) nativeCore.indexDocumentsBatch(cleanLate);
-        } catch (e) {}
-      }
+      hardTimeoutMs: engineTimeoutMs
     });
 
     const bingHtml = collected.get('bing') || [];
@@ -5161,11 +4999,10 @@ async function searchWebSources(query, useTor = false) {
       }
     };
 
-    // Buscadores principais + APIs públicas abertas com RRF equilibrado (web + conhecimento aberto + índice PPL)
+    // Buscadores web principais primeiro; APIs abertas e índice local complementam sem atropelar relevância web
     interleaveEngines([
       bingHtml,
       bingRss,
-      openApiHits,
       duck,
       yahoo,
       google,
@@ -5173,6 +5010,7 @@ async function searchWebSources(query, useTor = false) {
       duckLite,
       (instant || []).map((item) => ({ ...item, source: 'duckduckgo' })),
       yandex,
+      openApiHits,
       rustLocalHits || []
     ]);
 
@@ -5182,27 +5020,20 @@ async function searchWebSources(query, useTor = false) {
 
     if (results.length < 5 && viaTor) {
       const fastDirect = await Promise.all([
-        Promise.race([searchBingHtml(q, false).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1600))]),
-        Promise.race([searchDuckDuckGoHtml(q, false).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1600))]),
-        Promise.race([searchWikipediaArticles(q, 4).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1200))]),
-        Promise.race([searchBingRss(q, false).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1200))]),
-        Promise.race([searchGoogleNewsRss(q, 6).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1200))])
+        searchTurbo.raceWithTimeout(searchBingHtml(q, false).catch(() => []), 1600, []),
+        searchTurbo.raceWithTimeout(searchDuckDuckGoHtml(q, false).catch(() => []), 1600, []),
+        searchTurbo.raceWithTimeout(searchWikipediaArticles(q, 4).catch(() => []), 1200, []),
+        searchTurbo.raceWithTimeout(searchBingRss(q, false).catch(() => []), 1200, []),
+        searchTurbo.raceWithTimeout(searchGoogleNewsRss(q, 6).catch(() => []), 1200, [])
       ]);
       interleaveEngines(fastDirect);
     } else if (results.length < 10) {
-      const rssFallback = await Promise.race([
-        searchBingRss(q, viaTor).catch(() => []),
-        new Promise((r) => setTimeout(() => r([]), 1200))
-      ]);
+      const rssFallback = await searchTurbo.raceWithTimeout(searchBingRss(q, viaTor).catch(() => []), 1200, []);
       pushAll(rssFallback, 6);
     }
 
-    // Auto-alimenta o Índice Nativo em Rust (BM25) e o Spider com todas as páginas descobertas!
-    const freshDocs = results.filter((r) => r.source !== 'rust-index' && r.source !== 'ppl-engine');
-    if (freshDocs.length > 0) {
-      nativeCore.indexDocumentsBatch(freshDocs);
-      enqueueRustSpiderUrls(freshDocs.slice(0, 10).map((r) => r.url));
-    }
+    // Privacidade estrita: resultados de pesquisas do usuário NÃO alimentam mais o índice nem a fila do crawler.
+    // Todo o crescimento do banco vem exclusivamente do crawler independente (main/ppl-web-crawler.js).
 
     return results.slice(0, 100);
   } catch (err) {
@@ -5213,9 +5044,13 @@ async function searchWebSources(query, useTor = false) {
 
 // Palavras muito comuns atrapalham a relevância: "quem foi santos dumont" só precisa casar com "santos dumont"
 const SEARCH_STOPWORDS = new Set([
-  'que', 'qual', 'quais', 'quem', 'como', 'onde', 'quando', 'porque', 'por', 'para', 'pra',
-  'com', 'sem', 'dos', 'das', 'uma', 'uns', 'umas', 'foi', 'era', 'sao', 'ser', 'esta', 'este',
-  'isso', 'mais', 'menos', 'melhor', 'melhores', 'sobre', 'the', 'and', 'for', 'você', 'voce'
+  'que', 'qual', 'quais', 'quem', 'como', 'onde', 'quando', 'porque', 'por', 'para', 'pra', 'pro',
+  'com', 'sem', 'dos', 'das', 'nos', 'nas', 'num', 'numa', 'uma', 'uns', 'umas', 'tem', 'ter',
+  'foi', 'era', 'sao', 'ser', 'esta', 'este', 'esse', 'essa', 'isso', 'isto', 'aqui', 'ali',
+  'ele', 'ela', 'eles', 'elas', 'seu', 'sua', 'meu', 'minha', 'nosso', 'nossa', 'você', 'voce',
+  'vai', 'vou', 'vao', 'nao', 'sim', 'ate', 'hoje', 'agora', 'tudo', 'todo', 'toda', 'todos',
+  'todas', 'cada', 'coisa', 'entre', 'apos', 'antes', 'depois', 'ainda', 'tambem', 'muito', 'muita',
+  'assim', 'pode', 'fazer', 'mais', 'menos', 'melhor', 'melhores', 'sobre', 'the', 'and', 'for'
 ]);
 
 // Nome próprio para não colidir com o queryTokens do módulo de música mais abaixo
@@ -5240,18 +5075,36 @@ function normalizeForMatch(text) {
 
 const TRUSTED_DOMAINS_REGEX = /(?:wikipedia\.org|\.gov(?:\.br)?|\.edu(?:\.br)?|\.org(?:\.br)?|scielo\.org|bbc\.com|g1\.globo\.com|uol\.com\.br|estadao\.com\.br|folha\.uol\.com\.br|cnnbrasil\.com\.br|canaltech\.com\.br|tecmundo\.com\.br|techtudo\.com\.br|brasilescola\.uol\.com\.br|todamateria\.com\.br|mundoeducacao\.uol\.com\.br|infoescola\.com|github\.com|developer\.mozilla\.org|stackoverflow\.com|docs\.)/i;
 
-function scoreSearchResult(item, tokens, rawQuery = '') {
+function compileSearchQueryContext(tokens, rawQuery = '') {
+  const list = Array.isArray(tokens) ? tokens : [];
+  const phrase = normalizeForMatch(rawQuery || '').trim();
+  const phraseCompact = phrase ? phrase.replace(/\s+/g, '') : '';
+  const wordPatterns = list.map((token) => {
+    const escaped = String(token || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp('(?:^|[^a-z0-9])' + escaped + '(?:[^a-z0-9]|$)', 'i');
+  });
+  return { tokens: list, phrase, phraseCompact, wordPatterns };
+}
+
+function createSearchScorer(tokens, rawQuery = '') {
+  const ctx = compileSearchQueryContext(tokens, rawQuery);
+  return (item) => scoreSearchResult(item, ctx.tokens, rawQuery, ctx);
+}
+
+function scoreSearchResult(item, tokens, rawQuery = '', compiledCtx = null) {
+  const ctx = compiledCtx || compileSearchQueryContext(tokens, rawQuery);
   const title = normalizeForMatch(item.title || '');
   const snippet = normalizeForMatch(item.snippet || '');
-  const phrase = normalizeForMatch(rawQuery || '').trim();
+  const phrase = ctx.phrase;
   const host = normalizeForMatch(item.host || safeHostname(item.url) || '');
   const urlPath = normalizeForMatch(item.url || '');
   let score = 0;
   let covered = 0;
   let titleTokensCovered = 0;
 
-  tokens.forEach((token) => {
-    const wordPattern = new RegExp('(?:^|[^a-z0-9])' + token + '(?:[^a-z0-9]|$)', 'i');
+  for (let i = 0; i < ctx.tokens.length; i++) {
+    const token = ctx.tokens[i];
+    const wordPattern = ctx.wordPatterns[i];
     const inTitleExact = wordPattern.test(title);
     const inTitleSub = title.includes(token);
     const inSnippetExact = wordPattern.test(snippet);
@@ -5279,7 +5132,7 @@ function scoreSearchResult(item, tokens, rawQuery = '') {
     if (inTitleSub || inSnippetSub || inHostOrPath) {
       covered += 1;
     }
-  });
+  }
 
   if (tokens.length > 0) {
     const coverageRatio = covered / tokens.length;
@@ -5307,7 +5160,7 @@ function scoreSearchResult(item, tokens, rawQuery = '') {
   if (TRUSTED_DOMAINS_REGEX.test(host)) {
     score += 8;
   }
-  if (phrase && host.includes(phrase.replace(/\s+/g, ''))) {
+  if (ctx.phraseCompact && host.includes(ctx.phraseCompact)) {
     score += 15;
   }
 
@@ -5355,7 +5208,7 @@ function sanitizeSearchFieldInput(raw) {
 async function fetchSuggestPhrases(query, useTor = true) {
   const q = sanitizeSearchFieldInput(query);
   if (!q) return [];
-  const agent = getOutboundAgent(useTor);
+  const torOn = resolveEffectiveTor(useTor);
   const sources = [
     { hostname: 'api.bing.com', path: '/osjson.aspx?market=pt-BR&query=' + encodeURIComponent(q) },
     { hostname: 'duckduckgo.com', path: '/ac/?q=' + encodeURIComponent(q) + '&kl=br-pt&type=list' },
@@ -5366,9 +5219,9 @@ async function fetchSuggestPhrases(query, useTor = true) {
     const text = await fetchHttpsText({
       ...source,
       method: 'GET',
-      agent,
+      agent: getPrivacyOutboundAgent(torOn, source.hostname),
       headers: { 'Accept': '*/*', 'User-Agent': BROWSER_UA }
-    }, null, useTor ? 7000 : 4500);
+    }, null, torOn ? 7000 : 4500);
     const phrases = parseSuggestPayload(text);
     if (phrases.length) {
       if (rankMod && typeof rankMod.score_search_phrase === 'function') {
@@ -5384,9 +5237,9 @@ async function fetchSuggestPhrases(query, useTor = true) {
   return [];
 }
 
-async function getWebSearchPool(query, useTor = true) {
+async function getWebSearchPool(query, useTor = isAppTorEnabled()) {
   const q = String(query || '').trim();
-  const torOn = Boolean(useTor && isAppTorEnabled());
+  const torOn = resolveEffectiveTor(useTor);
   const key = q.toLowerCase() + (torOn ? ':tor' : ':direct');
   const cached = webSuggestCache.get(key);
   if (cached && (Date.now() - cached.t < 180000) && cached.items.length) return cached.items;
@@ -5405,7 +5258,7 @@ async function getWebSearchPool(query, useTor = true) {
   (web || []).forEach(push);
   const tokens = searchQueryTokens(q);
   const onTopic = filterOffTopic(items, tokens);
-  onTopic.sort((a, b) => searchTurbo.computeRrfAndCoverageScore(b, tokens, q, scoreSearchResult) - searchTurbo.computeRrfAndCoverageScore(a, tokens, q, scoreSearchResult));
+  searchTurbo.sortByRrfAndCoverage(onTopic, tokens, q, createSearchScorer(tokens, q));
   const ordered = spreadResultsByHost(onTopic);
   if (ordered.length > 0) {
     webSuggestCache.set(key, { t: Date.now(), items: ordered });
@@ -5431,13 +5284,13 @@ async function searchPublicIpCameras(query, limit = 24, page = 0, cache = public
   return searchPublicIpCamerasImpl(query, limit, page, cache || publicIpCamCache, agent);
 }
 
-async function getRichSearchData(query, useTor = true, filter = 'all') {
+async function getRichSearchData(query, useTor = isAppTorEnabled(), filter = 'all') {
   const q = String(query || '').trim();
   const mode = ['web', 'images', 'videos', 'tor', 'news', 'pdf', 'ipcam'].includes(String(filter || '').toLowerCase())
     ? String(filter).toLowerCase()
     : 'all';
   if (!q) return { q, mode, results: [], onion: [], news: [], related: [], sources: [], wiki: null, videos: [], images: [], music: [], movies: [], instantAnswer: null, didYouMean: null };
-  const torOn = Boolean((useTor || isTorRoutingEnabled(null)) && isAppTorEnabled());
+  const torOn = resolveEffectiveTor(useTor);
   const key = q.toLowerCase() + (torOn ? ':tor' : ':direct') + ':' + mode;
   const semanticKey = searchTurbo.buildSemanticSearchKey(q, torOn, mode);
   const instantAnswer = searchTurbo.tryBuildInstantAnswer(q);
@@ -5461,15 +5314,9 @@ async function getRichSearchData(query, useTor = true, filter = 'all') {
       ]).then(([vRes, iRes]) => {
         const fv = (Array.isArray(vRes) && vRes.length) ? vRes : vids;
         const fi = (Array.isArray(iRes) && iRes.length) ? iRes : imgs;
-        if (global.__pplMediaIndexCache && (fv.length || fi.length)) {
-          global.__pplMediaIndexCache.set(mKey, { videos: fv.slice(0, 16), images: fi.slice(0, 18), t: Date.now() });
-        }
         return [fv, fi];
       });
-      const quick = await Promise.race([
-        mediaFill,
-        new Promise((r) => setTimeout(() => r(null), 350))
-      ]);
+      const quick = await searchTurbo.raceWithTimeout(mediaFill, 350, null);
       if (quick) {
         vids = quick[0];
         imgs = quick[1];
@@ -5479,22 +5326,7 @@ async function getRichSearchData(query, useTor = true, filter = 'all') {
     return Object.assign({}, baseObj, { videos: vids, images: imgs });
   };
 
-  const cached = richSearchCache.get(key) || (semanticKey ? richSearchCache.get(semanticKey) : null);
-  if (cached && (Date.now() - cached.t < 180000)) {
-    const out = await hydrateMediaIfMissing(Object.assign({}, cached.data, { q, instantAnswer: instantAnswer || cached.data.instantAnswer || null, cacheTier: 'L1-RAM' }));
-    richSearchCache.set(key, { t: Date.now(), data: out });
-    return out;
-  }
-  // Cache L3 Persistente em PPLZ (SSD / HD Externo — sobrevive reinícios e responde em < 15ms!)
-  if (semanticKey && (mode === 'all' || mode === 'web')) {
-    const l3Hit = searchTurbo.loadSearchFromL3Pplz(semanticKey);
-    if (l3Hit && Array.isArray(l3Hit.results) && l3Hit.results.length > 0) {
-      const hydrated = await hydrateMediaIfMissing(Object.assign({}, l3Hit, { q, instantAnswer: instantAnswer || l3Hit.instantAnswer || null, cacheTier: 'L3-PPLZ' }));
-      richSearchCache.set(key, { t: Date.now(), data: hydrated });
-      richSearchCache.set(semanticKey, { t: Date.now(), data: hydrated });
-      return hydrated;
-    }
-  }
+  // Privacidade total: buscas na web são 100% efêmeras (ZERO cache de queries em RAM ou disco L3).
 
   // Fast-path no motor nativo Rust BM25 quando o usuário seleciona explicitamente Web ou .onion
   let rustFastResults = [];
@@ -5579,24 +5411,15 @@ async function getRichSearchData(query, useTor = true, filter = 'all') {
       ? (isDirectPublicIp ? q : `${q} (inurl:"view/index.shtml" OR inurl:"ViewerFrame?Mode=" OR inurl:"axis-cgi/mjpg" OR inurl:"MultiCameraFrame") -apk -play.google`)
       : q);
   const ipCamPromise = (mode === 'ipcam')
-    ? Promise.race([
-        safe(searchPublicIpCameras(q, 24, 0, null, torOn ? getOutboundAgent(true) : undefined), []),
-        new Promise((resolve) => setTimeout(() => resolve([]), 6500))
-      ])
+    ? searchTurbo.raceWithTimeout(searchPublicIpCameras(q, 24, 0, null, getPrivacyOutboundAgent(torOn)), 6500, [])
     : Promise.resolve([]);
   // Tempo justo para coletar motores web + APIs públicas abertas ricas sem cortar em 520ms!
   const webHardLimitMs = isZeroClickFast ? 350 : (mode === 'ipcam' ? 3500 : (torOn ? 3200 : 2300));
   const webPromise = (runAll || mode === 'web' || mode === 'pdf' || mode === 'ipcam')
-    ? Promise.race([
-        safe(getWebSearchPool(effectiveWebQuery, torOn), rustFastResults),
-        new Promise((resolve) => setTimeout(() => resolve(rustFastResults), webHardLimitMs))
-      ])
+    ? searchTurbo.raceWithTimeout(getWebSearchPool(effectiveWebQuery, torOn), webHardLimitMs, rustFastResults)
     : Promise.resolve([]);
   const newsPromise = ((runAll && !isZeroClickFast) || mode === 'news')
-    ? Promise.race([
-        safe(searchComprehensiveNews(q, torOn), []),
-        new Promise((resolve) => setTimeout(() => resolve([]), mode === 'news' ? 2800 : 1500))
-      ])
+    ? searchTurbo.raceWithTimeout(searchComprehensiveNews(q, torOn), mode === 'news' ? 2800 : 1500, [])
     : Promise.resolve([]);
   // Onion Lazy & Zero Ruído: nunca polui cards instantâneos (calculadora/conversor/hora) nem buscas comuns fora da aba Tor!
   const wantsRemoteOnion = mode === 'tor' || /\b(?:onion|dark\s*web|deep\s*web|tor)\b/i.test(q);
@@ -5617,16 +5440,11 @@ async function getRichSearchData(query, useTor = true, filter = 'all') {
   const onionPromise = isZeroClickFast
     ? Promise.resolve([])
     : (wantsRemoteOnion
-      ? Promise.race([
-          safe(searchOnionLinks(q), []),
-          new Promise((resolve) => setTimeout(() => resolve([]), mode === 'tor' ? 3600 : 1400))
-        ]).then((remoteList) => (Array.isArray(remoteList) && remoteList.length > 0 ? remoteList : localOnionFallback()))
+      ? searchTurbo.raceWithTimeout(searchOnionLinks(q), mode === 'tor' ? 3600 : 1400, [])
+          .then((remoteList) => (Array.isArray(remoteList) && remoteList.length > 0 ? remoteList : localOnionFallback()))
       : (torOn ? Promise.resolve(localOnionFallback()) : Promise.resolve([])));
   const wikiPromise = (runAll && !isZeroClickFast)
-    ? Promise.race([
-        safe(fetchWikiTopicSummary(q, torOn), null),
-        new Promise((resolve) => setTimeout(() => resolve(null), 1500))
-      ])
+    ? searchTurbo.raceWithTimeout(fetchWikiTopicSummary(q, torOn), 1500, null)
     : Promise.resolve(null);
   const liveVideosTask = ((runAll && !isZeroClickFast) || mode === 'videos')
     ? safe(searchTopicVideos(q, mode === 'videos' ? 20 : 12, 0, torOn), []).then((vids) => {
@@ -5643,21 +5461,12 @@ async function getRichSearchData(query, useTor = true, filter = 'all') {
   // Se nosso próprio índice de mídia já tem vídeos/imagens do assunto, entrega em 0ms (e atualiza em background)!
   const videosPromise = (mode !== 'videos' && cachedOwnMedia && cachedOwnMedia.videos && cachedOwnMedia.videos.length >= 4)
     ? Promise.resolve(cachedOwnMedia.videos)
-    : Promise.race([
-        liveVideosTask,
-        new Promise((resolve) => setTimeout(() => resolve((cachedOwnMedia && cachedOwnMedia.videos) || []), mode === 'videos' ? 2600 : 1600))
-      ]);
+    : searchTurbo.raceWithTimeout(liveVideosTask, mode === 'videos' ? 2600 : 1600, (cachedOwnMedia && cachedOwnMedia.videos) || []);
   const imagesPromise = (mode !== 'images' && cachedOwnMedia && cachedOwnMedia.images && cachedOwnMedia.images.length >= 4)
     ? Promise.resolve(cachedOwnMedia.images)
-    : Promise.race([
-        liveImagesTask,
-        new Promise((resolve) => setTimeout(() => resolve((cachedOwnMedia && cachedOwnMedia.images) || []), mode === 'images' ? 2600 : 1500))
-      ]);
+    : searchTurbo.raceWithTimeout(liveImagesTask, mode === 'images' ? 2600 : 1500, (cachedOwnMedia && cachedOwnMedia.images) || []);
   const relatedPromise = ((runAll && !isZeroClickFast) || mode === 'web')
-    ? Promise.race([
-        safe(fetchSuggestPhrases(q, false), []),
-        new Promise((resolve) => setTimeout(() => resolve([]), 450))
-      ])
+    ? searchTurbo.raceWithTimeout(safe(fetchSuggestPhrases(q, torOn), []), 450, [])
     : Promise.resolve([]);
 
   const [results, news, related, onionResults, wikiResult, videosResult, imagesResult, ipCamResults] = await Promise.all([
@@ -5672,12 +5481,36 @@ async function getRichSearchData(query, useTor = true, filter = 'all') {
   ]);
 
   const newsUrls = new Set((news || []).map((item) => normalizeSearchUrl(item.url)));
+  const getWikiLang = (urlStr) => {
+    const m = String(urlStr || '').match(/^https?:\/\/([a-z]{2,3}(?:-[a-z]+)?)\.(?:m\.)?wikipedia\.org\//i);
+    return m ? m[1].toLowerCase() : '';
+  };
+  const getWikiSlugKey = (urlStr, titleStr = '') => {
+    const m = String(urlStr || '').match(/wikipedia\.org\/wiki\/([^?#]+)/i);
+    if (!m) return '';
+    try {
+      return decodeURIComponent(m[1]).replace(/_/g, ' ').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    } catch (e) {
+      return String(titleStr || m[1]).replace(/\s*\(Wikip[eé]dia\)\s*$/i, '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    }
+  };
   const mergedWebAndPpl = [];
   const seenMerged = new Set();
+  const seenWikiPt = new Set();
+  let hasAnyPtWiki = false;
   for (const item of [...(results || []), ...(rustFastResults || [])]) {
     if (!item || !item.url) continue;
     const mk = normalizeSearchUrl(item.url);
     if (!mk || seenMerged.has(mk)) continue;
+    const wLang = getWikiLang(item.url);
+    if (wLang === 'pt') {
+      const wSlug = getWikiSlugKey(item.url, item.title);
+      if (wSlug) {
+        if (seenWikiPt.has(wSlug)) continue;
+        seenWikiPt.add(wSlug);
+      }
+      hasAnyPtWiki = true;
+    }
     seenMerged.add(mk);
     const host = item.host || safeHostname(item.url);
     mergedWebAndPpl.push(Object.assign({}, item, {
@@ -5685,8 +5518,19 @@ async function getRichSearchData(query, useTor = true, filter = 'all') {
       title: searchTurbo.cleanSearchTitle(item.title, host)
     }));
   }
+  // Remove artigos de Wikipédia em outros idiomas quando a mesma página já existe em PT-BR
+  const dedupedWikiMerged = hasAnyPtWiki
+    ? mergedWebAndPpl.filter((item) => {
+        const wLang = getWikiLang(item.url);
+        if (!wLang || wLang === 'pt') return true;
+        const wSlug = getWikiSlugKey(item.url, item.title);
+        return !(wSlug && seenWikiPt.has(wSlug));
+      })
+    : mergedWebAndPpl;
   // Re-rankeia UNIFICADO (Web + Índice Local PPL) por RRF + Cobertura + PPL v5 (`web_sweep_engine`) + IA (`niara-concepts` & `rank_search_result`)!
-  const filteredMerged = mergedWebAndPpl.filter((item) => !newsUrls.has(normalizeSearchUrl(item.url)));
+  const filteredMerged = dedupedWikiMerged.filter((item) => !newsUrls.has(normalizeSearchUrl(item.url)));
+  const qNormForAcademic = normalizeForMatch(q);
+  const isAcademicMainQuery = SEARCH_AI_ACADEMIC_QUERY_RE.test(qNormForAcademic);
   let aiSearchSemTerms = [];
   try {
     const niaraConcepts = require('../niara/core/niara-concepts');
@@ -5699,11 +5543,23 @@ async function getRichSearchData(query, useTor = true, filter = 'all') {
   let sweepSearchMod = null;
   try { sweepSearchMod = pplRuntime ? pplRuntime.loadNativeModule('web_sweep_engine') : null; } catch (e) {}
 
+  const baseSearchScorer = createSearchScorer(queryTokens, q);
   const computeAiPplSearchScore = (item) => {
-    let sc = searchTurbo.computeRrfAndCoverageScore(item, queryTokens, q, scoreSearchResult);
+    let sc = searchTurbo.computeRrfAndCoverageScore(item, queryTokens, q, baseSearchScorer);
     const titleLow = String(item.title || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const snipLow = String(item.snippet || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const urlStr = String(item.url || '');
+    const hostLow = String(item.host || safeHostname(urlStr) || '').toLowerCase();
+    // Penaliza papers acadêmicos aleatórios em buscas gerais e Wikipédia estrangeira quando PT-BR já está disponível
+    if (!isAcademicMainQuery && SEARCH_AI_ACADEMIC_HOST_RE.test(hostLow)) {
+      sc -= 32;
+    }
+    const wLang = getWikiLang(urlStr);
+    if (wLang && wLang !== 'pt' && hasAnyPtWiki) {
+      sc -= 22;
+    } else if (wLang === 'pt') {
+      sc += 6;
+    }
     // 1) Pontuação nativa PPL v5 (web_sweep_engine.ppl.node com is_noisy_snippet criado pela IA!)
     let isSpam = false;
     if (sweepSearchMod && typeof sweepSearchMod.sweep_score_item === 'function') {
@@ -5745,7 +5601,18 @@ async function getRichSearchData(query, useTor = true, filter = 'all') {
   const aiScoreMap = new Map();
   for (const it of filteredMerged) aiScoreMap.set(it, computeAiPplSearchScore(it));
   filteredMerged.sort((a, b) => (aiScoreMap.get(b) || 0) - (aiScoreMap.get(a) || 0));
-  let finalResults = spreadResultsByHost(filteredMerged, 2);
+  // Filtra ruído claramente fora do tema quando há resultados aderentes suficientes (preserva fallback se vierem poucos)
+  let onTopicFiltered = filteredMerged;
+  if (mode !== 'ipcam' && queryTokens.length > 0 && filteredMerged.length > 4) {
+    const strictHits = filteredMerged.filter((it) => {
+      const hay = normalizeForMatch(`${it.title || ''} ${it.snippet || ''} ${it.url || ''}`);
+      const h = queryTokens.filter((t) => hay.includes(t) || (t.length >= 5 && hay.includes(t.slice(0, -1)))).length;
+      const needed = queryTokens.length >= 3 ? 2 : 1;
+      return h >= needed;
+    });
+    if (strictHits.length >= 4) onTopicFiltered = strictHits;
+  }
+  let finalResults = spreadResultsByHost(onTopicFiltered, 2);
   if (finalResults.length < 5 && Array.isArray(news) && news.length > 0) {
     const seenFinal = new Set(finalResults.map((item) => normalizeSearchUrl(item.url)));
     for (const n of news) {
@@ -5835,12 +5702,7 @@ async function getRichSearchData(query, useTor = true, filter = 'all') {
     results: finalResults,
     sources: Array.from(new Set((finalResults || []).map((item) => item.source).filter(Boolean)))
   };
-  // Zero rastros: pesquisas digitadas pelos usuários NUNCA são gravadas em disco, .pplmem ou índice persistente.
-  // Mantém apenas cache volátil curto em RAM (evaporado ao reiniciar).
-  if (data.results.length || data.wiki || data.instantAnswer || data.videos.length || data.images.length || data.onion.length || data.news.length) {
-    richSearchCache.set(key, { t: Date.now(), data });
-    if (semanticKey) richSearchCache.set(semanticKey, { t: Date.now(), data });
-  }
+  // Privacidade total: pesquisas dos usuários NUNCA são gravadas em disco, .pplmem, índice ou cache RAM.
   // Pré-aquece os 2 primeiros links .onion em segundo plano via tor_proxy.ppl
   if (Array.isArray(data.onion) && data.onion.length > 0 && typeof checkOnionAlive === 'function') {
     setImmediate(() => {
@@ -5871,10 +5733,25 @@ function cleanSearchSnippetNoise(raw) {
 function buildAiSources(data, limit = 12) {
   const sources = [];
   const seen = new Set();
+  const seenWikiTopics = new Set();
+  const wikiSlugKey = (urlStr, titleStr = '') => {
+    const m = String(urlStr || '').match(/wikipedia\.org\/wiki\/([^?#]+)/i);
+    if (!m) return '';
+    try {
+      return decodeURIComponent(m[1]).replace(/_/g, ' ').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    } catch (e) {
+      return String(titleStr || m[1]).replace(/\s*\(Wikip[eé]dia\)\s*$/i, '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    }
+  };
   const add = (item) => {
     if (!item || !item.url || sources.length >= limit) return;
     const key = normalizeSearchUrl(item.url);
     if (!key || seen.has(key)) return;
+    const wTopic = wikiSlugKey(item.url, item.title);
+    if (wTopic) {
+      if (seenWikiTopics.has(wTopic)) return;
+      seenWikiTopics.add(wTopic);
+    }
     seen.add(key);
     sources.push({
       title: item.title || safeHostname(item.url),
@@ -6093,6 +5970,148 @@ function buildSearchPplAiPrompt(question, sources, memFacts = [], history = []) 
   return prompt;
 }
 
+const SEARCH_AI_STOPWORDS = new Set([
+  'que', 'tem', 'ter', 'pra', 'pro', 'por', 'com', 'sem', 'mas', 'nem', 'nao', 'sim',
+  'uma', 'uns', 'umas', 'dos', 'das', 'nos', 'nas', 'num', 'numa', 'ate', 'sob',
+  'meu', 'minha', 'meus', 'minhas', 'seu', 'sua', 'seus', 'suas', 'nosso', 'nossa',
+  'ele', 'ela', 'eles', 'elas', 'voce', 'voces', 'isso', 'isto', 'esse', 'essa',
+  'esses', 'essas', 'este', 'esta', 'estes', 'estas', 'aqui', 'ali', 'onde', 'quando',
+  'quem', 'qual', 'quais', 'como', 'porque', 'para', 'pelo', 'pela', 'pelos', 'pelas',
+  'entre', 'apos', 'antes', 'depois', 'ainda', 'tambem', 'agora', 'hoje', 'ontem',
+  'amanha', 'assim', 'pode', 'podem', 'fazer', 'faz', 'feito', 'vai', 'vou', 'vao',
+  'foi', 'era', 'sao', 'ser', 'estar', 'estao', 'estou', 'mais', 'menos', 'muito',
+  'muita', 'muitos', 'muitas', 'tudo', 'toda', 'todo', 'todos', 'todas', 'sobre',
+  'coisa', 'coisas', 'algo', 'alguem', 'ninguem', 'sempre', 'nunca', 'cada', 'outro',
+  'outra', 'outros', 'outras', 'mesmo', 'mesma', 'mesmos', 'mesmas', 'dizer', 'ver',
+  'dar', 'saber', 'quer', 'quero', 'bom', 'boa', 'dia', 'dias', 'noite', 'tarde',
+  'ano', 'anos', 'mes', 'meses', 'hora', 'horas', 'tipo', 'tipos', 'modo', 'jeito',
+  'gente', 'cara', 'vez', 'vezes', 'fim', 'parte', 'lado', 'caso', 'forma', 'meio',
+  'novo', 'nova', 'novos', 'novas', 'noticia', 'noticias', 'ultimas', 'novidades',
+  'aconteceu', 'acontecendo', 'destaques', 'manchetes',
+  'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'had', 'her', 'his',
+  'was', 'were', 'one', 'our', 'out', 'has', 'have', 'how', 'its', 'now', 'old', 'see',
+  'who', 'what', 'when', 'where', 'which', 'why', 'with', 'from', 'that', 'this',
+  'these', 'those', 'they', 'them', 'their', 'there', 'then', 'than', 'just', 'like',
+  'about', 'into', 'over', 'after', 'before', 'today', 'yesterday', 'tomorrow',
+  'would', 'could', 'should', 'will', 'your', 'more', 'some', 'such', 'only', 'also',
+  'very', 'much', 'news', 'latest'
+]);
+const SEARCH_AI_ACADEMIC_HOST_RE = /(^|\.)(doi\.org|bvsalud\.org|scielo\.br|scielo\.org|researchgate\.net|academia\.edu|pubmed\.ncbi\.nlm\.nih\.gov|semanticscholar\.org|arxiv\.org)$/i;
+const SEARCH_AI_ACADEMIC_QUERY_RE = /\b(estudo|estudos|artigo|artigos|pesquisa|cientific[ao]|saude|doenca|psicologia|medicin|medic|clinico|clinica|tratamento|remedio|sintoma|diagnostico|tese|dissertacao|pdf|doi|paper|biolog|quimic|fisic|estatistic|academ|scielo|pubmed|envelhecimento|universidade|faculdade)\b/;
+const SEARCH_AI_TODAY_NEWS_RE = /\b(hoje|agora|acontecendo|aconteceu|ultimas|noticias|noticia|novidades|destaques|manchetes|news|latest)\b/;
+const SEARCH_AI_TRUSTED_HOST_RE = /(wikipedia\.org|gov\.br|\.gov|\.edu|g1\.globo\.com|bbc\.com|uol\.com\.br|folha\.uol\.com\.br|estadao\.com\.br|cnnbrasil\.com\.br|reuters\.com|mdn|stackoverflow\.com|github\.com)/i;
+
+function normalizeSearchAiText(txt) {
+  return String(txt || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+function buildSearchAiTokenRegexes(qNormFull) {
+  const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rawToks = String(qNormFull || '').split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+  const meaningful = rawToks.filter((w) => !SEARCH_AI_STOPWORDS.has(w) && (w.length >= 4 || /^\d{3,}$/.test(w) || /^[a-z0-9]{3}$/.test(w)));
+  const unique = Array.from(new Set(meaningful));
+  return unique.map((w) => {
+    const stem = (w.length >= 6 && /[aeiou]s$/.test(w)) ? w.slice(0, -1) : w;
+    return new RegExp(`\\b${escRe(stem)}(?:s|es)?\\b`);
+  });
+}
+
+function filterRelevantAiSources(question, webSources, data = null, opts = {}) {
+  const limit = Number(opts.limit) > 0 ? Number(opts.limit) : 6;
+  const isConversational = Boolean(opts.isConversationalQuery);
+  const qNormFull = normalizeSearchAiText(question).trim();
+  const list = Array.isArray(webSources) ? webSources : [];
+  if (isConversational || !list.length) return { sources: [], tokRegexes: [], isAcademicQuery: false };
+
+  const isAcademicQuery = SEARCH_AI_ACADEMIC_QUERY_RE.test(qNormFull);
+  const isTodayNewsQuery = SEARCH_AI_TODAY_NEWS_RE.test(qNormFull);
+  const tokRegexes = buildSearchAiTokenRegexes(qNormFull);
+
+  // Busca puramente temporal/genérica (ex.: "o que tem pra hoje", "notícias de hoje"):
+  // não casa palavras vazias ("que", "tem", "pra") nem puxa papers acadêmicos; usa só notícias frescas!
+  if (tokRegexes.length === 0) {
+    if (!isTodayNewsQuery) return { sources: [], tokRegexes: [], isAcademicQuery };
+    const newsUrls = new Set(
+      ((data && Array.isArray(data.news)) ? data.news : [])
+        .map((n) => normalizeSearchUrl(n && n.url))
+        .filter(Boolean)
+    );
+    const freshOnly = list.filter((s) => {
+      if (!s || !s.url) return false;
+      const host = String(s.host || safeHostname(s.url) || '').toLowerCase();
+      if (!isAcademicQuery && SEARCH_AI_ACADEMIC_HOST_RE.test(host)) return false;
+      const key = normalizeSearchUrl(s.url);
+      return Boolean(key && newsUrls.has(key));
+    });
+    return { sources: freshOnly.slice(0, limit), tokRegexes: [], isAcademicQuery };
+  }
+
+  const countTokenHits = (txt) => {
+    const norm = normalizeSearchAiText(txt);
+    let hits = 0;
+    for (const re of tokRegexes) { if (re.test(norm)) hits++; }
+    return hits;
+  };
+
+  const scored = [];
+  for (const s of list) {
+    if (!s || !s.url) continue;
+    const host = String(s.host || safeHostname(s.url) || '').toLowerCase();
+    const titleHits = countTokenHits(s.title || '');
+    const snippetNorm = normalizeSearchAiText(s.snippet || '');
+    const fullHits = countTokenHits(`${s.title || ''} ${s.snippet || ''}`);
+
+    // Bloqueia repositórios acadêmicos/PDF aleatórios em buscas gerais sem forte correspondência no título
+    if (!isAcademicQuery && SEARCH_AI_ACADEMIC_HOST_RE.test(host) && titleHits < Math.min(2, tokRegexes.length)) {
+      continue;
+    }
+
+    let ok = false;
+    if (tokRegexes.length >= 2) {
+      const needed = Math.max(2, Math.ceil(tokRegexes.length * 0.65));
+      ok = fullHits >= needed && titleHits >= 1;
+    } else {
+      const occ = (snippetNorm.match(new RegExp(tokRegexes[0].source, 'g')) || []).length;
+      ok = titleHits >= 1 || (fullHits >= 1 && occ >= 2);
+    }
+    if (!ok) continue;
+
+    const isWiki = /wikip[eé]dia|wikipedia\.org/i.test(`${s.title || ''} ${host}`);
+    const isPtWiki = /^pt\.(?:m\.)?wikipedia\.org$/i.test(host);
+    const isForeignWiki = isWiki && !isPtWiki;
+    const isTrusted = SEARCH_AI_TRUSTED_HOST_RE.test(host);
+    const score = (titleHits * 4) + (fullHits * 2) + (isPtWiki ? 5 : (isForeignWiki ? -4 : 0)) + (isTrusted ? 2 : 0) + (s.date ? 1 : 0);
+    scored.push({ s, score, isPtWiki, isForeignWiki, isWiki });
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  const hasPtWiki = scored.some((x) => x.isPtWiki);
+  const deduped = [];
+  const overflow = [];
+  const seenHosts = new Set();
+  const seenWiki = new Set();
+  for (const entry of scored) {
+    // Se já há Wikipédia PT-BR, evita poluir com versões em espanhol/inglês e limita a 1 artigo da Wikipédia
+    if (entry.isForeignWiki && hasPtWiki) continue;
+    if (entry.isWiki) {
+      if (seenWiki.has('wiki')) continue;
+      seenWiki.add('wiki');
+    }
+    const hKey = String(entry.s.host || safeHostname(entry.s.url) || '').toLowerCase().replace(/^www\./, '');
+    if (hKey && seenHosts.has(hKey)) {
+      overflow.push(entry.s);
+      continue;
+    }
+    if (hKey) seenHosts.add(hKey);
+    deduped.push(entry.s);
+    if (deduped.length >= limit) break;
+  }
+  while (deduped.length < limit && overflow.length > 0) {
+    deduped.push(overflow.shift());
+  }
+  return { sources: deduped, tokRegexes, isAcademicQuery };
+}
+
 async function answerSearchWithAi(question, data, history = [], onToken = null) {
   const webSources = buildAiSources(data, 12);
 
@@ -6117,7 +6136,7 @@ async function answerSearchWithAi(question, data, history = [], onToken = null) 
   }
 
   // 1. Detecta frases conversacionais/motivacionais/livres (não são buscas de notícias/fatos) e filtra fontes relevantes
-  const qNormFull = String(question || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const qNormFull = normalizeSearchAiText(question).trim();
   const hasFactualSearchCue = /\b(noticia|noticias|preco|valor|cotacao|dolar|bitcoin|como\s+fazer|tutorial|onde\s+fica|telefone|site|download|baixar|clima|tempo|placar|resultado|horario|significado|definicao|o\s+que\s+e|quem\s+foi|quando\s+foi|quantos|quantas|historia\s+d[eo]|receita|melhores|202\d)\b/.test(qNormFull);
   const isConversationalQuery = history.length > 0 || (
     !hasFactualSearchCue && (
@@ -6126,35 +6145,12 @@ async function answerSearchWithAi(question, data, history = [], onToken = null) 
     )
   );
 
-  const SEARCH_STOP = new Set([
-    'para', 'como', 'mais', 'muito', 'muita', 'esse', 'essa', 'isso', 'este', 'esta',
-    'aqui', 'voce', 'voces', 'sobre', 'tudo', 'toda', 'todo', 'qual', 'quais', 'onde',
-    'quando', 'quem', 'porque', 'pelo', 'pela', 'pelos', 'pelas', 'entre', 'apos',
-    'antes', 'depois', 'ainda', 'tambem', 'agora', 'hoje', 'assim', 'pode', 'fazer',
-    'coisa', 'coisas', 'algo', 'alguem', 'ninguem', 'sempre', 'nunca', 'cada',
-    'outro', 'outra', 'outros', 'outras', 'mesmo', 'mesma', 'seus', 'suas', 'nosso', 'nossa'
-  ]);
-  const rawToks = qNormFull.split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
-  const qNormToks = rawToks.filter((w) => w.length >= 4 && !SEARCH_STOP.has(w));
-  const checkToks = Array.from(new Set(qNormToks.length > 0 ? qNormToks : rawToks.filter((w) => !SEARCH_STOP.has(w))));
-  const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const tokRegexes = checkToks.map((w) => new RegExp(`\\b${escRe(w)}(?:s|es)?\\b`));
-
+  const { sources, tokRegexes } = filterRelevantAiSources(question, webSources, data, { isConversationalQuery, limit: 6 });
   const countTokenHits = (txt) => {
-    const norm = String(txt || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const norm = normalizeSearchAiText(txt);
     let hits = 0;
     for (const re of tokRegexes) { if (re.test(norm)) hits++; }
     return hits;
-  };
-  const isRelevantWebSource = (s) => {
-    if (isConversationalQuery || !s || tokRegexes.length === 0) return false;
-    const titleHits = countTokenHits(s.title || '');
-    const fullHits = countTokenHits(`${s.title || ''} ${s.snippet || ''}`);
-    if (tokRegexes.length >= 2) {
-      const needed = Math.max(2, Math.ceil(tokRegexes.length * 0.65));
-      return fullHits >= needed && titleHits >= 1;
-    }
-    return titleHits >= 1 || fullHits >= 1 && (String(s.snippet || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(new RegExp(tokRegexes[0].source, 'g')) || []).length >= 2;
   };
   const isRelevantMem = (txt) => {
     if (isConversationalQuery || tokRegexes.length === 0) return false;
@@ -6164,9 +6160,7 @@ async function answerSearchWithAi(question, data, history = [], onToken = null) 
   };
 
   let memFacts = [];
-  const relevantWeb = isConversationalQuery ? [] : webSources.filter(isRelevantWebSource);
-  // Se for conversa livre ou NENHUM resultado web for realmente relevante, mantém sources=[] para o 3B responder direto!
-  const sources = relevantWeb.slice(0, 6);
+  // Se for conversa livre ou NENHUM resultado web for realmente relevante, mantém sources=[] para o modelo responder direto!
   if (!isConversationalQuery && niaraLearner && typeof niaraLearner.recall === 'function') {
     try {
       const recalled = niaraLearner.recall(question, 2) || [];
@@ -6194,20 +6188,7 @@ async function answerSearchWithAi(question, data, history = [], onToken = null) 
     }
   }
 
-  // Alimenta a memória .pplmem em segundo plano apenas com resultados realmente relevantes (nunca com conversa livre ou ruído)
-  if (!isConversationalQuery && niaraLearner && typeof niaraLearner.learnFromSnippets === 'function' && relevantWeb.length > 0) {
-    try {
-      const toLearn = relevantWeb.slice(0, 3)
-        .filter((s) => s && s.snippet && s.snippet.length >= 30 && !/\.onion(\b|\/|$)/i.test(s.url || ''))
-        .map((s) => ({
-          text: `${s.title} — ${s.snippet}${s.url ? ' | Fonte: ' + s.url : ''}`,
-          url: s.url || ''
-        }));
-      if (toLearn.length > 0) {
-        niaraLearner.learnFromSnippets(String(question || '').slice(0, 90), toLearn, 'web');
-      }
-    } catch (e) {}
-  }
+  // Privacidade estrita: pesquisas na barra de URL / busca do usuário NUNCA são gravadas na memória .pplmem da IA.
 
   // 2. PRIORIDADE PRINCIPAL: PPL-AI Local Nativa (3B Q8_4) + Memória .pplmem
   const pplAiPrimary = process.env.PPL_AI_PRIORITY !== '0';
@@ -6232,7 +6213,7 @@ async function answerSearchWithAi(question, data, history = [], onToken = null) 
           ? pplReasoning.getReasoningGuidance(question)
           : { category: 'search' };
         const verified = (rawOut && pplReasoning && typeof pplReasoning.verifyAndPolishAnswer === 'function')
-          ? pplReasoning.verifyAndPolishAnswer(question, rawOut, sources, { requireCitation: sources.length > 0, collectForLora: true, category: guidance.category })
+          ? pplReasoning.verifyAndPolishAnswer(question, rawOut, sources, { requireCitation: sources.length > 0, collectForLora: false, category: guidance.category })
           : { text: finalizeSearchPplAiAnswer(rawOut) };
         const cleanOut = verified.text || '';
         if (cleanOut && cleanOut.length >= 12) {
@@ -6261,7 +6242,7 @@ async function answerSearchWithAi(question, data, history = [], onToken = null) 
 }
 
 function generateExtractionBasedAnswer(question, sources, data) {
-  const safeList = Array.isArray(sources) && sources.length > 0
+  const safeList = Array.isArray(sources)
     ? sources
     : buildAiSources(data, 8);
 
@@ -6479,7 +6460,7 @@ async function searchWebPageOffset(query, pageNum = 1, useTor = false) {
   const q = String(query || '').trim();
   if (!q) return [];
   const p = Math.max(0, parseInt(pageNum, 10) || 0);
-  const viaTor = Boolean(useTor && isAppTorEnabled());
+  const viaTor = resolveEffectiveTor(useTor);
   const allowAdult = isAdultSearchQuery(q);
   const b1 = p * 14 + 1;
   const b2 = p * 14 + 8;
@@ -6812,17 +6793,14 @@ async function getUrlSuggestions({ query, page = 0, useTor = false, filter = 'al
     suggestions.push({
       kind: 'search',
       title: q,
-      subtitle: useTor && isAppTorEnabled() ? 'Pesquisar tema na web e na rede Tor' : 'Pesquisar tema na web',
+      subtitle: useTor ? 'Pesquisar tema na web e na rede Tor' : 'Pesquisar tema na web',
       badge: 'Buscar',
       url: '/search?q=' + encodeURIComponent(q)
     });
   }
 
   // Sempre usa deadline para nunca travar o autocomplete nem o botão "Carregar mais resultados"
-  const withDeadline = (promise, ms, fallback) => Promise.race([
-    safe(promise, fallback),
-    new Promise((resolve) => setTimeout(() => resolve(fallback), ms))
-  ]);
+  const withDeadline = (promise, ms, fallback) => searchTurbo.raceWithTimeout(promise, ms, fallback);
   const poolPromise = (p === 0)
     ? withDeadline(getWebSearchPool(q, useTor), 2400, null)
     : withDeadline(getWebSearchPool(q, useTor), 2800, []);
@@ -6830,8 +6808,8 @@ async function getUrlSuggestions({ query, page = 0, useTor = false, filter = 'al
     ? withDeadline(fetchSuggestPhrases(q, useTor), 1600, [])
     : withDeadline(fetchSuggestPhrases(q, useTor), 1400, []);
   const onionPromise = (p === 0) ? withDeadline(searchOnionLinks(q), 1500, []) : Promise.resolve([]);
-  const wikiPromise = (p === 0) ? withDeadline(fetchWikiTopicSummary(q), 1500, null) : Promise.resolve(null);
-  const newsPromise = (p === 0) ? withDeadline(searchGoogleNewsRss(q, 2), 1500, []) : Promise.resolve([]);
+  const wikiPromise = (p === 0) ? withDeadline(fetchWikiTopicSummary(q, useTor), 1500, null) : Promise.resolve(null);
+  const newsPromise = (p === 0) ? withDeadline(searchGoogleNewsRss(q, 2, useTor), 1500, []) : Promise.resolve([]);
 
   const [pool, phrases, onionLinks, wiki, news] = await Promise.all([
     poolPromise,
@@ -6860,8 +6838,33 @@ async function getUrlSuggestions({ query, page = 0, useTor = false, filter = 'al
   );
   const phraseList = Array.isArray(phrases) ? phrases : [];
   const onionList = Array.isArray(onionLinks) ? onionLinks : [];
+  let spellCorrection = null;
 
   if (p === 0) {
+    // 0. Corretor Ortográfico em tempo real (< 1 ms, local + vocabulário da busca)
+    try {
+      const spellRes = correctQuerySpelling(q, [
+        ...phraseList,
+        ...(wiki && wiki.title ? [wiki.title] : []),
+        ...webPool.slice(0, 12).map((r) => r && r.title).filter(Boolean)
+      ]);
+      if (spellRes && spellRes.corrected) {
+        spellCorrection = {
+          original: q,
+          corrected: spellRes.corrected,
+          changedWords: spellRes.changedWords || []
+        };
+        suggestions.push({
+          kind: 'spell',
+          title: spellRes.corrected,
+          subtitle: `Você quis dizer "${spellRes.corrected}"?`,
+          badge: 'Corretor',
+          changedWords: spellRes.changedWords || [],
+          url: '/search?q=' + encodeURIComponent(spellRes.corrected)
+        });
+      }
+    } catch (e) {}
+
     // 1. Resumo Enciclopédico da Wikipédia (Conhecimento Imediato)
     if (wiki && (wiki.extract || wiki.title)) {
       suggestions.push({
@@ -7066,7 +7069,7 @@ async function getUrlSuggestions({ query, page = 0, useTor = false, filter = 'al
     }
   }
 
-  return { success: true, q, page: p, hasMore, exhausted: !hasMore, suggestions, generatedByAi: false };
+  return { success: true, q, page: p, hasMore, exhausted: !hasMore, suggestions, spellCorrection, generatedByAi: false };
 }
 
 // ===== Prévia de páginas (imagem + descrição) para os resultados do buscador =====
@@ -7100,7 +7103,7 @@ function prewarmPreviewImgBinary(rawImgUrl, useTorFlag = false) {
     const doneInflight = () => { try { global.__pplPreviewImgInflight.delete(cKey); } catch (e) {} };
     const lib = target.protocol === 'http:' ? http : https;
     const pReq = lib.get(target.href, {
-      agent: getOutboundAgent(useTorFlag),
+      agent: getPrivacyOutboundAgent(useTorFlag, target.hostname),
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
         'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
@@ -7308,12 +7311,12 @@ async function getPagePreview(rawUrl, useTor = true) {
   if (cached && Date.now() - cached.t < (cached.data ? PAGE_PREVIEW_TTL : PAGE_PREVIEW_FAIL_TTL)) return cached.data;
   if (pagePreviewInflight.has(key)) return pagePreviewInflight.get(key);
 
-  const effectiveTor = Boolean(useTor || isAppTorEnabled());
+  const effectiveTor = resolveEffectiveTor(useTor);
   const job = (async () => {
     let html = '';
     try {
       if (target.protocol === 'https:') {
-        html = await fetchBrowserText(key, { useTor, timeoutMs: useTor ? 3500 : 2200 });
+        html = await fetchBrowserText(key, { useTor: effectiveTor, timeoutMs: effectiveTor ? 3500 : 2200 });
       } else {
         html = await fetchHttpsText({
           hostname: target.hostname,
@@ -7321,9 +7324,9 @@ async function getPagePreview(rawUrl, useTor = true) {
           path: target.pathname + target.search,
           method: 'GET',
           protocol: 'http:',
-          agent: getOutboundAgent(useTor),
+          agent: getPrivacyOutboundAgent(effectiveTor, target.hostname),
           headers: webSourceHeaders()
-        }, null, useTor ? 3500 : 2200);
+        }, null, effectiveTor ? 3500 : 2200);
       }
     } catch (e) {
       html = '';
@@ -8280,10 +8283,23 @@ function getDynamicRecentMovieQuery(categoryOrQuery, pageIndex = null, country =
 
   const pools = poolsByLang[langKey] || poolsByLang.en;
 
-  const pickRandom = (arr) => (pageIndex !== null && pageIndex !== undefined)
-    ? arr[Math.abs(pageIndex) % arr.length]
-    : arr[Math.floor(Math.random() * arr.length)];
+  if (!global.__plLastMovieQueryIdx) global.__plLastMovieQueryIdx = new Map();
   const catKey = pools[c] ? c : (Object.keys(pools).find(k => c.includes(k)) || 'todos');
+  const poolKey = `${langKey}:${catKey}`;
+  const pickRandom = (arr) => {
+    if (!Array.isArray(arr) || arr.length === 0) return '';
+    if (pageIndex !== null && pageIndex !== undefined) {
+      return arr[Math.abs(pageIndex) % arr.length];
+    }
+    if (arr.length === 1) return arr[0];
+    const lastIdx = global.__plLastMovieQueryIdx.get(poolKey);
+    let idx = Math.floor(Math.random() * arr.length);
+    if (idx === lastIdx) {
+      idx = (idx + 1 + Math.floor(Math.random() * (arr.length - 1))) % arr.length;
+    }
+    global.__plLastMovieQueryIdx.set(poolKey, idx);
+    return arr[idx];
+  };
   const filters = ['month', 'year', ''];
   return {
     query: pickRandom(pools[catKey]),
@@ -8408,7 +8424,7 @@ const CURATED_OFFICIAL_MOVIES = [
   }
 ];
 
-const youtubeHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 32, keepAliveMsecs: 30000 });
+const youtubeHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 32, keepAliveMsecs: 30000, family: 4, autoSelectFamily: false });
 
 function fetchYoutubeHtml(url, hl, useTor = false, clientIp = '', redirectDepth = 0) {
   return new Promise((resolve) => {
@@ -8510,7 +8526,10 @@ function fetchYoutubeHtml(url, hl, useTor = false, clientIp = '', redirectDepth 
 }
 
 // API oficial InnerTube do YouTube (JSON direto, ~400ms, imune ao 302 google.com/sorry do /results HTML)
-function fetchYoutubeInnerTube(endpoint, payload = {}, hl = 'pt-BR', country = 'BR', timeoutMs = 4800) {
+let ytDirectBlockedUntil = 0;
+let ytDirectConsecutiveTimeouts = 0;
+
+function fetchYoutubeInnerTubeOnce(endpoint, payload = {}, hl = 'pt-BR', country = 'BR', timeoutMs = 4800, useWarp = false) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (res) => {
@@ -8538,7 +8557,7 @@ function fetchYoutubeInnerTube(endpoint, payload = {}, hl = 'pt-BR', country = '
       hostname: 'www.youtube.com',
       path: `/youtubei/v1/${endpoint}?prettyPrint=false`,
       method: 'POST',
-      agent: youtubeHttpsAgent,
+      agent: (useWarp && warpAgent) ? warpAgent : youtubeHttpsAgent,
       headers: {
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(bodyStr),
@@ -8553,8 +8572,11 @@ function fetchYoutubeInnerTube(endpoint, payload = {}, hl = 'pt-BR', country = '
       }
     }, (res) => {
       if (res.statusCode !== 200) {
+        if (!useWarp && (res.statusCode === 403 || res.statusCode === 429)) {
+          ytDirectBlockedUntil = Date.now() + 90000;
+        }
         res.resume();
-        finish({ ok: false, statusCode: res.statusCode });
+        finish({ ok: false, statusCode: res.statusCode, viaWarp: useWarp });
         return;
       }
       const enc = String(res.headers && res.headers['content-encoding'] || '').toLowerCase().trim();
@@ -8573,26 +8595,46 @@ function fetchYoutubeInnerTube(endpoint, payload = {}, hl = 'pt-BR', country = '
         totalLen += buf.length;
         if (totalLen <= 4 * 1024 * 1024) chunks.push(buf);
       });
-      stream.on('error', (err) => finish({ ok: false, error: err }));
+      stream.on('error', (err) => finish({ ok: false, error: err, viaWarp: useWarp }));
       stream.on('end', () => {
         try {
           const text = Buffer.concat(chunks).toString('utf8');
           const data = JSON.parse(text);
-          finish({ ok: true, data });
+          if (!useWarp) ytDirectConsecutiveTimeouts = 0;
+          finish({ ok: true, data, viaWarp: useWarp });
         } catch (err) {
-          finish({ ok: false, error: err });
+          finish({ ok: false, error: err, viaWarp: useWarp });
         }
       });
     });
 
-    req.on('error', (err) => finish({ ok: false, error: err }));
+    req.on('error', (err) => finish({ ok: false, error: err, viaWarp: useWarp }));
     req.setTimeout(timeoutMs, () => {
+      if (!useWarp) {
+        ytDirectConsecutiveTimeouts += 1;
+        if (ytDirectConsecutiveTimeouts >= 2) {
+          ytDirectBlockedUntil = Date.now() + 60000;
+        }
+      }
       try { req.destroy(); } catch (e) {}
-      finish({ ok: false, timeout: true });
+      finish({ ok: false, timeout: true, viaWarp: useWarp });
     });
     req.write(bodyStr);
     req.end();
   });
+}
+
+async function fetchYoutubeInnerTube(endpoint, payload = {}, hl = 'pt-BR', country = 'BR', timeoutMs = 4800) {
+  const canUseWarp = Boolean(warpReady && warpAgent);
+  if (canUseWarp && Date.now() < ytDirectBlockedUntil) {
+    const warpRes = await fetchYoutubeInnerTubeOnce(endpoint, payload, hl, country, timeoutMs, true);
+    if (warpRes && warpRes.ok) return warpRes;
+    return fetchYoutubeInnerTubeOnce(endpoint, payload, hl, country, Math.min(2000, timeoutMs), false);
+  }
+  const directTimeout = Math.min(timeoutMs, canUseWarp ? 2000 : timeoutMs);
+  const directRes = await fetchYoutubeInnerTubeOnce(endpoint, payload, hl, country, directTimeout, false);
+  if ((directRes && directRes.ok) || !canUseWarp) return directRes;
+  return fetchYoutubeInnerTubeOnce(endpoint, payload, hl, country, Math.min(2800, Math.max(1800, timeoutMs)), true);
 }
 
 function extractYoutubeSearchPage(data) {
@@ -9320,15 +9362,16 @@ function isYoutubeLiveRenderer(v) {
 
 const youtubeSearchInFlight = new Map();
 
+const _nodeCrypto = require('crypto');
+function hashEphemeralSearchKey(raw) {
+  return _nodeCrypto.createHash('sha256').update(String(raw || '')).digest('hex').slice(0, 24);
+}
+
 async function searchYoutubeVideos(query, hl = 'pt-BR', sortByRecent = false, timeFilter = 'hour', forceTor = false, searchMode = '', country = 'BR', clientIp = '') {
   const trimmed = (query || 'noticias brasil').trim();
-  const cacheKey = `${trimmed}__${hl}__${country || 'BR'}__${sortByRecent}__${timeFilter}__${searchMode || 'default'}__direct`;
-  const effectiveTtl = (timeFilter === 'hour') ? YT_HOUR_CACHE_TTL : YT_CACHE_TTL;
-  const cached = youtubeSearchCache.get(cacheKey);
-  if (cached && (Date.now() - cached.timestamp < effectiveTtl) && cached.videos.length > 0) {
-    return cached.videos;
-  }
-  // Single-Flight: se vários usuários pedirem a mesma busca simultaneamente, compartilha 1 única chamada ao YouTube
+  const cacheKey = hashEphemeralSearchKey(`${trimmed}__${hl}__${country || 'BR'}__${sortByRecent}__${timeFilter}__${searchMode || 'default'}__direct`);
+  // Privacidade total: pesquisas do BaixaTube não ficam retidas em cache de queries em RAM;
+  // usa apenas dedup Single-Flight por hash SHA-256 durante a requisição ativa.
   if (youtubeSearchInFlight.has(cacheKey)) {
     return youtubeSearchInFlight.get(cacheKey);
   }
@@ -9361,7 +9404,22 @@ async function searchYoutubeVideos(query, hl = 'pt-BR', sortByRecent = false, ti
     try {
       const primarySp = youtubeSearchSpRaw(sortByRecent, timeFilter, searchMode);
       const innerPayload = primarySp ? { query: trimmed, params: primarySp } : { query: trimmed };
-      const innerRes = await fetchYoutubeInnerTube('search', innerPayload, hl, country, 3600);
+      // Hedge rápido: InnerTube normalmente responde em ~350-500ms.
+      // Se demorar > 800ms ou falhar (ex.: throttle temporário no YouTube), dispara Bing Videos direto (~550ms, sem Tor)
+      // em paralelo sem nunca ficar preso esperando HTML lento do YouTube!
+      let bingFallbackPromise = null;
+      const startBingFallback = () => {
+        if (!bingFallbackPromise && typeof fetchBingVideosFallback === 'function') {
+          bingFallbackPromise = Promise.race([
+            fetchBingVideosFallback(trimmed, 0, false).catch(() => []),
+            new Promise((resolve) => setTimeout(() => resolve([]), 2200))
+          ]);
+        }
+        return bingFallbackPromise || Promise.resolve([]);
+      };
+      const hedgeTimer = setTimeout(() => { startBingFallback(); }, 800);
+      const innerRes = await fetchYoutubeInnerTube('search', innerPayload, hl, country, 1800);
+      clearTimeout(hedgeTimer);
       const primaryPage = (innerRes && innerRes.ok && innerRes.data) ? extractYoutubeSearchPage(innerRes.data) : { videos: [], continuationToken: '' };
       let rawVideos = primaryPage.videos || [];
       if (primaryPage.continuationToken) {
@@ -9378,7 +9436,7 @@ async function searchYoutubeVideos(query, hl = 'pt-BR', sortByRecent = false, ti
       // complementa imediatamente com 'day' (últimas 24h ordenadas por envio) e ordena do mais novo para o mais antigo!
       if (timeFilter === 'hour' && rawVideos.length < 10) {
         const daySp = youtubeSearchSpRaw(sortByRecent, 'day', searchMode);
-        const dayRes = await fetchYoutubeInnerTube('search', daySp ? { query: trimmed, params: daySp } : { query: trimmed }, hl, country, 3000);
+        const dayRes = await fetchYoutubeInnerTube('search', daySp ? { query: trimmed, params: daySp } : { query: trimmed }, hl, country, 1800);
         const dayPage = (dayRes && dayRes.ok && dayRes.data) ? extractYoutubeSearchPage(dayRes.data) : { videos: [], continuationToken: '' };
         const dayVideos = dayPage.videos || [];
         if (dayPage.continuationToken && !primaryPage.continuationToken) {
@@ -9401,22 +9459,31 @@ async function searchYoutubeVideos(query, hl = 'pt-BR', sortByRecent = false, ti
       if (rawVideos.length > 0) {
         const filtered = finalizeSearchResults(rawVideos, timeFilter);
         if (filtered.length > 0) {
-          youtubeSearchCache.set(cacheKey, { timestamp: Date.now(), videos: filtered });
           return filtered;
         }
       }
 
-      // Fallback secundário: HTML /results caso InnerTube falhe momentaneamente
+      // Fallback rápido imediato: Bing Videos direto (retorna vídeos reais do YouTube em ~550ms)
+      const bingVids = await startBingFallback();
+      if (Array.isArray(bingVids) && bingVids.length > 0) {
+        const filtered = finalizeSearchResults(bingVids, 'none');
+        if (filtered.length > 0) return filtered;
+        return bingVids;
+      }
+
+      // Último recurso: HTML /results direto caso InnerTube e Bing falhem juntos
       let url = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(trimmed);
       url += '&hl=' + encodeURIComponent(hl || 'pt-BR') + '&gl=' + encodeURIComponent(country || 'BR') + '&persist_hl=1&persist_gl=1';
       url += youtubeSearchSp(sortByRecent, timeFilter, searchMode);
-      const directRes = await fetchYoutubeHtml(url, hl, false, clientIp);
-      if (directRes.ok && directRes.html) {
+      const directRes = await Promise.race([
+        fetchYoutubeHtml(url, hl, false, clientIp).catch(() => ({ ok: false })),
+        new Promise((resolve) => setTimeout(() => resolve({ ok: false }), 1800))
+      ]);
+      if (directRes && directRes.ok && directRes.html) {
         const directVideos = parseYoutubeHtml(directRes.html);
         if (directVideos && directVideos.length > 0) {
           const filtered = finalizeSearchResults(directVideos, timeFilter);
           if (filtered.length) {
-            youtubeSearchCache.set(cacheKey, { timestamp: Date.now(), videos: filtered });
             return filtered;
           }
         }
@@ -9440,9 +9507,9 @@ async function searchYoutubeContinuationPage(query, page = 2, { hl = 'pt-BR', so
   if (!trimmed) return { videos: [], hasNext: false };
 
   const tfNorm = (timeFilter === 'none') ? '' : String(timeFilter || '');
-  const baseKey = `${trimmed}__${hl}__${country || 'BR'}__${Boolean(sortByRecent)}__${tfNorm}__${searchMode || 'default'}__direct`;
-  const altKeyNone = `${trimmed}__${hl}__${country || 'BR'}__false__none__${searchMode || 'default'}__direct`;
-  const altKeyEmpty = `${trimmed}__${hl}__${country || 'BR'}__false____${searchMode || 'default'}__direct`;
+  const baseKey = hashEphemeralSearchKey(`${trimmed}__${hl}__${country || 'BR'}__${Boolean(sortByRecent)}__${tfNorm}__${searchMode || 'default'}__direct`);
+  const altKeyNone = hashEphemeralSearchKey(`${trimmed}__${hl}__${country || 'BR'}__false__none__${searchMode || 'default'}__direct`);
+  const altKeyEmpty = hashEphemeralSearchKey(`${trimmed}__${hl}__${country || 'BR'}__false____${searchMode || 'default'}__direct`);
 
   const getContEntry = () => youtubeContinuationCache.get(baseKey)
     || youtubeContinuationCache.get(altKeyNone)
@@ -9457,10 +9524,6 @@ async function searchYoutubeContinuationPage(query, page = 2, { hl = 'pt-BR', so
   if (!entry || !entry.tokens) return { videos: [], hasNext: false };
 
   const pageCacheKey = `cont:${baseKey}:p${safePage}`;
-  const cachedPage = youtubeSearchCache.get(pageCacheKey);
-  if (cachedPage && (Date.now() - cachedPage.timestamp < YT_CACHE_TTL) && Array.isArray(cachedPage.videos) && cachedPage.videos.length > 0) {
-    return { videos: cachedPage.videos, hasNext: entry.tokens.has(safePage + 1) };
-  }
   if (youtubeContinuationInFlight.has(pageCacheKey)) {
     return youtubeContinuationInFlight.get(pageCacheKey);
   }
@@ -9481,9 +9544,6 @@ async function searchYoutubeContinuationPage(query, page = 2, { hl = 'pt-BR', so
             if (!stepTok) break;
             const stepRes = await fetchYoutubeInnerTube('search', { continuation: stepTok }, hl, country, Math.min(2000, timeoutMs));
             const stepPage = (stepRes && stepRes.ok && stepRes.data) ? extractYoutubeSearchPage(stepRes.data) : { videos: [], continuationToken: '' };
-            if (stepPage.videos.length > 0) {
-              youtubeSearchCache.set(`cont:${baseKey}:p${curP}`, { timestamp: Date.now(), videos: stepPage.videos });
-            }
             if (stepPage.continuationToken) {
               entry.tokens.set(curP + 1, stepPage.continuationToken);
             } else {
@@ -9510,9 +9570,6 @@ async function searchYoutubeContinuationPage(query, page = 2, { hl = 'pt-BR', so
         list = filterVideosByCountryRelevance(list, country);
         if (!textHasEastAsianScript(trimmed)) {
           list = list.filter((v) => !isEastAsianHeavyTitle((v.title || '') + ' ' + (v.channel || '')));
-        }
-        if (list.length > 0) {
-          youtubeSearchCache.set(pageCacheKey, { timestamp: Date.now(), videos: list });
         }
       }
       return { videos: list, hasNext: Boolean(parsed.continuationToken) };
@@ -9619,9 +9676,15 @@ function downloadMediaFile(urlOrId, format = 'mp4', onProgress = null, quality =
         delete dlEnv.all_proxy;
         const proc = spawn(pythonCmd, args, {
           timeout: 600000,
+          detached: process.platform !== 'win32',
           env: dlEnv
         });
-        let stdout = '';
+        const killMediaProcessTree = (sig) => {
+          if (process.platform !== 'win32' && proc.pid) {
+            try { process.kill(-proc.pid, sig); return; } catch (e) {}
+          }
+          try { proc.kill(sig); } catch (e) {}
+        };
         let stderr = '';
         let parsedInfo = null;
         let convertTicker = null;
@@ -9629,12 +9692,12 @@ function downloadMediaFile(urlOrId, format = 'mp4', onProgress = null, quality =
         let settled = false;
         let forceKillTimer = null;
 
-        const cleanupTimersAndState = () => {
+        const cleanupTimersAndState = (keepForceKill = false) => {
           if (convertTicker) {
             clearInterval(convertTicker);
             convertTicker = null;
           }
-          if (forceKillTimer) {
+          if (!keepForceKill && forceKillTimer) {
             clearTimeout(forceKillTimer);
             forceKillTimer = null;
           }
@@ -9647,12 +9710,13 @@ function downloadMediaFile(urlOrId, format = 'mp4', onProgress = null, quality =
         const onAbort = () => {
           if (settled) return;
           settled = true;
-          try { proc.kill('SIGTERM'); } catch (e) {}
+          killMediaProcessTree('SIGTERM');
           forceKillTimer = setTimeout(() => {
-            try { proc.kill('SIGKILL'); } catch (e) {}
+            forceKillTimer = null;
+            killMediaProcessTree('SIGKILL');
           }, 1500);
           if (forceKillTimer.unref) forceKillTimer.unref();
-          cleanupTimersAndState();
+          cleanupTimersAndState(true);
           mediaDownloadManager.cleanupPartialDownloadFiles(activeDownloadsDir, fileId);
           const abortErr = new Error('Download cancelado pelo usuário');
           abortErr.code = 'ERR_DOWNLOAD_CANCELLED';
@@ -9772,11 +9836,10 @@ function downloadMediaFile(urlOrId, format = 'mp4', onProgress = null, quality =
         }
 
         proc.stdout.on('data', d => {
-          stdout += d.toString();
           parseProgress(d);
         });
         proc.stderr.on('data', d => {
-          stderr += d.toString();
+          stderr = (stderr + d.toString()).slice(-4096);
           parseProgress(d);
         });
 
@@ -9809,23 +9872,27 @@ function downloadMediaFile(urlOrId, format = 'mp4', onProgress = null, quality =
           }
 
           const finalExt = isMp3 ? 'mp3' : 'mp4';
-          let actualFilename = `${fileId}.${finalExt}`;
-          try {
-            const files = fs.readdirSync(activeDownloadsDir);
-            const match = files.find(f => f.startsWith(fileId) && f.endsWith('.' + finalExt));
-            if (match) actualFilename = match;
-          } catch (e) { swallowed(e, 'server:downloadMediaFile@5879'); }
+          const resolvedFile = mediaDownloadManager.resolveCompletedMediaFile(activeDownloadsDir, fileId, finalExt);
+          if (!resolvedFile) {
+            mediaDownloadManager.cleanupPartialDownloadFiles(activeDownloadsDir, fileId);
+            return execReject(new Error('Arquivo de mídia não foi gerado ou está vazio.'));
+          }
+
+          const title = info.title || (parsedInfo && parsedInfo.title) || 'Audio_Papaleguas';
+          const duration = info.duration_string || (parsedInfo && parsedInfo.duration_string) || '--:--';
+          const thumbnail = info.thumbnail || (parsedInfo && parsedInfo.thumbnail) || '';
 
           const result = {
             id: fileId,
-            title: info.title || 'Audio_Papaleguas',
-            duration: info.duration_string || '--:--',
-            thumbnail: info.thumbnail || '',
-            format: finalExt,
-            filename: actualFilename,
-            filePath: path.join(activeDownloadsDir, actualFilename),
+            title,
+            duration,
+            thumbnail,
+            format: resolvedFile.ext || finalExt,
+            filename: resolvedFile.filename,
+            filePath: resolvedFile.filePath,
+            size: resolvedFile.size,
             storageTier: (externalStorage && externalStorage.isExternalActive()) ? 'external-hd' : 'internal-ssd',
-            url: `/api/media/file/${actualFilename}?title=${encodeURIComponent(info.title || 'audio')}`
+            url: `/api/media/file/${resolvedFile.filename}?title=${encodeURIComponent(title === 'Audio_Papaleguas' ? 'audio' : title)}`
           };
 
           if (typeof emitProgress === 'function') {
@@ -9894,6 +9961,15 @@ function startMediaDownloadJob(urlOrId, format = 'mp4', quality = '720', lang = 
   mediaJobs.set(jobId, job);
 
   downloadMediaFile(urlOrId, format, (p) => {
+    if (!p || typeof p !== 'object') return;
+    if (p.stage === 'complete' && !job.result) {
+      if (p.url) {
+        job.result = { ...p };
+      } else {
+        Object.assign(job, p, { stage: 'finalizing', lastUpdated: Date.now() });
+        return;
+      }
+    }
     Object.assign(job, p, { lastUpdated: Date.now() });
   }, quality, lang).then((res) => {
     job.stage = 'complete';
@@ -9909,14 +9985,80 @@ function startMediaDownloadJob(urlOrId, format = 'mp4', quality = '720', lang = 
   });
 
   // Limpeza automática de jobs após 30 minutos
-  setTimeout(() => {
+  const jobCleanupTimer = setTimeout(() => {
     mediaJobs.delete(jobId);
   }, 30 * 60 * 1000);
+  if (jobCleanupTimer.unref) jobCleanupTimer.unref();
 
   return job;
 }
 
 // Busca no acervo Deezer com suporte a paginação e rolagem infinita
+/**
+ * Busca JSON da API do Deezer com timer rígido, limite de tamanho e descarte de erro HTTP.
+ */
+function fetchDeezerJson(url, timeoutMs = 4000, maxBytes = 1500000) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let hardTimer = null;
+    let req = null;
+    const finish = (out) => {
+      if (settled) return;
+      settled = true;
+      if (hardTimer) {
+        clearTimeout(hardTimer);
+        hardTimer = null;
+      }
+      resolve(out);
+    };
+    hardTimer = setTimeout(() => {
+      try { if (req && !req.destroyed) req.destroy(); } catch (e) {}
+      finish({ ok: false, error: 'Timeout', json: null });
+    }, Math.max(1000, Number(timeoutMs) || 4000) + 500);
+    if (hardTimer.unref) hardTimer.unref();
+
+    req = https.get(url, { agent: getOutboundAgent(false), headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
+      const status = Number(res.statusCode || 0);
+      if (status < 200 || status >= 400) {
+        res.resume();
+        return finish({ ok: false, error: 'HTTP ' + status, json: null });
+      }
+      const chunks = [];
+      let totalBytes = 0;
+      let overflow = false;
+      res.on('data', (chunk) => {
+        if (settled || overflow) return;
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.length;
+        if (totalBytes > maxBytes) {
+          overflow = true;
+          chunks.length = 0;
+          try { res.destroy(); } catch (e) {}
+          try { if (req && !req.destroyed) req.destroy(); } catch (e) {}
+          finish({ ok: false, error: 'Response too large', json: null });
+          return;
+        }
+        chunks.push(buf);
+      });
+      res.on('end', () => {
+        if (settled || overflow) return;
+        try {
+          const json = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          finish({ ok: true, error: null, json });
+        } catch (e) {
+          finish({ ok: false, error: e.message, json: null });
+        }
+      });
+      res.on('error', (err) => finish({ ok: false, error: (err && err.message) || 'Stream error', json: null }));
+    });
+    req.on('error', (err) => finish({ ok: false, error: (err && err.message) || 'Network error', json: null }));
+    req.setTimeout(Math.max(1000, Number(timeoutMs) || 4000), () => {
+      try { req.destroy(); } catch (e) {}
+      finish({ ok: false, error: 'Timeout', json: null });
+    });
+  });
+}
+
 function searchDeezer(query, limit = 30, order = 'RANKING', index = 0) {
   const trimmed = (query || '').trim();
   const isTrending = !trimmed || trimmed.toLowerCase().match(/^(bombando|atual|atuais|em alta|top|paradas|hits|sucessos|mais tocadas|2026|2025)$/);
@@ -9926,54 +10068,31 @@ function searchDeezer(query, limit = 30, order = 'RANKING', index = 0) {
   }
 
   const effectiveQuery = isTrending ? 'hits bombando 2026' : trimmed;
-
-  return new Promise((resolve) => {
-    const url = 'https://api.deezer.com/search?q=' + encodeURIComponent(effectiveQuery) + '&limit=' + limit + '&order=' + order + '&index=' + index;
-    const req = https.get(url, { agent: getOutboundAgent(false), headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
-      let data = '';
-      res.on('data', chunk => data += chunk);
-      res.on('end', () => {
-        try {
-          const json = JSON.parse(data);
-          const results = (json.data || []).map(item => {
-            const safeTitle = item.title || 'Música';
-            const safeArtist = item.artist ? item.artist.name : 'Desconhecido';
-            return {
-              id: item.id,
-              title: safeTitle,
-              artist: safeArtist,
-              album: item.album ? item.album.title : '',
-              cover: proxyCoverUrl(item.album && item.album.cover_medium ? item.album.cover_medium : (item.artist ? item.artist.picture_medium : '')),
-              duration: item.duration || 0,
-              preview: proxyPreviewUrl(item.preview || ''),
-              rank: item.rank || 0,
-              fullStreamUrl: `/api/stream-audio?ppl=${encodeURIComponent(encryptPplPayload({ title: safeTitle, artist: safeArtist }))}`
-            };
-          });
-          results.sort((a, b) => (b.rank || 0) - (a.rank || 0));
-          resolve({ success: true, results, total: json.total || 0, nextIndex: index + results.length });
-        } catch (e) {
-          resolve({ success: false, error: e.message, results: [] });
-        }
-      });
+  const url = 'https://api.deezer.com/search?q=' + encodeURIComponent(effectiveQuery) + '&limit=' + limit + '&order=' + order + '&index=' + index;
+  return fetchDeezerJson(url, 4000).then(({ ok, error, json }) => {
+    if (!ok || !json) return { success: false, error: error || 'Deezer error', results: [] };
+    const results = (json.data || []).map(item => {
+      const safeTitle = item.title || 'Música';
+      const safeArtist = item.artist ? item.artist.name : 'Desconhecido';
+      return {
+        id: item.id,
+        title: safeTitle,
+        artist: safeArtist,
+        album: item.album ? item.album.title : '',
+        cover: proxyCoverUrl(item.album && item.album.cover_medium ? item.album.cover_medium : (item.artist ? item.artist.picture_medium : '')),
+        duration: item.duration || 0,
+        preview: proxyPreviewUrl(item.preview || ''),
+        rank: item.rank || 0,
+        fullStreamUrl: `/api/stream-audio?ppl=${encodeURIComponent(encryptPplPayload({ title: safeTitle, artist: safeArtist }))}`
+      };
     });
-    req.on('error', (err) => resolve({ success: false, error: err.message, results: [] }));
-    req.setTimeout(4000, () => { req.destroy(); resolve({ success: false, error: 'Timeout', results: [] }); });
+    results.sort((a, b) => (b.rank || 0) - (a.rank || 0));
+    return { success: true, results, total: json.total || 0, nextIndex: index + results.length };
   });
 }
 
 function httpsGetJson(url, timeoutMs = 3500) {
-  return new Promise((resolve) => {
-    const req = https.get(url, { agent: getOutboundAgent(false), headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
-      let data = '';
-      res.on('data', chunk => data += chunk);
-      res.on('end', () => {
-        try { resolve(JSON.parse(data)); } catch (e) { resolve(null); }
-      });
-    });
-    req.on('error', () => resolve(null));
-    req.setTimeout(timeoutMs, () => { req.destroy(); resolve(null); });
-  });
+  return fetchDeezerJson(url, timeoutMs).then((r) => (r.ok ? r.json : null));
 }
 
 const DEEZER_COVER_HOSTS = new Set([
@@ -10032,64 +10151,45 @@ async function searchDeezerArtistTop(query, limit = 16) {
 
 // Busca músicas bombando e mais tocadas do momento nas paradas oficiais
 function getDeezerChartTracks(limit = 16) {
-  return new Promise((resolve) => {
-    const url = `https://api.deezer.com/chart/0/tracks?limit=${limit}`;
-    const req = https.get(url, { agent: getOutboundAgent(false), headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
-      let data = '';
-      res.on('data', chunk => data += chunk);
-      res.on('end', () => {
-        try {
-          const json = JSON.parse(data);
-          const results = (json.data || []).map(item => ({
-            id: item.id,
-            title: item.title,
-            artist: item.artist ? item.artist.name : 'Desconhecido',
-            album: item.album ? item.album.title : '',
-            cover: proxyCoverUrl(item.album && item.album.cover_medium ? item.album.cover_medium : (item.artist ? item.artist.picture_medium : '')),
-            duration: item.duration || 0,
-            preview: proxyPreviewUrl(item.preview || ''),
-            rank: item.rank || 999999,
-            aiReason: '🔥 Top 1 Paradas Mundiais / Brasil 2026'
-          }));
-          resolve({ success: true, results });
-        } catch (e) {
-          resolve({ success: false, error: e.message, results: [] });
-        }
-      });
+  const url = `https://api.deezer.com/chart/0/tracks?limit=${limit}`;
+  return fetchDeezerJson(url, 4000).then(({ ok, error, json }) => {
+    if (!ok || !json) return { success: false, error: error || 'Deezer error', results: [] };
+    const results = (json.data || []).map(item => {
+      const safeTitle = item.title || 'Música';
+      const safeArtist = item.artist ? item.artist.name : 'Desconhecido';
+      return {
+        id: item.id,
+        title: safeTitle,
+        artist: safeArtist,
+        album: item.album ? item.album.title : '',
+        cover: proxyCoverUrl(item.album && item.album.cover_medium ? item.album.cover_medium : (item.artist ? item.artist.picture_medium : '')),
+        duration: item.duration || 0,
+        preview: proxyPreviewUrl(item.preview || ''),
+        rank: item.rank || 999999,
+        aiReason: '🔥 Top 1 Paradas Mundiais / Brasil 2026',
+        fullStreamUrl: `/api/stream-audio?ppl=${encodeURIComponent(encryptPplPayload({ title: safeTitle, artist: safeArtist }))}`
+      };
     });
-    req.on('error', (err) => resolve({ success: false, error: err.message, results: [] }));
-    req.setTimeout(4000, () => { req.destroy(); resolve({ success: false, error: 'Timeout', results: [] }); });
+    return { success: true, results };
   });
 }
 
 // Busca playlists no acervo Deezer
 function searchDeezerPlaylists(query, limit = 12) {
-  return new Promise((resolve) => {
-    const term = (query || '').trim() || 'top playlists brasil';
-    const url = 'https://api.deezer.com/search/playlist?q=' + encodeURIComponent(term) + '&limit=' + limit;
-    const req = https.get(url, { agent: getOutboundAgent(false), headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
-      let data = '';
-      res.on('data', chunk => data += chunk);
-      res.on('end', () => {
-        try {
-          const json = JSON.parse(data);
-          const results = (json.data || []).map(item => ({
-            id: item.id,
-            title: item.title,
-            creator: item.user ? item.user.name : 'Papaléguas Music',
-            nb_tracks: item.nb_tracks || 0,
-            cover: proxyCoverUrl(item.picture_medium || item.picture || ''),
-            link: item.link || '',
-            type: 'playlist'
-          }));
-          resolve({ success: true, results });
-        } catch (e) {
-          resolve({ success: false, error: e.message, results: [] });
-        }
-      });
-    });
-    req.on('error', (err) => resolve({ success: false, error: err.message, results: [] }));
-    req.setTimeout(4000, () => { req.destroy(); resolve({ success: false, error: 'Timeout', results: [] }); });
+  const term = (query || '').trim() || 'top playlists brasil';
+  const url = 'https://api.deezer.com/search/playlist?q=' + encodeURIComponent(term) + '&limit=' + limit;
+  return fetchDeezerJson(url, 4000).then(({ ok, error, json }) => {
+    if (!ok || !json) return { success: false, error: error || 'Deezer error', results: [] };
+    const results = (json.data || []).map(item => ({
+      id: item.id,
+      title: item.title,
+      creator: item.user ? item.user.name : 'Papaléguas Music',
+      nb_tracks: item.nb_tracks || 0,
+      cover: proxyCoverUrl(item.picture_medium || item.picture || ''),
+      link: item.link || '',
+      type: 'playlist'
+    }));
+    return { success: true, results };
   });
 }
 
@@ -10131,33 +10231,21 @@ function mapPlaylistTrack(item, playlistTitle) {
 
 function getDeezerPlaylistTracks(playlistId, limit = 30) {
   const cap = Math.min(200, Math.max(1, parseInt(limit, 10) || 30));
-  const fetchPage = (pageLimit, index) => new Promise((resolve) => {
+  const fetchPage = (pageLimit, index) => {
     const url = 'https://api.deezer.com/playlist/' + encodeURIComponent(playlistId) + '/tracks?limit=' + pageLimit + '&index=' + index;
-    const req = https.get(url, { agent: getOutboundAgent(false), headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
-      let data = '';
-      res.on('data', chunk => {
-        if (data.length < 1500000) data += chunk;
-      });
-      res.on('end', () => {
-        try {
-          const json = JSON.parse(data);
-          const rawTracks = Array.isArray(json.data) ? json.data : ((json.tracks && json.tracks.data) || []);
-          const tracks = rawTracks.map((item) => mapPlaylistTrack(item, '')).filter(Boolean);
-          resolve({
-            success: tracks.length > 0,
-            title: json.title || '',
-            cover: proxyCoverUrl(json.picture_medium || ''),
-            creator: '',
-            tracks
-          });
-        } catch (e) {
-          resolve({ success: false, error: e.message, tracks: [] });
-        }
-      });
+    return fetchDeezerJson(url, 8000, 1500000).then(({ ok, error, json }) => {
+      if (!ok || !json) return { success: false, error: error || 'Deezer error', tracks: [] };
+      const rawTracks = Array.isArray(json.data) ? json.data : ((json.tracks && json.tracks.data) || []);
+      const tracks = rawTracks.map((item) => mapPlaylistTrack(item, '')).filter(Boolean);
+      return {
+        success: tracks.length > 0,
+        title: json.title || '',
+        cover: proxyCoverUrl(json.picture_medium || ''),
+        creator: '',
+        tracks
+      };
     });
-    req.on('error', (err) => resolve({ success: false, error: err.message, tracks: [] }));
-    req.setTimeout(8000, () => { req.destroy(); resolve({ success: false, error: 'Timeout', tracks: [] }); });
-  });
+  };
 
   if (cap <= 100) {
     return fetchPage(cap, 0);
@@ -10177,13 +10265,22 @@ async function searchDeezerAll(query) {
     searchDeezerPlaylists(term || 'top playlists brasil', 8),
     searchDeezer(term || 'top brasil', 16, 'RANKING')
   ]);
-  const playlists = (playlistsRes.success && playlistsRes.results) ? playlistsRes.results : [];
-  const tracks = (tracksRes.success && tracksRes.results) ? tracksRes.results : [];
+  const playlistsOk = Boolean(playlistsRes && playlistsRes.success);
+  const tracksOk = Boolean(tracksRes && tracksRes.success);
+  const playlists = (playlistsOk && playlistsRes.results) ? playlistsRes.results : [];
+  const tracks = (tracksOk && tracksRes.results) ? tracksRes.results : [];
   const mixed = [];
   // Playlists online em destaque primeiro
   playlists.forEach(pl => mixed.push({ ...pl, itemType: 'playlist' }));
   // Músicas em seguida
   tracks.forEach(tr => mixed.push({ ...tr, itemType: 'track' }));
+  if (!playlistsOk && !tracksOk && mixed.length === 0) {
+    return {
+      success: false,
+      error: (playlistsRes && playlistsRes.error) || (tracksRes && tracksRes.error) || 'Music upstream error',
+      results: []
+    };
+  }
   return { success: true, results: mixed };
 }
 
@@ -10276,21 +10373,24 @@ function getFullAudioStream({ title, artist, forceFresh = false, forceRefresh = 
 
   const query = `${title || ''} ${artist || ''} official audio`.trim();
   const ytdlpPath = process.platform === 'win32' ? 'yt-dlp' : (fs.existsSync('/home/nain/.local/bin/yt-dlp') ? '/home/nain/.local/bin/yt-dlp' : 'yt-dlp');
+  const vsMod = getPplVideoStreamMod();
   const baseArgs = [
     ...ytdlpProxyArgs(),
     '--js-runtimes', 'node',
     '--no-playlist',
-    '--extractor-args', 'youtube:player_client=default,android,ios',
     '-f', '140-drc/ba[format_id*=drc][ext=m4a]/140/ba[ext=m4a]/ba[acodec!=none]/ba/b',
     '--no-warnings',
     '--socket-timeout', '12',
     '-g'
   ];
-  const runSearch = (term, timeout) => new Promise((resolve) => {
-    execFile(ytdlpPath, [...baseArgs, `ytsearch1:${term}`], { timeout, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+  const runSearch = (term, timeout, extraArgs = []) => new Promise((resolve) => {
+    execFile(ytdlpPath, [...baseArgs, ...extraArgs, `ytsearch1:${term}`], { timeout, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
       if (error) return resolve({ success: false, error: error.message });
-      const streamUrl = (stdout || '').trim().split('\n')[0];
-      if (streamUrl && streamUrl.startsWith('http')) return resolve({ success: true, streamUrl });
+      const streamUrl = (stdout || '').trim().split('\n').map((l) => l.trim()).find((l) => l.startsWith('http')) || '';
+      const isValid = (vsMod && typeof vsMod.is_valid_stream_url === 'function')
+        ? Boolean(vsMod.is_valid_stream_url(streamUrl))
+        : Boolean(streamUrl && streamUrl.startsWith('http'));
+      if (isValid) return resolve({ success: true, streamUrl });
       resolve({ success: false, error: 'URL de stream inválida' });
     });
   });
@@ -10299,7 +10399,9 @@ function getFullAudioStream({ title, artist, forceFresh = false, forceRefresh = 
   const job = (async () => {
     try {
       let out = await runSearch(query, 24000);
-      if (!out.success) out = await runSearch(`${title || ''} ${artist || ''}`.trim(), 22000);
+      if (!out.success) {
+        out = await runSearch(`${title || ''} ${artist || ''}`.trim(), 22000, ['--extractor-args', 'youtube:player_client=ios,tv,mweb,web']);
+      }
       if (out.success) audioStreamUrlCache.set(cacheKey, { url: out.streamUrl, timestamp: Date.now() });
       return out;
     } finally {
@@ -10324,6 +10426,7 @@ const audioStreamPending = new Map();
 const videoStreamUrlCache = createLruCache({ maxEntries: 500, ttlMs: 60 * 60 * 1000 });
 const videoStreamPending = new Map();
 const playUrlCache = createLruCache({ maxEntries: 400, ttlMs: 30 * 60 * 1000 });
+const playUrlPending = new Map();
 const videoStreamKeepAliveAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 32 });
 
 function getPplVideoStreamMod() {
@@ -10557,12 +10660,14 @@ async function resolvePlayableMediaUrl(pageUrl, depth = 0) {
   }
   const cached = playUrlCache.get(safeHref);
   if (cached && Date.now() - cached.t < 10 * 60 * 1000) return cached.data;
+  if (depth === 0 && playUrlPending.has(safeHref)) return playUrlPending.get(safeHref);
   const ytdlpPath = process.platform === 'win32' ? 'yt-dlp' : (fs.existsSync('/home/nain/.local/bin/yt-dlp') ? '/home/nain/.local/bin/yt-dlp' : 'yt-dlp');
-  return new Promise((resolve) => {
+  const resolveJob = new Promise((resolve) => {
     let originRef = safeHref;
     try { originRef = safePage.origin + '/'; } catch (e) {}
     execFile(ytdlpPath, [
       ...ytdlpProxyArgs(),
+      '--js-runtimes', 'node',
       '--no-playlist',
       '--no-warnings',
       '--socket-timeout', '12',
@@ -10611,6 +10716,13 @@ async function resolvePlayableMediaUrl(pageUrl, depth = 0) {
       resolve({ success: false, error: 'Não achei um vídeo reproduzível diretamente nesta página (pode exigir login ou ter DRM).' });
     });
   });
+  if (depth === 0) {
+    playUrlPending.set(safeHref, resolveJob);
+    resolveJob.finally(() => {
+      if (playUrlPending.get(safeHref) === resolveJob) playUrlPending.delete(safeHref);
+    });
+  }
+  return resolveJob;
 }
 
 const externalVideoInfoCache = createLruCache({ maxEntries: 300, ttlMs: 20 * 60 * 1000 });
@@ -10678,13 +10790,25 @@ function fetchJsonDirectFast(targetUrl, timeoutMs = 5000, hop = 0) {
   if (!safeTarget) return Promise.resolve(null);
   return new Promise((resolve) => {
     let done = false;
-    const finish = (val) => { if (!done) { done = true; resolve(val); } };
+    let reqRef = null;
+    let hardTimer = null;
+    const finish = (val) => {
+      if (done) return;
+      done = true;
+      if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+      resolve(val);
+    };
     try {
       const parsed = safeTarget;
       const lib = parsed.protocol === 'http:' ? http : https;
       const safeLookup = (nativeCore && typeof nativeCore.createSafeSocketLookup === 'function')
         ? nativeCore.createSafeSocketLookup()
         : undefined;
+      hardTimer = setTimeout(() => {
+        try { if (reqRef && !reqRef.destroyed) reqRef.destroy(); } catch (e) {}
+        finish(null);
+      }, Math.max(500, timeoutMs) + 500);
+      if (hardTimer.unref) hardTimer.unref();
       const req = lib.get(parsed.href, {
         agent: false,
         lookup: safeLookup,
@@ -10705,14 +10829,26 @@ function fetchJsonDirectFast(targetUrl, timeoutMs = 5000, hop = 0) {
           return finish(null);
         }
         let body = '';
+        let overflow = false;
         res.on('data', (chunk) => {
+          if (overflow || done) return;
           body += chunk;
-          if (body.length > 512000) res.destroy();
+          if (body.length > 512000) {
+            overflow = true;
+            body = '';
+            try { res.destroy(); } catch (e) {}
+            try { req.destroy(); } catch (e) {}
+            finish(null);
+          }
         });
         res.on('end', () => {
+          if (overflow || done) return;
           try { finish(JSON.parse(body)); } catch (e) { finish(null); }
         });
+        res.on('error', () => finish(null));
+        res.on('close', () => finish(null));
       });
+      reqRef = req;
       req.on('error', () => finish(null));
       req.setTimeout(timeoutMs, () => { try { req.destroy(); } catch (e) {} finish(null); });
     } catch (e) {
@@ -10727,6 +10863,8 @@ function runYtdlpDirectStream(targetUrl, timeoutMs = 12000) {
   const ytdlpPath = process.platform === 'win32' ? 'yt-dlp' : (fs.existsSync('/home/nain/.local/bin/yt-dlp') ? '/home/nain/.local/bin/yt-dlp' : 'yt-dlp');
   return new Promise((resolve) => {
     execFile(ytdlpPath, [
+      ...ytdlpProxyArgs(),
+      '--js-runtimes', 'node',
       '--no-playlist',
       '--no-warnings',
       '--socket-timeout', '10',
@@ -11465,31 +11603,51 @@ function getFullAudioStreamByVideoId(videoId, lang = 'pt', opts = {}) {
   if (!forceRefresh && audioStreamPending.has(cacheKey)) return audioStreamPending.get(cacheKey);
 
   const ytdlpPath = process.platform === 'win32' ? 'yt-dlp' : (fs.existsSync('/home/nain/.local/bin/yt-dlp') ? '/home/nain/.local/bin/yt-dlp' : 'yt-dlp');
+  const vsMod = getPplVideoStreamMod();
+  const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
 
-  const job = new Promise((resolve) => {
+  const runAudioExtract = (clientSpec, fmtSpec, timeoutMs) => new Promise((resolve) => {
     execFile(ytdlpPath, [
       ...ytdlpProxyArgs(),
       '--js-runtimes', 'node',
       '--no-playlist',
-      '--extractor-args', `youtube:player_client=default,android,ios;lang=${langShort}`,
-      '-f', `ba[language^=${langShort}][format_id*=drc][ext=m4a]/ba[format_id*=drc][ext=m4a]/140-drc/ba[language^=${langShort}][ext=m4a]/ba[language^=${langShort}]/ba[ext=m4a]/140/ba/b`,
+      '--extractor-args', `youtube:player_client=${clientSpec};lang=${langShort}`,
+      '-f', fmtSpec,
       '--no-warnings',
-      '--socket-timeout', '12',
+      '--socket-timeout', '10',
       '-g',
-      `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`
-    ], { timeout: 14000 }, (error, stdout) => {
-      if (error) {
-        return resolve({ success: false, error: error.message });
+      watchUrl
+    ], { timeout: timeoutMs }, (error, stdout) => {
+      if (error) return resolve({ success: false, error: error.message });
+      const streamUrl = (stdout || '').trim().split('\n').map((l) => l.trim()).find((l) => l.startsWith('http')) || '';
+      const isValid = (vsMod && typeof vsMod.is_valid_stream_url === 'function')
+        ? Boolean(vsMod.is_valid_stream_url(streamUrl))
+        : (streamUrl && streamUrl.startsWith('http'));
+      if (isValid) {
+        return resolve({ success: true, streamUrl });
       }
-      const streamUrl = (stdout || '').trim().split('\n')[0];
-      if (streamUrl && streamUrl.startsWith('http')) {
-        audioStreamUrlCache.set(cacheKey, { url: streamUrl, timestamp: Date.now() });
-        resolve({ success: true, streamUrl });
-      } else {
-        resolve({ success: false, error: 'URL de stream inválida' });
-      }
+      resolve({ success: false, error: 'URL de stream inválida' });
     });
   });
+
+  const job = (async () => {
+    let res1 = await runAudioExtract(
+      'default,android,ios',
+      `ba[language^=${langShort}][format_id*=drc][ext=m4a]/ba[format_id*=drc][ext=m4a]/140-drc/ba[language^=${langShort}][ext=m4a]/ba[language^=${langShort}]/ba[ext=m4a]/140/ba/b`,
+      12000
+    );
+    if (!res1.success) {
+      res1 = await runAudioExtract(
+        'ios,tv,mweb,web',
+        `ba[language^=${langShort}][ext=m4a]/140/ba/b/95/94/93/18`,
+        12000
+      );
+    }
+    if (res1.success && res1.streamUrl) {
+      audioStreamUrlCache.set(cacheKey, { url: res1.streamUrl, timestamp: Date.now() });
+    }
+    return res1;
+  })();
   audioStreamPending.set(cacheKey, job);
   job.finally(() => audioStreamPending.delete(cacheKey));
   return job;
@@ -11536,6 +11694,22 @@ async function handleAudioStreamingProxy(req, res, { title, artist, videoId, pre
     }
 
     if (req.destroyed || res.writableEnded || res.destroyed) return;
+
+    const retryWithFreshStream = () => {
+      const cacheKey = (vsMod && typeof vsMod.stream_cache_key === 'function' && videoId)
+        ? String(vsMod.stream_cache_key(String(videoId), resolvedLang))
+        : (videoId ? `${videoId}:${resolvedLang}` : `${(title || '').toLowerCase().trim()} - ${(artist || '').toLowerCase().trim()}`);
+      audioStreamUrlCache.delete(cacheKey);
+      videoStreamUrlCache.delete(cacheKey);
+      if (videoId) {
+        audioStreamUrlCache.delete(videoId);
+        videoStreamUrlCache.delete(videoId);
+      }
+      if (_attempt === 0 && !res.headersSent && !res.writableEnded && !res.destroyed && !req.destroyed) {
+        return handleAudioStreamingProxy(req, res, { title, artist, videoId, preferVideo, lang: resolvedLang, country, _attempt: 1 });
+      }
+      return false;
+    };
 
     const openUpstreamStream = async (targetUrl, redirectHop = 0) => {
       if (req.destroyed || res.writableEnded || res.destroyed) return;
@@ -11601,7 +11775,10 @@ async function handleAudioStreamingProxy(req, res, { title, artist, videoId, pre
           ? nativeCore.createSafeSocketLookup()
           : undefined;
         let proxyReqRef = null;
+        let clientAborted = false;
         const abortUpstream = () => {
+          if (res.writableEnded && !res.destroyed) return;
+          clientAborted = true;
           clearStallTimer();
           try { if (activeProxyRes && !activeProxyRes.destroyed) activeProxyRes.destroy(); } catch (e) {}
           try { if (proxyReqRef && !proxyReqRef.destroyed) proxyReqRef.destroy(); } catch (e) {}
@@ -11644,19 +11821,24 @@ async function handleAudioStreamingProxy(req, res, { title, artist, videoId, pre
           if (shouldRetry) {
             clearStallTimer();
             detachCloseListeners();
-            const cacheKey = (vsMod && typeof vsMod.stream_cache_key === 'function' && videoId)
-              ? String(vsMod.stream_cache_key(String(videoId), resolvedLang))
-              : (videoId ? `${videoId}:${resolvedLang}` : `${(title || '').toLowerCase().trim()} - ${(artist || '').toLowerCase().trim()}`);
-            audioStreamUrlCache.delete(cacheKey);
-            videoStreamUrlCache.delete(cacheKey);
-            if (videoId) {
-              audioStreamUrlCache.delete(videoId);
-              videoStreamUrlCache.delete(videoId);
-            }
-            if (_attempt === 0 && !res.headersSent) {
+            if (_attempt === 0 && !res.headersSent && !res.writableEnded && !res.destroyed && !req.destroyed) {
               proxyRes.resume();
-              return handleAudioStreamingProxy(req, res, { title, artist, videoId, preferVideo, lang: resolvedLang, country, _attempt: 1 });
+              return retryWithFreshStream();
             }
+            try { proxyRes.destroy(); } catch (e) {}
+            try { proxyReq.destroy(); } catch (e) {}
+            retryWithFreshStream();
+            if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+              res.writeHead(502, {
+                'Content-Type': 'text/plain; charset=utf-8',
+                'Cache-Control': 'no-store',
+                'Access-Control-Allow-Origin': '*'
+              });
+              res.end('Fluxo de mídia expirado ou recusado na origem.');
+            } else if (!res.writableEnded && !res.destroyed) {
+              try { res.destroy(); } catch (e) {}
+            }
+            return;
           }
 
         let upstreamCt = String(proxyRes.headers['content-type'] || '').toLowerCase();
@@ -11674,15 +11856,37 @@ async function handleAudioStreamingProxy(req, res, { title, artist, videoId, pre
               });
               res.end();
               try { proxyRes.destroy(); } catch (e) {}
+              try { proxyReq.destroy(); } catch (e) {}
               return;
             }
             const chunks = [];
             let totalB = 0;
+            let hlsOverflow = false;
+            let hlsSettled = false;
             proxyRes.on('data', (c) => {
-              totalB += c.length;
-              if (totalB <= 2 * 1024 * 1024) chunks.push(c);
+              if (hlsOverflow || hlsSettled) return;
+              resetStallTimer(proxyReq, true);
+              const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+              totalB += buf.length;
+              if (totalB > 2 * 1024 * 1024) {
+                hlsOverflow = true;
+                hlsSettled = true;
+                chunks.length = 0;
+                clearStallTimer();
+                detachCloseListeners();
+                try { proxyRes.destroy(); } catch (e) {}
+                try { proxyReq.destroy(); } catch (e) {}
+                if (!res.headersSent && !res.writableEnded) {
+                  res.writeHead(413, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+                  res.end('Playlist HLS excede limite máximo.');
+                }
+                return;
+              }
+              chunks.push(buf);
             });
             proxyRes.on('end', () => {
+              if (hlsSettled || hlsOverflow || clientAborted) return;
+              hlsSettled = true;
               clearStallTimer();
               detachCloseListeners();
               if (res.headersSent || res.writableEnded) return;
@@ -11716,11 +11920,24 @@ async function handleAudioStreamingProxy(req, res, { title, artist, videoId, pre
               res.end(outBuf);
             });
             proxyRes.on('error', () => {
+              if (hlsSettled) return;
+              hlsSettled = true;
               clearStallTimer();
               detachCloseListeners();
               if (!res.headersSent && !res.writableEnded) {
                 res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
                 res.end('Erro ao ler playlist HLS.');
+              }
+            });
+            proxyRes.on('close', () => {
+              if (hlsSettled || hlsOverflow || clientAborted) return;
+              hlsSettled = true;
+              clearStallTimer();
+              detachCloseListeners();
+              try { proxyReq.destroy(); } catch (e) {}
+              if (!res.headersSent && !res.writableEnded) {
+                res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+                res.end('Playlist HLS interrompida.');
               }
             });
             return;
@@ -11735,7 +11952,7 @@ async function handleAudioStreamingProxy(req, res, { title, artist, videoId, pre
         const resHeaders = {
           'Content-Type': upstreamCt || (preferVideo ? 'video/mp4' : 'audio/mp4'),
           'Accept-Ranges': 'bytes',
-          'Cache-Control': 'public, max-age=86400',
+          'Cache-Control': (statusCode >= 200 && statusCode < 300) ? 'public, max-age=86400' : 'no-store',
           'Access-Control-Allow-Origin': '*',
           'X-Stream-Engine': 'PPL-Native'
         };
@@ -11778,6 +11995,7 @@ async function handleAudioStreamingProxy(req, res, { title, artist, videoId, pre
           });
           proxyRes.on('error', (err) => {
             finishStream();
+            if (clientAborted) return;
             console.warn('[STREAM PROXY RES WARN]', err.message);
             if (!res.headersSent && !res.writableEnded) {
               try {
@@ -11806,6 +12024,15 @@ async function handleAudioStreamingProxy(req, res, { title, artist, videoId, pre
         proxyReq.on('error', (err) => {
           clearStallTimer();
           detachCloseListeners();
+          if (clientAborted) return;
+          const errMsg = String((err && err.message) || '');
+          const isTransientSocketErr = Boolean(
+            err && (err.code === 'ECONNRESET' || err.code === 'EPIPE' || err.code === 'ETIMEDOUT' || errMsg === 'ETIMEDOUT' || /socket hang up/i.test(errMsg))
+          );
+          if (!clientAborted && isTransientSocketErr && retryWithFreshStream()) {
+            console.warn('[STREAM PROXY RETRY]', errMsg || err.code);
+            return;
+          }
           console.warn('[STREAM PROXY WARN]', err.message);
           if (!res.headersSent && !res.writableEnded) {
             try {
@@ -11879,7 +12106,9 @@ async function getAiMusicRecommendations(query, category = 'all', excludeTitles 
   if (cached && (Date.now() - cached.timestamp < MUSIC_REC_TTL) && cached.results.length > 0) {
     const fresh = mergeMusicTracks([cached.results], q, excludeSet, 24);
     if (fresh.length >= 6) {
-      return { success: true, summary: cached.summary, results: fresh };
+      const hitOut = { success: true, summary: cached.summary, results: fresh };
+      Object.defineProperty(hitOut, '_cachePool', { value: cached.results, enumerable: false });
+      return hitOut;
     }
   }
 
@@ -11968,12 +12197,15 @@ async function getAiMusicRecommendations(query, category = 'all', excludeTitles 
     ? [artistTop, genreTracks, chartTracks, searchTracks, playlists]
     : [artistTop, genreTracks, searchTracks, isTrendingQuery ? chartTracks : [], playlists];
 
-  let results = mergeMusicTracks(
-    trackGroups,
-    q,
-    excludeSet,
-    24
-  );
+  // Pool limpo sem excludeSet (até 48 itens) evita que excludeTitles de um cliente envenene musicRecCache compartilhado
+  let cachePool = mergeMusicTracks(trackGroups, q, new Set(), 48);
+  if (cachePool.length < 8 && !isTrendingQuery && chartTracks.length) {
+    cachePool = mergeMusicTracks([cachePool, chartTracks], q, new Set(), 48);
+  }
+
+  let results = excludeSet.size > 0
+    ? mergeMusicTracks(trackGroups, q, excludeSet, 24)
+    : cachePool.slice(0, 24);
 
   if (results.length < 8 && !isTrendingQuery && chartTracks.length) {
     results = mergeMusicTracks([results, chartTracks], q, excludeSet, 24);
@@ -11983,11 +12215,15 @@ async function getAiMusicRecommendations(query, category = 'all', excludeTitles 
     ? (detectedGenre ? rLbl.genre(detectedGenre.label, q) : rLbl.forQ(q))
     : rLbl.def;
 
-  if (results.length > 0) {
-    musicRecCache.set(cacheKey, { timestamp: Date.now(), results, summary });
+  if (cachePool.length > 0) {
+    musicRecCache.set(cacheKey, { timestamp: Date.now(), results: cachePool, summary });
   }
 
-  return { success: true, summary, results };
+  const out = { success: true, summary, results };
+  if (cachePool.length > 0) {
+    Object.defineProperty(out, '_cachePool', { value: cachePool, enumerable: false });
+  }
+  return out;
 }
 
 function normalizeDjText(text) {
@@ -12561,10 +12797,49 @@ function styleKeysMatchTitle(title, keys) {
   return (keys || []).some((key) => {
     const nk = normalizeDjText(key);
     if (!nk) return false;
-    if (text.includes(nk)) return true;
     const re = new RegExp('(?:^|[^a-z0-9])' + nk.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:[^a-z0-9]|$)');
     return re.test(text);
   });
+}
+
+function genrePlaylistKeys(genre) {
+  if (!genre) return [];
+  const raw = (Array.isArray(genre.playlistKeys) && genre.playlistKeys.length)
+    ? genre.playlistKeys
+    : [genre.label, ...(Array.isArray(genre.keys) ? genre.keys : [])];
+  const seen = new Set();
+  const out = [];
+  raw.forEach((k) => {
+    const nk = normalizeDjText(k);
+    if (!nk || nk.length < 3 || seen.has(nk)) return;
+    seen.add(nk);
+    out.push(nk);
+  });
+  return out;
+}
+
+function isDecadeGenre(genre) {
+  return Boolean(genre && /^anos\s+(?:70|80|90|2000)$/i.test(String(genre.label || '').trim()));
+}
+
+function playlistMatchesGenres(title, genres) {
+  if (!Array.isArray(genres) || !genres.length) return true;
+  const musicalGenres = genres.filter((g) => !isDecadeGenre(g));
+  const target = musicalGenres.length ? musicalGenres : genres;
+  return target.some((g) => styleKeysMatchTitle(title, genrePlaylistKeys(g)));
+}
+
+function scorePlaylistForTerm(title, term) {
+  const normTitle = normalizeDjText(title);
+  if (!normTitle) return 0;
+  const termToks = queryTokens(term);
+  let score = 0;
+  termToks.forEach((tok) => {
+    const re = new RegExp('(?:^|[^a-z0-9])' + tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:[^a-z0-9]|$)');
+    if (re.test(normTitle)) score += 3;
+    else if (tok.length >= 4 && normTitle.includes(tok.slice(0, 5))) score += 1;
+  });
+  return score;
 }
 
 async function searchDeezerGenreChart(genreId, limit = 40) {
@@ -12575,16 +12850,13 @@ async function searchDeezerGenreChart(genreId, limit = 40) {
 
 async function tracksFromStylePlaylists(genre, limit = 30) {
   const query = (genre && (genre.playlistQuery || genre.label)) || '';
-  const keys = (genre && genre.playlistKeys && genre.playlistKeys.length) ? genre.playlistKeys : [genre && genre.label];
+  const keys = genrePlaylistKeys(genre);
   const searchCap = limit > 40 ? 12 : 8;
   const maxPlaylists = limit > 80 ? 6 : (limit > 40 ? 4 : 3);
   const found = await searchDeezerPlaylists(query, searchCap).catch(() => ({ results: [] }));
   let playlists = ((found && found.results) || [])
-    .filter((pl) => styleKeysMatchTitle(pl && pl.title, keys))
+    .filter((pl) => !keys.length || styleKeysMatchTitle(pl && pl.title, keys))
     .slice(0, maxPlaylists);
-  if (!playlists.length && found && found.results && found.results.length) {
-    playlists = found.results.slice(0, Math.min(maxPlaylists, 3));
-  }
   if (!playlists.length) return [];
   const perPlaylistLimit = Math.min(100, Math.max(limit, 40));
   const packs = await Promise.all(playlists.map((pl) => getDeezerPlaylistTracks(pl.id, perPlaylistLimit).catch(() => ({ tracks: [] }))));
@@ -12609,7 +12881,7 @@ function splitCompoundDjQueries(text) {
   if (!raw) return [];
   const stripped = raw
     .replace(/^\s*(s[oó]\s+)?(as\s+melhores|os\s+melhores|melhores|top\s*\d*|sucessos|hits|playlist|sele[cç][aã]o)\s+(de|do|da|dos|das)?\s*/i, '')
-    .replace(/\s+(sucessos|hits|antigas|atuais)\s*$/i, '')
+    .replace(/\s+(sucessos|hits|atuais)\s*$/i, '')
     .trim();
   const base = stripped || raw;
   const parts = base
@@ -12703,21 +12975,41 @@ async function searchRequestedMusic(queries, limit = 20) {
 
   const runPlaylistSearch = async () => {
     const playlistSearchTerms = [];
+    const pushTerm = (t) => {
+      const clean = String(t || '').trim();
+      if (clean && !playlistSearchTerms.some((x) => normalizeDjText(x) === normalizeDjText(clean))) {
+        playlistSearchTerms.push(clean);
+      }
+    };
     if (subQueries.length > 1) {
-      subQueries.forEach((sq) => playlistSearchTerms.push(sq));
-      if (!playlistSearchTerms.some((x) => normalizeDjText(x) === normalizeDjText(mainQuery))) {
-        playlistSearchTerms.push(mainQuery);
-      }
+      subQueries.forEach(pushTerm);
+      pushTerm(mainQuery);
+    } else if (matchedGenres.length > 0 && subQueries[0]) {
+      // Prioriza o termo limpo (ex.: "dance antigos") antes da frase completa com ruído ("as melhores dance antigos")
+      pushTerm(subQueries[0]);
+      pushTerm(mainQuery);
     } else {
-      playlistSearchTerms.push(mainQuery);
-      if (subQueries[0] && normalizeDjText(subQueries[0]) !== normalizeDjText(mainQuery)) {
-        playlistSearchTerms.push(subQueries[0]);
-      }
+      pushTerm(mainQuery);
+      if (subQueries[0]) pushTerm(subQueries[0]);
     }
-    const perTermPlLimit = target > 50 ? 10 : 6;
+    const perTermPlLimit = target > 50 ? 10 : 8;
+    const activeTerms = playlistSearchTerms.slice(0, 3);
+    const filterPlResponse = (res, term) => {
+      const rawList = (res && res.results) || [];
+      const termGenres = specificDjGenres(term);
+      const requiredGenres = termGenres.length ? termGenres : matchedGenres;
+      if (!requiredGenres.length) return { results: rawList };
+      const approved = rawList
+        .filter((pl) => playlistMatchesGenres(pl && pl.title, requiredGenres))
+        .map((pl, pos) => ({ pl, score: scorePlaylistForTerm(pl && pl.title, term), pos }))
+        .sort((a, b) => (b.score - a.score) || (a.pos - b.pos))
+        .map((item) => item.pl);
+      return { results: approved };
+    };
     const plResponses = await Promise.all(
-      playlistSearchTerms.slice(0, 3).map((term) => searchDeezerPlaylists(term, perTermPlLimit).catch(() => ({ results: [] })))
+      activeTerms.map((term) => searchDeezerPlaylists(term, perTermPlLimit).catch(() => ({ results: [] })))
     );
+    const filteredResponses = plResponses.map((res, idx) => filterPlResponse(res, activeTerms[idx] || mainQuery));
     const maxPlaylistsTotal = target > 80 ? 8 : (target > 40 ? 6 : 4);
     const chosenPlaylists = [];
     const seenPlIds = new Set();
@@ -12725,7 +13017,7 @@ async function searchRequestedMusic(queries, limit = 20) {
     let progressed = true;
     while (chosenPlaylists.length < maxPlaylistsTotal && progressed) {
       progressed = false;
-      plResponses.forEach((res) => {
+      filteredResponses.forEach((res) => {
         const list = (res && res.results) || [];
         if (plIdx < list.length && chosenPlaylists.length < maxPlaylistsTotal) {
           progressed = true;
@@ -12737,6 +13029,31 @@ async function searchRequestedMusic(queries, limit = 20) {
         }
       });
       plIdx += 1;
+    }
+    // Só recorre ao playlistQuery genérico (ex.: "dance hits") se o termo específico não trouxe nenhuma playlist aprovada
+    if (chosenPlaylists.length === 0 && subQueries.length <= 1 && matchedGenres.length > 0) {
+      const fallbackTerms = [];
+      matchedGenres.forEach((g) => {
+        const ft = String(g.playlistQuery || g.label || '').trim();
+        if (ft && !activeTerms.some((x) => normalizeDjText(x) === normalizeDjText(ft))
+            && !fallbackTerms.some((x) => normalizeDjText(x) === normalizeDjText(ft))) {
+          fallbackTerms.push(ft);
+        }
+      });
+      if (fallbackTerms.length) {
+        const fbResponses = await Promise.all(
+          fallbackTerms.slice(0, 2).map((term) => searchDeezerPlaylists(term, perTermPlLimit).catch(() => ({ results: [] })))
+        );
+        fbResponses.forEach((res, idx) => {
+          const filtered = filterPlResponse(res, fallbackTerms[idx]);
+          ((filtered && filtered.results) || []).forEach((pl) => {
+            if (pl && pl.id && !seenPlIds.has(pl.id) && chosenPlaylists.length < maxPlaylistsTotal) {
+              seenPlIds.add(pl.id);
+              chosenPlaylists.push(pl);
+            }
+          });
+        });
+      }
     }
     if (chosenPlaylists.length > 0) {
       const perPlTracks = Math.min(100, Math.max(target, 40));
@@ -13107,13 +13424,16 @@ async function chatDjPapaleguas(userMessage, history = [], excludeTitles = [], t
       const perGenreTarget = Math.max(8, Math.ceil((playlistSize + 10) / cleanMixList.length));
       const genreBuckets = await Promise.all(cleanMixList.map(async (gLabel) => {
         let list = [];
-        // 1) Busca playlist oficial/popular exata do gênero no Deezer primeiro (ex.: "Techno hits", "Deutschrap hits", "Flashback 80s 90s hits")
+        const gObj = detectDjGenre(gLabel);
+        const matchKeys = gObj ? genrePlaylistKeys(gObj) : [normalizeDjText(gLabel)].filter((k) => k.length >= 3);
+        // 1) Busca playlist oficial/popular exata do gênero no Deezer e valida o título contra o gênero pedido
         try {
           const cleanPlTerm = String(gLabel || '').replace(/[\/]+/g, ' ').trim();
-          const plRes = await searchDeezerPlaylists(`${cleanPlTerm} hits`, 2);
-          const firstPl = plRes && Array.isArray(plRes.results) && plRes.results[0];
-          if (firstPl && firstPl.id) {
-            const plData = await getDeezerPlaylistTracks(firstPl.id, Math.max(16, perGenreTarget));
+          const plRes = await searchDeezerPlaylists(`${cleanPlTerm} hits`, 5);
+          const matchedPl = ((plRes && Array.isArray(plRes.results)) ? plRes.results : [])
+            .find((pl) => pl && pl.id && (!matchKeys.length || styleKeysMatchTitle(pl.title, matchKeys)));
+          if (matchedPl && matchedPl.id) {
+            const plData = await getDeezerPlaylistTracks(matchedPl.id, Math.max(16, perGenreTarget));
             if (plData && Array.isArray(plData.tracks) && plData.tracks.length > 0) {
               list = list.concat(plData.tracks);
             }
@@ -13121,7 +13441,6 @@ async function chatDjPapaleguas(userMessage, history = [], excludeTitles = [], t
         } catch (e) {}
         // 2) Complementa com catálogo de gênero interno / busca direta se faltar
         if (list.length < Math.min(6, perGenreTarget)) {
-          const gObj = detectDjGenre(gLabel);
           if (gObj) {
             const extraG = await searchDjGenreMusic(gObj, perGenreTarget).catch(() => []);
             list = list.concat(extraG);
@@ -14144,19 +14463,7 @@ async function getAiCuratorSuggestions({ type, currentQuery, currentTitle, curre
   const excludeSet = new Set((Array.isArray(excludeTitles) ? excludeTitles : []).map((t) => String(t || '').trim().toLowerCase()).filter(Boolean));
   if (currentVideoId) excludeSet.add(String(currentVideoId).toLowerCase());
 
-  const cached = curatorSuggestionsCache.get(cacheKey);
-  if (cached && (Date.now() - cached.timestamp < CURATOR_CACHE_TTL) && cached.data.items && cached.data.items.length > 0) {
-    const fresh = cached.data.items.filter((v) => {
-      if (!v || !v.id) return false;
-      const idKey = String(v.id).toLowerCase();
-      const titleKey = String(v.title || '').trim().toLowerCase();
-      return !excludeSet.has(idKey) && !(titleKey && excludeSet.has(titleKey));
-    });
-    if (fresh.length >= 12) {
-      return Object.assign({}, cached.data, { items: fresh.slice(0, 24) });
-    }
-  }
-
+  // Privacidade total: recomendações do curador são 100% efêmeras (ZERO cache de temas/títulos pesquisados).
   const hasVideoContext = !isGenericVideoTitle(cleanTitle);
   // Se o usuário está assistindo a um vídeo específico, categorias amplas da home (ex: "tecnologia", "esportes")
   // NÃO devem ser tratadas como tema customizado para nunca buscar a palavra genérica "tecnologia" sozinha!
@@ -14476,9 +14783,6 @@ async function getAiCuratorSuggestions({ type, currentQuery, currentTitle, curre
     items: ranked.slice(0, 24)
   };
 
-  if (resultData.items && resultData.items.length > 0) {
-    curatorSuggestionsCache.set(cacheKey, { timestamp: Date.now(), data: resultData });
-  }
   return resultData;
 }
 
@@ -14855,7 +15159,7 @@ const server = http.createServer(async (req, res) => {
 
   // CORS para permitir conexões de qualquer dispositivo ou túnel, inclusive rede local e Chromecast
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', '*');
   res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges, Content-Type');
   res.setHeader('Access-Control-Allow-Private-Network', 'true');
@@ -15015,13 +15319,6 @@ const server = http.createServer(async (req, res) => {
   };
   res.on('finish', recordRequestCompletion);
   res.on('close', recordRequestCompletion);
-
-  // Central de Comando de Robôs & Agentes: cada robô que conectar será comandado por nós
-  if (botCommander && typeof botCommander.handleIncomingRequest === 'function') {
-    if (botCommander.handleIncomingRequest(req, res, pathname)) {
-      return;
-    }
-  }
 
   // Metadados públicos, PWA, SEO e feeds (/health, /manifest.json, /sw.js, /sitemap.xml, /robots.txt, /llms.txt, /feed.*)
   if (appRoutes && typeof appRoutes.handlePublicMeta === 'function') {
@@ -15333,6 +15630,7 @@ const server = http.createServer(async (req, res) => {
         getCachedGoogleTrends,
         searchYoutubeVideos,
         searchYoutubeContinuationPage,
+        fetchBingVideosFallback,
         isOldYoutubeVideo,
         parseYoutubePublishedAgeDays,
         parseYoutubePublishedAgeMinutes,
@@ -15377,11 +15675,11 @@ const server = http.createServer(async (req, res) => {
         extractRequestDeviceIp,
         isPrivateIpAddress,
         getDeezerPlaylistTracks,
+        searchDeezer,
         searchDeezerPlaylists,
         searchDeezerAll,
         PORT,
         telegramBot,
-        botCommander,
         scannerShieldAgent,
         torManager,
         isLocalAdminRequest,
@@ -15439,34 +15737,26 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Alimenta a aba de pesquisa em tela cheia com tudo que o buscador extraiu
+    // Alimenta a aba de pesquisa em tela cheia com tudo que o buscador extraiu (100% efêmero)
     if (pathname === '/api/search-rich') {
       const q = sanitizeSearchFieldInput(reqUrl.searchParams.get('q') || body.q || '');
       const useTor = isTorRoutingEnabled(clientSession);
       const data = await getRichSearchData(q, useTor);
-      sendCompressed(req, res, 200, { 'Content-Type': 'application/json; charset=utf-8' }, JSON.stringify({ success: true, ...data }));
+      sendCompressed(req, res, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private', 'Referrer-Policy': 'no-referrer' }, JSON.stringify({ success: true, ...data }));
       return;
     }
 
-    // Endpoint de paginação e busca dinâmica de imagens ("Carregar mais")
+    // Endpoint de paginação e busca dinâmica de imagens ("Carregar mais") — 100% efêmero
     if (pathname === '/api/search-images') {
       const q = (reqUrl.searchParams.get('q') || body.q || '').trim();
       const page = Math.max(0, parseInt(reqUrl.searchParams.get('page') || body.page || '0', 10) || 0);
       if (!q) {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private' });
         res.end(JSON.stringify({ success: false, images: [], page, hasMore: false }));
         return;
       }
-      const mKey = searchQueryTokens(q).slice(0, 4).sort().join(' ') || q.toLowerCase();
-      const cachedM = (page === 0 && global.__pplMediaIndexCache) ? global.__pplMediaIndexCache.get(mKey) : null;
-      const images = (cachedM && cachedM.images && cachedM.images.length >= 4)
-        ? cachedM.images
-        : await searchTopicImages(q, isAppTorEnabled(), page);
-      if (page === 0 && images.length > 0 && global.__pplMediaIndexCache) {
-        const prev = global.__pplMediaIndexCache.get(mKey) || { videos: [], images: [] };
-        global.__pplMediaIndexCache.set(mKey, { videos: prev.videos, images: images.slice(0, 18), t: Date.now() });
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      const images = await searchTopicImages(q, isTorRoutingEnabled(clientSession), page);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private', 'Referrer-Policy': 'no-referrer' });
       res.end(JSON.stringify({
         success: true,
         images,
@@ -15476,26 +15766,18 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Endpoint de paginação e busca dinâmica de vídeos ("Carregar mais")
+    // Endpoint de paginação e busca dinâmica de vídeos ("Carregar mais") — 100% efêmero
     if (pathname === '/api/search-videos') {
       const q = (reqUrl.searchParams.get('q') || body.q || '').trim();
       const page = Math.max(0, parseInt(reqUrl.searchParams.get('page') || body.page || '0', 10) || 0);
       const limit = Math.max(1, parseInt(reqUrl.searchParams.get('limit') || body.limit || '12', 10) || 12);
       if (!q) {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private' });
         res.end(JSON.stringify({ success: false, videos: [], page, hasMore: false }));
         return;
       }
-      const mKey = searchQueryTokens(q).slice(0, 4).sort().join(' ') || q.toLowerCase();
-      const cachedM = (page === 0 && global.__pplMediaIndexCache) ? global.__pplMediaIndexCache.get(mKey) : null;
-      const videos = (cachedM && cachedM.videos && cachedM.videos.length >= 4)
-        ? cachedM.videos.slice(0, limit)
-        : await searchTopicVideos(q, limit, page, isAppTorEnabled());
-      if (page === 0 && videos.length > 0 && global.__pplMediaIndexCache) {
-        const prev = global.__pplMediaIndexCache.get(mKey) || { videos: [], images: [] };
-        global.__pplMediaIndexCache.set(mKey, { videos: videos.slice(0, 16), images: prev.images, t: Date.now() });
-      }
-      sendCompressed(req, res, 200, { 'Content-Type': 'application/json; charset=utf-8' }, JSON.stringify({
+      const videos = await searchTopicVideos(q, limit, page, isTorRoutingEnabled(clientSession));
+      sendCompressed(req, res, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private', 'Referrer-Policy': 'no-referrer' }, JSON.stringify({
         success: true,
         videos,
         page,
@@ -15505,7 +15787,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/onion-classify' && req.method === 'POST') {
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private' });
       res.end(JSON.stringify({ success: true, items: {} }));
       return;
     }
@@ -15513,18 +15795,11 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/search-picks') {
       const q = (reqUrl.searchParams.get('q') || body.q || '').trim();
       if (!q) {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private' });
         res.end(JSON.stringify({ success: false, picks: [], intro: '' }));
         return;
       }
       const useTor = isTorRoutingEnabled(clientSession);
-      const cacheKey = (useTor ? 'tor:' : 'web:') + q.toLowerCase();
-      const cached = searchPicksCache.get(cacheKey);
-      if (cached && Date.now() - cached.t < SEARCH_PICKS_TTL) {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify(Object.assign({ success: true, cached: true }, cached.payload)));
-        return;
-      }
       try {
         const data = await getRichSearchData(q, useTor);
         const result = await pickBestSearchResults(q, data);
@@ -15538,11 +15813,10 @@ const server = http.createServer(async (req, res) => {
             why: p.why || ''
           })).filter((p) => p.url)
         };
-        if (payload.picks.length) searchPicksCache.set(cacheKey, { t: Date.now(), payload });
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private', 'Referrer-Policy': 'no-referrer' });
         res.end(JSON.stringify(Object.assign({ success: payload.picks.length > 0 }, payload)));
       } catch (err) {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private' });
         res.end(JSON.stringify({ success: false, picks: [], intro: '', error: String(err && err.message || err).slice(0, 200) }));
       }
       return;
@@ -15688,7 +15962,7 @@ const server = http.createServer(async (req, res) => {
         try {
           const lib = target.protocol === 'http:' ? http : https;
           const rReq = lib.get(target.href, {
-            agent: getOutboundAgent(useTor),
+            agent: getPrivacyOutboundAgent(useTor, target.hostname),
             headers: {
               'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
               'Accept': 'text/html,application/xhtml+xml'
@@ -15888,12 +16162,7 @@ const server = http.createServer(async (req, res) => {
       };
       const rawParam = String(reqUrl.searchParams.get('u') || '').trim();
       const stamp = String(Date.now()) + String(Math.floor(Math.random() * 1000));
-      let freshUrl = rawParam.replace(/COUNTER/g, stamp);
-      if (freshUrl === rawParam && /\?(?:.*=.*)?$/.test(freshUrl)) {
-        freshUrl += (freshUrl.endsWith('?') ? '' : '&') + '_ts=' + stamp;
-      } else if (freshUrl === rawParam && /snapshot|oneshot|image\.jpg|image\.cgi/i.test(freshUrl)) {
-        freshUrl += '?_ts=' + stamp;
-      }
+      const freshUrl = buildFreshIpCamFrameUrl(rawParam, stamp);
       const target = isPreviewableUrl(freshUrl);
       if (!target) {
         failCam();
@@ -15911,6 +16180,10 @@ const server = http.createServer(async (req, res) => {
           'Referer': target.origin + '/'
         }
       }, (camRes) => {
+        if (res.writableEnded || res.destroyed) {
+          camRes.resume();
+          return;
+        }
         if (camRes.statusCode !== 200) {
           camRes.resume();
           return failCam();
@@ -15930,9 +16203,15 @@ const server = http.createServer(async (req, res) => {
         });
         safePipe(camRes, res, req);
       });
+      const abortCamReq = () => {
+        if (!res.writableEnded) {
+          try { camReq.destroy(); } catch (e) {}
+        }
+      };
       camReq.on('error', failCam);
       camReq.setTimeout(6500, () => { try { camReq.destroy(); } catch (e) {} failCam(); });
-      req.on('close', () => { try { camReq.destroy(); } catch (e) {} });
+      req.on('aborted', abortCamReq);
+      res.on('close', abortCamReq);
       return;
     }
 
@@ -16019,20 +16298,29 @@ const server = http.createServer(async (req, res) => {
         let activeUpRes = null;
         let upReq = null;
         let settled = false;
-        const onConnectTimeout = () => {
-          if (settled) return;
-          settled = true;
-          detachAbortListeners();
-          try { if (activeUpRes && !activeUpRes.destroyed) activeUpRes.destroy(); } catch (e) {}
-          try { if (upReq && !upReq.destroyed) upReq.destroy(); } catch (e) {}
-          failStream(504, 'Tempo esgotado ao conectar ao stream');
+        let hardTimer = null;
+        const clearHardTimer = () => {
+          if (hardTimer) {
+            clearTimeout(hardTimer);
+            hardTimer = null;
+          }
         };
         const clearConnectTimeout = () => {
+          clearHardTimer();
           if (!upReq) return;
           try {
             upReq.setTimeout(0);
             upReq.removeListener('timeout', onConnectTimeout);
           } catch (e) {}
+        };
+        const onConnectTimeout = () => {
+          if (settled) return;
+          settled = true;
+          clearConnectTimeout();
+          detachAbortListeners();
+          try { if (activeUpRes && !activeUpRes.destroyed) activeUpRes.destroy(); } catch (e) {}
+          try { if (upReq && !upReq.destroyed) upReq.destroy(); } catch (e) {}
+          failStream(504, 'Tempo esgotado ao conectar ao stream');
         };
         const onAbortRelay = () => {
           settled = true;
@@ -16048,131 +16336,147 @@ const server = http.createServer(async (req, res) => {
         req.on('close', onAbortRelay);
         res.on('close', onAbortRelay);
 
-        upReq = lib.get(target.href, { agent: false, lookup: safeLookup, headers, rejectUnauthorized: false }, (upRes) => {
-          activeUpRes = upRes;
-          if (settled || req.destroyed || res.writableEnded || res.destroyed) {
-            clearConnectTimeout();
-            detachAbortListeners();
-            try { upRes.destroy(); } catch (e) {}
-            return;
-          }
-          if (upRes.statusCode >= 300 && upRes.statusCode < 400 && upRes.headers.location) {
-            settled = true;
-            clearConnectTimeout();
-            detachAbortListeners();
-            upRes.resume();
-            try {
-              const nextUrl = new URL(upRes.headers.location, target).href;
-              return streamRelay(nextUrl, hop + 1).catch(() => failStream());
-            } catch (e) {
+        hardTimer = setTimeout(onConnectTimeout, 18000);
+        if (hardTimer.unref) hardTimer.unref();
+
+        try {
+          upReq = lib.get(target.href, { agent: false, lookup: safeLookup, headers, rejectUnauthorized: false }, (upRes) => {
+            activeUpRes = upRes;
+            if (settled || req.destroyed || res.writableEnded || res.destroyed) {
+              clearConnectTimeout();
+              detachAbortListeners();
+              try { upRes.destroy(); } catch (e) {}
+              return;
+            }
+            if (upRes.statusCode >= 300 && upRes.statusCode < 400 && upRes.headers.location) {
+              settled = true;
+              clearConnectTimeout();
+              detachAbortListeners();
+              try { upRes.destroy(); } catch (e) {}
+              try {
+                const nextUrl = new URL(upRes.headers.location, target).href;
+                return streamRelay(nextUrl, hop + 1).catch(() => failStream());
+              } catch (e) {
+                return failStream();
+              }
+            }
+            if (upRes.statusCode !== 200 && upRes.statusCode !== 206) {
+              settled = true;
+              clearConnectTimeout();
+              detachAbortListeners();
+              upRes.resume();
               return failStream();
             }
-          }
-          if (upRes.statusCode !== 200 && upRes.statusCode !== 206) {
-            settled = true;
-            clearConnectTimeout();
-            detachAbortListeners();
-            upRes.resume();
-            return failStream();
-          }
-          const cType = String(upRes.headers['content-type'] || '').toLowerCase();
-          const isM3u8 = /\.m3u8(?:\?|$)/i.test(target.pathname) || cType.includes('mpegurl') || cType.includes('x-mpegurl');
-          if (req.method === 'HEAD') {
-            settled = true;
-            clearConnectTimeout();
-            detachAbortListeners();
-            res.writeHead(isM3u8 ? 200 : upRes.statusCode, buildRelayHeaders(upRes, target.pathname, isM3u8));
-            res.end();
-            try { upRes.destroy(); } catch (e) {}
-            try { upReq.destroy(); } catch (e) {}
-            return;
-          }
-          if (isM3u8) {
-            const m3u8Chunks = [];
-            let m3u8Bytes = 0;
-            let m3u8Overflow = false;
-            upRes.on('data', (chunk) => {
-              if (m3u8Overflow || settled) return;
-              const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-              m3u8Bytes += buf.length;
-              if (m3u8Bytes > 2 * 1024 * 1024) {
-                m3u8Overflow = true;
+            const cType = String(upRes.headers['content-type'] || '').toLowerCase();
+            const isM3u8 = /\.m3u8(?:\?|$)/i.test(target.pathname) || cType.includes('mpegurl') || cType.includes('x-mpegurl');
+            if (req.method === 'HEAD') {
+              settled = true;
+              clearConnectTimeout();
+              detachAbortListeners();
+              res.writeHead(isM3u8 ? 200 : upRes.statusCode, buildRelayHeaders(upRes, target.pathname, isM3u8));
+              res.end();
+              try { upRes.destroy(); } catch (e) {}
+              try { upReq.destroy(); } catch (e) {}
+              return;
+            }
+            if (isM3u8) {
+              const m3u8Chunks = [];
+              let m3u8Bytes = 0;
+              let m3u8Overflow = false;
+              upRes.on('data', (chunk) => {
+                if (m3u8Overflow || settled) return;
+                const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                m3u8Bytes += buf.length;
+                if (m3u8Bytes > 2 * 1024 * 1024) {
+                  m3u8Overflow = true;
+                  clearConnectTimeout();
+                  try { upRes.destroy(); } catch (e) {}
+                  try { upReq.destroy(); } catch (e) {}
+                  return;
+                }
+                m3u8Chunks.push(buf);
+              });
+              upRes.on('error', () => {
                 clearConnectTimeout();
-                try { upRes.destroy(); } catch (e) {}
-                try { upReq.destroy(); } catch (e) {}
-                return;
-              }
-              m3u8Chunks.push(buf);
-            });
-            upRes.on('error', () => {
-              clearConnectTimeout();
-              detachAbortListeners();
-              if (settled) return;
-              settled = true;
-              failStream();
-            });
-            const finishM3u8 = () => {
-              clearConnectTimeout();
-              detachAbortListeners();
-              if (settled) return;
-              if (m3u8Overflow) return failStream(413, 'Playlist HLS excede limite máximo');
-              if (res.headersSent || res.writableEnded) return;
-              settled = true;
-              const m3u8Text = Buffer.concat(m3u8Chunks).toString('utf8');
-              const rewritten = m3u8Text.split(/\r?\n/).map((line) => {
-                const trimmed = line.trim();
-                if (!trimmed) return line;
-                if (trimmed.startsWith('#')) {
-                  return line.replace(/URI="([^"]+)"/gi, (m, uriVal) => {
-                    try {
-                      const abs = new URL(uriVal, target.href).href;
-                      return `URI="/api/external-video-stream?u=${encodeURIComponent(abs)}${refQuerySuffix}"`;
-                    } catch (e) { return m; }
-                  });
-                }
-                try {
-                  const abs = new URL(trimmed, target.href).href;
-                  return `/api/external-video-stream?u=${encodeURIComponent(abs)}${refQuerySuffix}`;
-                } catch (e) {
-                  return line;
-                }
-              }).join('\n');
-              const outBuf = Buffer.from(rewritten, 'utf8');
-              const m3u8Headers = buildRelayHeaders(upRes, target.pathname, true);
-              m3u8Headers['Content-Length'] = outBuf.length;
-              res.writeHead(200, m3u8Headers);
-              res.end(outBuf);
-            };
-            upRes.on('end', finishM3u8);
-            upRes.on('close', () => {
-              if (m3u8Overflow && !settled) {
+                detachAbortListeners();
+                if (settled) return;
+                settled = true;
+                failStream();
+              });
+              const finishM3u8 = () => {
+                clearConnectTimeout();
+                detachAbortListeners();
+                if (settled) return;
+                if (m3u8Overflow) return failStream(413, 'Playlist HLS excede limite máximo');
+                if (res.headersSent || res.writableEnded) return;
+                settled = true;
+                const m3u8Text = Buffer.concat(m3u8Chunks).toString('utf8');
+                const rewritten = m3u8Text.split(/\r?\n/).map((line) => {
+                  const trimmed = line.trim();
+                  if (!trimmed) return line;
+                  if (trimmed.startsWith('#')) {
+                    return line.replace(/URI="([^"]+)"/gi, (m, uriVal) => {
+                      try {
+                        const abs = new URL(uriVal, target.href).href;
+                        return `URI="/api/external-video-stream?u=${encodeURIComponent(abs)}${refQuerySuffix}"`;
+                      } catch (e) { return m; }
+                    });
+                  }
+                  try {
+                    const abs = new URL(trimmed, target.href).href;
+                    return `/api/external-video-stream?u=${encodeURIComponent(abs)}${refQuerySuffix}`;
+                  } catch (e) {
+                    return line;
+                  }
+                }).join('\n');
+                const outBuf = Buffer.from(rewritten, 'utf8');
+                const m3u8Headers = buildRelayHeaders(upRes, target.pathname, true);
+                m3u8Headers['Content-Length'] = outBuf.length;
+                res.writeHead(200, m3u8Headers);
+                res.end(outBuf);
+              };
+              upRes.on('end', finishM3u8);
+              upRes.on('close', () => {
+                if (settled) return;
                 settled = true;
                 clearConnectTimeout();
                 detachAbortListeners();
-                failStream(413, 'Playlist HLS excede limite máximo');
-              }
-            });
-            return;
-          }
+                try { upReq.destroy(); } catch (e) {}
+                if (m3u8Overflow) {
+                  failStream(413, 'Playlist HLS excede limite máximo');
+                } else {
+                  failStream(502, 'Playlist HLS interrompida');
+                }
+              });
+              return;
+            }
 
-          // Stream binário contínuo: limpa timeout de TTFB após headers para evitar corte em pausa/backpressure
-          settled = true;
+            // Stream binário contínuo: limpa timeout de TTFB após headers para evitar corte em pausa/backpressure
+            settled = true;
+            clearConnectTimeout();
+            detachAbortListeners();
+            res.writeHead(upRes.statusCode, buildRelayHeaders(upRes, target.pathname, false));
+            safePipe(upRes, res, req);
+          });
+          upReq.on('error', (err) => {
+            clearConnectTimeout();
+            detachAbortListeners();
+            if (settled) return;
+            settled = true;
+            if (err && err.code === 'ERR_SSRF_BLOCKED') {
+              return failStream(403, 'Host interno ou privado bloqueado por segurança');
+            }
+            failStream();
+          });
+          upReq.setTimeout(15000, onConnectTimeout);
+        } catch (e) {
           clearConnectTimeout();
           detachAbortListeners();
-          res.writeHead(upRes.statusCode, buildRelayHeaders(upRes, target.pathname, false));
-          safePipe(upRes, res, req);
-        });
-        upReq.on('error', (err) => {
-          clearConnectTimeout();
-          detachAbortListeners();
-          if (settled) return;
-          settled = true;
-          if (err && err.code === 'ERR_SSRF_BLOCKED') {
-            return failStream(403, 'Host interno ou privado bloqueado por segurança');
+          if (!settled) {
+            settled = true;
+            failStream();
           }
-          failStream();
-        });
-        upReq.setTimeout(15000, onConnectTimeout);
+        }
       };
       await streamRelay(reqUrl.searchParams.get('u') || '', 0).catch(() => failStream());
       return;
@@ -16196,10 +16500,12 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/search') {
       const q = reqUrl.searchParams.get('q') || body.q || '';
-      const limit = parseInt(reqUrl.searchParams.get('limit') || body.limit || '30', 10);
-      const index = parseInt(reqUrl.searchParams.get('index') || reqUrl.searchParams.get('offset') || body.index || body.offset || '0', 10);
+      const rawLimit = parseInt(reqUrl.searchParams.get('limit') || body.limit || '30', 10);
+      const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, rawLimit)) : 30;
+      const rawIndex = parseInt(reqUrl.searchParams.get('index') || reqUrl.searchParams.get('offset') || body.index || body.offset || '0', 10);
+      const index = Number.isFinite(rawIndex) ? Math.max(0, rawIndex) : 0;
       const result = await searchDeezer(q, limit, 'RANKING', index);
-      res.writeHead(200);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(result));
       return;
     }
@@ -17654,96 +17960,318 @@ function getDevicePlaylistsRoot(clientId, req) {
     if (pathname === '/api/latest-news' && req.method === 'GET') {
       const devLocale = await resolveRequestLocaleAsync(req, null, reqUrl.searchParams.get('ui_lang') || reqUrl.searchParams.get('lang') || '');
       const lang = String((devLocale && devLocale.lang) || 'pt').toLowerCase().slice(0, 2);
+      const LATEST_NEWS_REFRESH_MS = 10 * 60 * 1000;
+      const LATEST_NEWS_BATCH_SIZE = 20;
+      let latestNewsI18n = null;
+      try { latestNewsI18n = require('../niara/core/niara-i18n'); } catch (e) {}
       const cacheKey = `latest_news:${lang}`;
       if (!global.__pplLatestNewsCache) global.__pplLatestNewsCache = new Map();
+      if (!global.__pplLatestNewsSeenIds) global.__pplLatestNewsSeenIds = new Map();
       const nowMs = Date.now();
+      const forceRefresh = reqUrl.searchParams.get('refresh') === '1';
+      const isMoreRequest = reqUrl.searchParams.get('more') === '1';
+      const excludeParam = String(reqUrl.searchParams.get('exclude') || '').trim();
+      const clientExcludeIds = new Set(
+        excludeParam ? excludeParam.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 220) : []
+      );
       const cached = global.__pplLatestNewsCache.get(cacheKey);
-      if (cached && (nowMs - cached.ts) < 8 * 60 * 1000 && Array.isArray(cached.items) && cached.items.length > 0) {
-        sendCompressed(req, res, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=180' }, JSON.stringify({ ok: true, locale: devLocale, windowHours: 24, isolatedFromAi: true, items: cached.items }));
+      if (!forceRefresh && !isMoreRequest && cached && (nowMs - cached.ts) < LATEST_NEWS_REFRESH_MS && Array.isArray(cached.items) && cached.items.length > 0) {
+        sendCompressed(req, res, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=120' }, JSON.stringify({
+          ok: true,
+          locale: devLocale,
+          windowHours: 24,
+          refreshIntervalMs: LATEST_NEWS_REFRESH_MS,
+          batchSize: LATEST_NEWS_BATCH_SIZE,
+          total24h: Number(cached.total24h) || cached.items.length,
+          counts24hByCat: cached.counts24hByCat || {},
+          hasMore: true,
+          isolatedFromAi: true,
+          items: cached.items
+        }));
         return;
       }
 
       const RSS_FEEDS_BY_LANG = {
         pt: [
-          { url: 'https://g1.globo.com/rss/g1/brasil/', cat: 'Brasil' },
-          { url: 'https://g1.globo.com/rss/g1/economia/', cat: 'Economia' },
-          { url: 'https://g1.globo.com/rss/g1/mundo/', cat: 'Mundo' },
-          { url: 'https://g1.globo.com/rss/g1/tecnologia/', cat: 'Tecnologia' },
-          { url: 'https://g1.globo.com/rss/g1/ciencia/', cat: 'Ciência' },
-          { url: 'https://feeds.bbci.co.uk/portuguese/rss.xml', cat: 'BBC Brasil' },
-          { url: 'https://agenciabrasil.ebc.com.br/rss/ultimasnoticias/feed.xml', cat: 'Agência Brasil' }
+          { url: 'https://feeds.bbci.co.uk/portuguese/rss.xml', cat: 'Mundo' },
+          { url: 'https://feeds.folha.uol.com.br/mundo/rss091.xml', cat: 'Mundo' },
+          { url: 'https://rss.dw.com/xml/rss-br-all', cat: 'Mundo' },
+          { url: 'https://www.rfi.fr/br/rss', cat: 'Mundo' },
+          { url: 'https://news.google.com/rss/search?q=reuters+mundo+when:24h&hl=pt-BR&gl=BR&ceid=BR:pt-419', cat: 'Mundo' },
+          { url: 'https://news.google.com/rss/search?q=%22New+York+Times%22+when:24h&hl=pt-BR&gl=BR&ceid=BR:pt-419', cat: 'Mundo' },
+          { url: 'https://news.google.com/rss/topics/CAAqJggKIiBDQkFTRWdvSUwyMHZNRGx1YlY4U0FuQjBHZ0pDVWlnQVAB?hl=pt-BR&gl=BR&ceid=BR:pt-419', cat: 'Mundo' },
+          { url: 'https://agenciabrasil.ebc.com.br/rss/ultimasnoticias/feed.xml', cat: 'Brasil' },
+          { url: 'https://www.poder360.com.br/feed/', cat: 'Política' },
+          { url: 'https://www.infomoney.com.br/feed/', cat: 'Economia' },
+          { url: 'https://exame.com/feed/', cat: 'Economia' },
+          { url: 'https://www.cnnbrasil.com.br/feed/', cat: 'Brasil' },
+          { url: 'https://www.metropoles.com/feed', cat: 'Brasil' },
+          { url: 'https://feeds.folha.uol.com.br/emcimadahora/rss091.xml', cat: 'Brasil' },
+          { url: 'https://jovempan.com.br/feed', cat: 'Política' },
+          { url: 'https://tecnoblog.net/feed/', cat: 'Tecnologia' },
+          { url: 'https://canaltech.com.br/rss/', cat: 'Tecnologia' },
+          { url: 'https://olhardigital.com.br/feed/', cat: 'Tecnologia' },
+          { url: 'https://www.espn.com.br/espn/rss/news', cat: 'Esportes' },
+          { url: 'https://feeds.folha.uol.com.br/esporte/rss091.xml', cat: 'Esportes' },
+          { url: 'https://www.gazetaesportiva.com/feed/', cat: 'Esportes' },
+          { url: 'https://www.terra.com.br/esportes/rss.xml', cat: 'Esportes' }
         ],
         en: [
           { url: 'https://feeds.bbci.co.uk/news/world/rss.xml', cat: 'World' },
+          { url: 'https://rss.nytimes.com/services/xml/rss/nyt/World.xml', cat: 'World' },
+          { url: 'https://news.google.com/rss/search?q=site:reuters.com+when:24h&hl=en-US&gl=US&ceid=US:en', cat: 'World' },
+          { url: 'https://www.aljazeera.com/xml/rss/all.xml', cat: 'World' },
+          { url: 'https://www.france24.com/en/rss', cat: 'World' },
+          { url: 'https://rss.dw.com/xml/rss-en-world', cat: 'World' },
           { url: 'https://feeds.bbci.co.uk/news/business/rss.xml', cat: 'Economy' },
           { url: 'https://feeds.bbci.co.uk/news/technology/rss.xml', cat: 'Technology' },
           { url: 'https://feeds.bbci.co.uk/news/science_and_environment/rss.xml', cat: 'Science' },
-          { url: 'https://feeds.npr.org/1001/rss.xml', cat: 'Top News' }
+          { url: 'https://feeds.npr.org/1001/rss.xml', cat: 'Top News' },
+          { url: 'https://feeds.bbci.co.uk/sport/rss.xml', cat: 'Sports' },
+          { url: 'https://www.espn.com/espn/rss/news', cat: 'Sports' }
         ],
         es: [
           { url: 'https://feeds.bbci.co.uk/mundo/rss.xml', cat: 'Mundo' },
-          { url: 'https://www.france24.com/es/rss', cat: 'Internacional' }
+          { url: 'https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/internacional/portada', cat: 'Mundo' },
+          { url: 'https://rss.dw.com/xml/rss-sp-all', cat: 'Mundo' },
+          { url: 'https://news.google.com/rss/search?q=reuters+mundo+when:24h&hl=es&gl=ES&ceid=ES:es', cat: 'Mundo' },
+          { url: 'https://www.france24.com/es/rss', cat: 'Internacional' },
+          { url: 'https://www.france24.com/es/deportes/rss', cat: 'Deportes' },
+          { url: 'https://e00-xlk-ue-marca.uecdn.es/rss/googlenews/portada.xml', cat: 'Deportes' }
         ],
         de: [
-          { url: 'https://www.tagesschau.de/xml/rss2/', cat: 'Nachrichten' }
+          { url: 'https://www.tagesschau.de/xml/rss2/', cat: 'Nachrichten' },
+          { url: 'https://rss.dw.com/xml/rss-de-all', cat: 'Welt' },
+          { url: 'https://www.sportschau.de/index~rss2.xml', cat: 'Sport' }
         ],
         fr: [
-          { url: 'https://www.france24.com/fr/rss', cat: 'Monde' }
+          { url: 'https://www.france24.com/fr/rss', cat: 'Monde' },
+          { url: 'https://www.rfi.fr/fr/rss', cat: 'Monde' },
+          { url: 'https://www.france24.com/fr/sport/rss', cat: 'Sport' }
         ],
         it: [
-          { url: 'https://www.ansa.it/sito/ansait_rss.xml', cat: 'Notizie' }
+          { url: 'https://www.ansa.it/sito/ansait_rss.xml', cat: 'Notizie' },
+          { url: 'https://www.ansa.it/sito/notizie/mondo/mondo_rss.xml', cat: 'Mondo' },
+          { url: 'https://www.ansa.it/sito/notizie/sport/sport_rss.xml', cat: 'Sport' }
         ]
       };
 
-      const UNIMPORTANT_NEWS_RE = /(?:big brother|\bbbb\s*2\d\b|a fazenda|novela|cap[ií]tulo de hoje|resumo da novela|fofoca|hor[oó]scopo|signo[s]?|previs[aã]o astral|mega-sena|lotof[aá]cil|quina|loteria|brasileir[aã]o|libertadores|campeonato (?:paulista|carioca|mineiro|ga[uú]cho)|copa do brasil|escala[cç][aã]o|goleada|placar|futebol ao vivo|onde assistir ao vivo|saiba como assistir|palpite|casa de apostas|cassino|posa de biqu[ií]ni|mostra o look|confira as fotos|receita de |cupom de desconto|black friday|oferta imperd[ií]vel|celebridade|influenciador[a]? desabafa|ex-bbb)/i;
-      const HTML_ENT = { aacute: 'á', Aacute: 'Á', agrave: 'à', Agrave: 'À', acirc: 'â', Acirc: 'Â', atilde: 'ã', Atilde: 'Ã', eacute: 'é', Eacute: 'É', ecirc: 'ê', Ecirc: 'Ê', iacute: 'í', Iacute: 'Í', oacute: 'ó', Oacute: 'Ó', ocirc: 'ô', Ocirc: 'Ô', otilde: 'õ', Otilde: 'Õ', uacute: 'ú', Uacute: 'Ú', ccedil: 'ç', Ccedil: 'Ç', amp: '&', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”' };
-      const cleanXmlTxt = (raw) => String(raw || '')
-        .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-        .replace(/<[^>]*>/g, ' ')
+      const UNIMPORTANT_NEWS_RE = /(?:big brother|\bbbb\s*2\d\b|a fazenda|novela|cap[ií]tulo de hoje|resumo da novela|fofoca|hor[oó]scopo|signo[s]?|previs[aã]o astral|mega-sena|lotof[aá]cil|quina|loteria|casa de apostas|cassino|posa de biqu[ií]ni|mostra o look|confira as fotos|receita de |cupom de desconto|black friday|oferta imperd[ií]vel|celebridade|influenciador[a]? desabafa|ex-bbb)/i;
+      const HTML_ENT = { aacute: 'á', Aacute: 'Á', agrave: 'à', Agrave: 'À', acirc: 'â', Acirc: 'Â', atilde: 'ã', Atilde: 'Ã', eacute: 'é', Eacute: 'É', ecirc: 'ê', Ecirc: 'Ê', iacute: 'í', Iacute: 'Í', oacute: 'ó', Oacute: 'Ó', ocirc: 'ô', Ocirc: 'Ô', otilde: 'õ', Otilde: 'Õ', uacute: 'ú', Uacute: 'Ú', ccedil: 'ç', Ccedil: 'Ç', amp: '&', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', hellip: '…', lt: '<', gt: '>' };
+      const decodeEnt = (s) => String(s || '')
         .replace(/&#(\d+);/g, (_, n) => { const c = Number(n); return (c >= 32 && c <= 0x10ffff) ? String.fromCodePoint(c) : ' '; })
         .replace(/&#x([0-9a-f]+);/gi, (_, h) => { const c = parseInt(h, 16); return (c >= 32 && c <= 0x10ffff) ? String.fromCodePoint(c) : ' '; })
-        .replace(/&([a-zA-Z]+);/g, (m, k) => (Object.prototype.hasOwnProperty.call(HTML_ENT, k) ? HTML_ENT[k] : m))
-        .replace(/\s+/g, ' ')
-        .trim();
+        .replace(/&([a-zA-Z]+);/g, (m, k) => (Object.prototype.hasOwnProperty.call(HTML_ENT, k) ? HTML_ENT[k] : m));
+      const stripHtmlTagsSafe = (input) => {
+        const src = String(input || '')
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+          .replace(/<iframe[\s\S]*?<\/iframe>/gi, ' ')
+          .replace(/<figcaption[\s\S]*?<\/figcaption>/gi, ' ');
+        let out = '';
+        let i = 0;
+        const len = src.length;
+        while (i < len) {
+          if (src[i] === '<' && /[a-zA-Z!/]/.test(src[i + 1] || '')) {
+            let j = i + 1;
+            let quote = '';
+            while (j < len) {
+              const ch = src[j];
+              if (quote) {
+                if (ch === quote) quote = '';
+              } else if (ch === '"' || ch === "'") {
+                quote = ch;
+              } else if (ch === '>') {
+                break;
+              }
+              j++;
+            }
+            if (j < len && src[j] === '>') {
+              out += ' ';
+              i = j + 1;
+              continue;
+            }
+          }
+          out += src[i];
+          i++;
+        }
+        return out;
+      };
+      const cleanXmlTxt = (raw) => {
+        let s = String(raw || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+        // Remove tags HTML reais ANTES de decodificar entidades (evita que &lt;p&gt; dentro de atributos como data-image-caption quebre o parse)
+        s = stripHtmlTagsSafe(s);
+        s = decodeEnt(decodeEnt(s));
+        if (/<[a-zA-Z!/][^>]*>/.test(s)) {
+          s = stripHtmlTagsSafe(s);
+        }
+        // Defesa extra contra fragmentos de atributos de imagem/WordPress malformados
+        s = s
+          .replace(/["']\s+(?:data-[a-z0-9-]+|srcset|sizes|decoding|loading|fetchpriority)\s*=\s*["'][\s\S]*?(?:\/>|>|$)/gi, ' ')
+          .replace(/\/>/g, ' ');
+        return decodeEnt(s).replace(/\s+/g, ' ').trim();
+      };
+      const buildEditorialSummary = (rawDesc, rawContent, title) => {
+        let txt = cleanXmlTxt(rawDesc || '');
+        if (txt.length < 45 && rawContent) {
+          txt = cleanXmlTxt(rawContent);
+        }
+        txt = txt
+          .replace(/The post[\s\S]*?appeared first on[\s\S]*$/i, '')
+          .replace(/O post[\s\S]*?apareceu primeiro em[\s\S]*$/i, '')
+          .replace(/Leia (?:mais|também)[\s\S]*$/i, '')
+          .replace(/Continue lendo[\s\S]*$/i, '')
+          .replace(/^\s*(?:Foto|Crédito|Imagem|Divulgação)\s*:[^.]{0,90}\.\s*/i, '')
+          .replace(/https?:\/\/\S+/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (!txt || txt.length < 28) return '';
+        const normTitle = String(title || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+        const normTxt = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+        if (!normTxt || normTxt === normTitle) return '';
+        // Se o resumo começa colado com a manchete repetida, remove a duplicata
+        if (normTitle.length >= 20 && normTxt.startsWith(normTitle)) {
+          const cutPos = txt.toLowerCase().indexOf(title.slice(0, 24).toLowerCase());
+          if (cutPos === 0 && txt.length > title.length + 20) {
+            txt = txt.slice(title.length).replace(/^[\s\-–—:|.]+/, '').trim();
+          }
+        }
+        if (txt.length < 28) return '';
+        const MAX_SUMMARY = 290;
+        if (txt.length > MAX_SUMMARY) {
+          const slice = txt.slice(0, MAX_SUMMARY);
+          const lastStop = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('! '), slice.lastIndexOf('? '));
+          if (lastStop >= 110) {
+            txt = slice.slice(0, lastStop + 1).trim();
+          } else {
+            const lastSpace = slice.lastIndexOf(' ');
+            txt = (lastSpace > 140 ? slice.slice(0, lastSpace) : slice).replace(/[,;:\-]+$/, '').trim() + '…';
+          }
+        }
+        return txt;
+      };
+      const extractRssImage = (block, rawDesc, rawContent) => {
+        const descDecoded = decodeEnt(decodeEnt(rawDesc || ''));
+        const contentDecoded = decodeEnt(decodeEnt(rawContent || ''));
+        const candidates = [
+          (block.match(/<media:content\b[^>]*\burl=["']([^"']+)["']/i) || [])[1],
+          (block.match(/<media:thumbnail\b[^>]*\burl=["']([^"']+)["']/i) || [])[1],
+          (block.match(/<enclosure\b[^>]*\btype=["']image\/[^"']+["'][^>]*\burl=["']([^"']+)["']/i) || [])[1],
+          (block.match(/<enclosure\b[^>]*\burl=["']([^"']+)["'][^>]*\btype=["']image\/[^"']+["']/i) || [])[1],
+          (block.match(/<image\b[^>]*>\s*<url>([^<]+)<\/url>/i) || [])[1],
+          (descDecoded.match(/<img\b[^>]*\bsrc=["'](https?:\/\/[^"']+)["']/i) || [])[1],
+          (descDecoded.match(/<img\b[^>]*\bdata-src=["'](https?:\/\/[^"']+)["']/i) || [])[1],
+          (contentDecoded.match(/<img\b[^>]*\bsrc=["'](https?:\/\/[^"']+)["']/i) || [])[1],
+          (contentDecoded.match(/<img\b[^>]*\bdata-src=["'](https?:\/\/[^"']+)["']/i) || [])[1]
+        ];
+        for (const u of candidates) {
+          if (!u) continue;
+          const clean = String(u).replace(/&amp;/g, '&').trim();
+          if (/^https?:\/\//i.test(clean) && !/(?:pixel|1x1|tracking|gravatar|logo|avatar|icon|sprite|favicon|default[-_]?share|blank\.gif|spacer)/i.test(clean)) {
+            return clean;
+          }
+        }
+        return '';
+      };
 
-      const fetchOneRss = (feed) => new Promise((resolve) => {
+      const fetchOneRss = (feed, urlOverride = null, hops = 0) => new Promise((resolve) => {
         try {
-          const u = new URL(feed.url);
+          const targetUrl = urlOverride || feed.url;
+          const u = new URL(targetUrl);
           const lib = u.protocol === 'https:' ? https : http;
           const r = lib.get({
             hostname: u.hostname,
             path: u.pathname + u.search,
-            headers: { 'User-Agent': 'Papaleguas-News/2.0 (+https://papaleguas.app)', Accept: 'application/rss+xml, application/xml, text/xml;q=0.9' },
-            timeout: 3500
+            headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Papaleguas-News/2.0; +https://papaleguas.app)', Accept: 'application/rss+xml, application/xml, text/xml;q=0.9' },
+            timeout: 3800
           }, (resp) => {
-            if (resp.statusCode >= 300 && resp.statusCode < 400 && resp.headers.location) {
+            if (resp.statusCode >= 300 && resp.statusCode < 400 && resp.headers.location && hops < 2) {
               resp.resume();
-              return resolve([]);
+              try {
+                const nextUrl = new URL(resp.headers.location, targetUrl).href;
+                return resolve(fetchOneRss(feed, nextUrl, hops + 1));
+              } catch (e) { return resolve([]); }
             }
             if (resp.statusCode !== 200) { resp.resume(); return resolve([]); }
-            let xml = '';
-            resp.on('data', (c) => { if (xml.length < 350000) xml += c.toString('utf8'); });
+            const chunks = [];
+            let totalBytes = 0;
+            const ctHeader = String((resp.headers && resp.headers['content-type']) || '').toLowerCase();
+            resp.on('data', (c) => {
+              if (totalBytes < 450000) {
+                const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+                chunks.push(buf);
+                totalBytes += buf.length;
+              }
+            });
             resp.on('end', () => {
+              const rawBuf = Buffer.concat(chunks);
+              const headAscii = rawBuf.subarray(0, 260).toString('latin1');
+              const isLatin1 = /charset\s*=\s*["']?(?:iso-8859-1|latin1|windows-1252)/i.test(ctHeader) ||
+                /encoding\s*=\s*["']?(?:iso-8859-1|latin1|windows-1252)/i.test(headAscii);
+              let xml = '';
+              if (isLatin1) {
+                try { xml = new TextDecoder('windows-1252').decode(rawBuf); } catch (e) { xml = rawBuf.toString('latin1'); }
+              } else {
+                xml = rawBuf.toString('utf8');
+                const badCount = (xml.match(/\uFFFD/g) || []).length;
+                if (badCount >= 3) {
+                  try { xml = new TextDecoder('windows-1252').decode(rawBuf); } catch (e) { xml = rawBuf.toString('latin1'); }
+                }
+              }
               const items = [];
               const blocks = xml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
-              for (const b of blocks.slice(0, 10)) {
+              const maxFeedBlocks = isMoreRequest ? 60 : 50;
+              const maxAgeMs = isMoreRequest ? (7 * 24 * 60 * 60 * 1000) : (36 * 60 * 60 * 1000);
+              for (const b of blocks.slice(0, maxFeedBlocks)) {
                 const tM = b.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
                 const lM = b.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i);
                 const dM = b.match(/<pubDate\b[^>]*>([\s\S]*?)<\/pubDate>/i) || b.match(/<dc:date\b[^>]*>([\s\S]*?)<\/dc:date>/i);
+                const descM = b.match(/<description\b[^>]*>([\s\S]*?)<\/description>/i);
+                const contM = b.match(/<content:encoded\b[^>]*>([\s\S]*?)<\/content:encoded>/i);
                 const title = cleanXmlTxt(tM ? tM[1] : '');
                 const link = cleanXmlTxt(lM ? lM[1] : '');
                 const pubMs = dM ? Date.parse(cleanXmlTxt(dM[1])) : nowMs;
                 const ts = (Number.isFinite(pubMs) && pubMs > 0) ? pubMs : nowMs;
                 if (!title || title.length < 22 || !/^https?:\/\//i.test(link)) continue;
                 if (UNIMPORTANT_NEWS_RE.test(title)) continue;
-                if ((nowMs - ts) > 36 * 60 * 60 * 1000) continue;
+                if ((nowMs - ts) > maxAgeMs) continue;
+                const summary = buildEditorialSummary(descM ? descM[1] : '', contM ? contM[1] : '', title);
+                // Garante estritamente o idioma do dispositivo (evita vazar manchete em inglês para dispositivo PT-BR ou vice-versa)
+                if (latestNewsI18n && typeof latestNewsI18n.detectTextLanguage === 'function') {
+                  const strictLang = latestNewsI18n.detectTextLanguage(`${title} ${summary}`, '', { strict: true });
+                  if (strictLang && strictLang !== lang) continue;
+                }
+                const image = extractRssImage(b, descM ? descM[1] : '', contM ? contM[1] : '');
+                const rawBlockForVid = decodeEnt(decodeEnt((descM ? descM[1] : '') + ' ' + (contM ? contM[1] : '')));
+                const ytMatch = rawBlockForVid.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i);
+                const embeddedYtId = ytMatch ? ytMatch[1] : '';
                 let host = '';
                 try { host = new URL(link).hostname.replace(/^www\./, ''); } catch (e) { host = 'news'; }
+                if (host === 'news.google.com') {
+                  const srcUrlM = b.match(/<source\b[^>]*\burl=["'](https?:\/\/[^"']+)["'][^>]*>/i);
+                  const srcTxtM = b.match(/<source\b[^>]*>([\s\S]*?)<\/source>/i);
+                  if (srcUrlM && srcUrlM[1]) {
+                    try { host = new URL(srcUrlM[1]).hostname.replace(/^www\./, ''); } catch (e) {}
+                  } else if (srcTxtM && srcTxtM[1]) {
+                    const cleanSrc = cleanXmlTxt(srcTxtM[1]);
+                    if (cleanSrc) host = cleanSrc;
+                  }
+                }
                 items.push({
                   id: `ln_${Buffer.from(title.slice(0, 40)).toString('base64url').slice(0, 16)}`,
                   topic: feed.cat,
                   title,
-                  text: title,
+                  summary,
+                  text: summary ? `${title} — ${summary}` : title,
+                  image,
+                  relatedVideo: embeddedYtId ? {
+                    id: embeddedYtId,
+                    title,
+                    channel: host,
+                    duration: '',
+                    thumbnail: `https://i.ytimg.com/vi/${embeddedYtId}/hqdefault.jpg`
+                  } : null,
                   sourceUrl: link,
                   sourceHost: host,
                   ts,
@@ -17758,32 +18286,390 @@ function getDevicePlaylistsRoot(clientId, req) {
         } catch (e) { resolve([]); }
       });
 
+      const NEWS_VID_STOP = new Set(['para', 'como', 'sobre', 'apos', 'após', 'entre', 'contra', 'pelo', 'pela', 'pelos', 'pelas', 'mais', 'menos', 'muito', 'pode', 'podem', 'esta', 'este', 'esse', 'essa', 'isso', 'aqui', 'hoje', 'ontem', 'agora', 'anos', 'meses', 'dias', 'nova', 'novo', 'novas', 'novos', 'brasil', 'mundo', 'video', 'vídeo', 'noticia', 'notícia', 'diz', 'afirma', 'fala', 'veja', 'saiba', 'entenda', 'confira', 'segundo', 'durante', 'ainda', 'tambem', 'também', 'depois', 'antes', 'quais', 'qual', 'quem', 'onde', 'quando', 'porque', 'pais', 'país', 'governo', 'estado', 'cidade', 'milhoes', 'milhões', 'bilhoes', 'bilhões']);
+      const extractNewsTokens = (s) => String(s || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 4 && !NEWS_VID_STOP.has(w));
+      const collectCachedNewsVideosPool = () => {
+        const out = [];
+        const seenIds = new Set();
+        const addList = (arr) => {
+          if (!Array.isArray(arr)) return;
+          for (const v of arr) {
+            if (!v || !v.id || seenIds.has(v.id)) continue;
+            seenIds.add(v.id);
+            out.push(v);
+          }
+        };
+        addList(mixedNewsCache);
+        if (mixedNewsCacheByKey && typeof mixedNewsCacheByKey.values === 'function') {
+          for (const entry of mixedNewsCacheByKey.values()) {
+            if (entry && Array.isArray(entry.videos)) addList(entry.videos);
+          }
+        }
+        return out;
+      };
+      const matchBestVideoForHeadline = (headline, pool) => {
+        const hTokens = Array.from(new Set(extractNewsTokens(headline)));
+        if (hTokens.length < 2 || !Array.isArray(pool) || pool.length === 0) return null;
+        let best = null;
+        let bestScore = 0;
+        for (const v of pool) {
+          if (!v || !v.id || !v.title) continue;
+          const vNorm = String(v.title || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+          let matched = 0;
+          let score = 0;
+          for (const tk of hTokens) {
+            if (vNorm.includes(tk)) {
+              matched += 1;
+              score += tk.length >= 7 ? 3 : 2;
+            }
+          }
+          if (matched >= 2 && score >= 5 && score > bestScore) {
+            bestScore = score;
+            best = {
+              id: v.id,
+              title: v.title,
+              channel: v.channel || v.author || 'BaixaTube',
+              duration: v.duration || '',
+              thumbnail: v.thumbnail || `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`
+            };
+          }
+        }
+        return best;
+      };
+
       const feeds = RSS_FEEDS_BY_LANG[lang] || RSS_FEEDS_BY_LANG.pt;
-      const settled = await Promise.all(feeds.map(fetchOneRss));
-      const flat = settled.flat().sort((a, b) => b.ts - a.ts);
-      const picked = [];
-      const seenTitles = new Set();
-      const catCounts = Object.create(null);
-      for (const it of flat) {
-        const key = it.title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 64);
-        if (!key || seenTitles.has(key)) continue;
-        if ((catCounts[it.topic] || 0) >= 3) continue;
-        seenTitles.add(key);
-        catCounts[it.topic] = (catCounts[it.topic] || 0) + 1;
-        picked.push(it);
-        if (picked.length >= 14) break;
+      const settled = await Promise.all(feeds.map((f) => fetchOneRss(f)));
+      const flat = settled.flat().sort((a, b) => {
+        // Prioriza notícias com resumo real + mais recentes
+        const scoreA = (a.summary ? 1 : 0) * 1800000 + a.ts;
+        const scoreB = (b.summary ? 1 : 0) * 1800000 + b.ts;
+        return scoreB - scoreA;
+      });
+      const cachedVidPool = collectCachedNewsVideosPool();
+
+      // Histórico volátil em RAM (60 min) dos lotes recentes por idioma para entregar 20 notícias novas a cada 10 min
+      let seenLangMap = global.__pplLatestNewsSeenIds.get(cacheKey);
+      if (!seenLangMap) {
+        seenLangMap = new Map();
+        global.__pplLatestNewsSeenIds.set(cacheKey, seenLangMap);
+      }
+      for (const [k, tsSeen] of seenLangMap.entries()) {
+        if ((nowMs - tsSeen) > 60 * 60 * 1000) seenLangMap.delete(k);
       }
 
-      if (picked.length > 0) {
-        global.__pplLatestNewsCache.set(cacheKey, { ts: nowMs, items: picked });
+      // Contagem real total de notícias únicas extraídas nas últimas 24 horas (todas + por categoria)
+      const unique24hKeys = new Set();
+      const counts24hByCat = Object.create(null);
+      for (const it of flat) {
+        if (!it.fresh24h) continue;
+        const k24 = it.title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 64);
+        if (!k24 || unique24hKeys.has(k24)) continue;
+        unique24hKeys.add(k24);
+        const c24 = it.topic || 'Notícias';
+        counts24hByCat[c24] = (counts24hByCat[c24] || 0) + 1;
       }
-      sendCompressed(req, res, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=180' }, JSON.stringify({
+      const total24h = unique24hKeys.size;
+
+      // Deduplica e agrupa por categoria separando inéditas (fresh) vs já exibidas (recent)
+      const dedupedKeys = new Set();
+      const freshByCat = new Map();
+      const recentByCat = new Map();
+      const catOrder = [];
+      for (const it of flat) {
+        if (isMoreRequest && clientExcludeIds.has(it.id)) continue;
+        const key = it.title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 64);
+        if (!key || dedupedKeys.has(key)) continue;
+        dedupedKeys.add(key);
+        const cat = it.topic || 'Notícias';
+        if (!freshByCat.has(cat)) {
+          freshByCat.set(cat, []);
+          recentByCat.set(cat, []);
+          catOrder.push(cat);
+        }
+        const wrapped = Object.assign({ _dedupKey: key }, it);
+        if (seenLangMap.has(key)) {
+          recentByCat.get(cat).push(wrapped);
+        } else {
+          freshByCat.get(cat).push(wrapped);
+        }
+      }
+
+      // Intercalação round-robin entre todos os temas (inclui Esportes e Mundo) com diversidade de veículos por categoria
+      const picked = [];
+      const hostCounts = Object.create(null);
+      const catHostCounts = Object.create(null);
+      const maxPerHost = 4;
+      const takeRoundRobin = (bucketsByCat, ignoreHostCap = false) => {
+        let progressed = true;
+        while (picked.length < LATEST_NEWS_BATCH_SIZE && progressed) {
+          progressed = false;
+          for (const cat of catOrder) {
+            if (picked.length >= LATEST_NEWS_BATCH_SIZE) break;
+            const list = bucketsByCat.get(cat);
+            if (!list || list.length === 0) continue;
+            let chosenIdx = -1;
+            // 1ª passada: prefere um veículo ainda não exibido nesta categoria (ex.: NYT, Reuters, BBC, DW, Al Jazeera)
+            if (!ignoreHostCap) {
+              for (let i = 0; i < list.length; i++) {
+                const cand = list[i];
+                const chKey = `${cat}|${cand.sourceHost}`;
+                if ((hostCounts[cand.sourceHost] || 0) < maxPerHost && !(catHostCounts[chKey] > 0)) {
+                  chosenIdx = i;
+                  break;
+                }
+              }
+            }
+            if (chosenIdx < 0) {
+              for (let i = 0; i < list.length; i++) {
+                const cand = list[i];
+                if (ignoreHostCap || (hostCounts[cand.sourceHost] || 0) < maxPerHost) {
+                  chosenIdx = i;
+                  break;
+                }
+              }
+            }
+            if (chosenIdx >= 0) {
+              const chosen = list.splice(chosenIdx, 1)[0];
+              const { _dedupKey, ...cleanItem } = chosen;
+              hostCounts[cleanItem.sourceHost] = (hostCounts[cleanItem.sourceHost] || 0) + 1;
+              const chKey = `${cat}|${cleanItem.sourceHost}`;
+              catHostCounts[chKey] = (catHostCounts[chKey] || 0) + 1;
+              if (!cleanItem.relatedVideo && cachedVidPool.length > 0) {
+                cleanItem.relatedVideo = matchBestVideoForHeadline(cleanItem.title, cachedVidPool);
+              }
+              if (cleanItem.relatedVideo && cleanItem.relatedVideo.id) {
+                if (!cleanItem.relatedVideo.thumbnail) {
+                  cleanItem.relatedVideo.thumbnail = `https://i.ytimg.com/vi/${cleanItem.relatedVideo.id}/hqdefault.jpg`;
+                }
+                if (!cleanItem.image) {
+                  cleanItem.image = cleanItem.relatedVideo.thumbnail;
+                  cleanItem.imageFromVideo = true;
+                }
+              }
+              picked.push(cleanItem);
+              seenLangMap.set(_dedupKey, nowMs);
+              progressed = true;
+            }
+          }
+        }
+      };
+
+      takeRoundRobin(freshByCat, false);
+      if (picked.length < LATEST_NEWS_BATCH_SIZE) takeRoundRobin(freshByCat, true);
+      if (picked.length < LATEST_NEWS_BATCH_SIZE) takeRoundRobin(recentByCat, false);
+      if (picked.length < LATEST_NEWS_BATCH_SIZE) takeRoundRobin(recentByCat, true);
+
+      // Enriquecimento leve de og:image / twitter:image para os cards ainda sem foto (cache 30min + limite de 24KB e 1.8s)
+      global.__pplNewsOgImageCache = global.__pplNewsOgImageCache || new Map();
+      const OG_CACHE_TTL_MS = 30 * 60 * 1000;
+      const OG_CACHE_MAX = 500;
+      const isBlockedOgHost = (hostname) => {
+        const h = String(hostname || '').toLowerCase();
+        if (!h || h === 'news.google.com' || h === 'localhost' || h === '::1' || h === '[::1]' || h.endsWith('.local')) return true;
+        if (/^(?:127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(h)) return true;
+        const m172 = h.match(/^172\.(\d+)\./);
+        if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+        return false;
+      };
+      const extractMetaImage = (html, baseUrl) => {
+        const patterns = [
+          /<meta\b[^>]*\b(?:property|name)=["']og:image:secure_url["'][^>]*\bcontent=["']([^"']+)["']/i,
+          /<meta\b[^>]*\bcontent=["']([^"']+)["'][^>]*\b(?:property|name)=["']og:image:secure_url["']/i,
+          /<meta\b[^>]*\b(?:property|name)=["']og:image["'][^>]*\bcontent=["']([^"']+)["']/i,
+          /<meta\b[^>]*\bcontent=["']([^"']+)["'][^>]*\b(?:property|name)=["']og:image["']/i,
+          /<meta\b[^>]*\b(?:property|name)=["']twitter:image:src["'][^>]*\bcontent=["']([^"']+)["']/i,
+          /<meta\b[^>]*\bcontent=["']([^"']+)["'][^>]*\b(?:property|name)=["']twitter:image:src["']/i,
+          /<meta\b[^>]*\b(?:property|name)=["']twitter:image["'][^>]*\bcontent=["']([^"']+)["']/i,
+          /<meta\b[^>]*\bcontent=["']([^"']+)["'][^>]*\b(?:property|name)=["']twitter:image["']/i,
+          /<link\b[^>]*\brel=["']image_src["'][^>]*\bhref=["']([^"']+)["']/i
+        ];
+        for (const re of patterns) {
+          const m = html.match(re);
+          if (!m || !m[1]) continue;
+          const raw = String(m[1]).replace(/&amp;/g, '&').trim();
+          try {
+            const abs = new URL(raw, baseUrl).href;
+            if (/^https?:\/\//i.test(abs) && !/(?:pixel|1x1|tracking|gravatar|logo|avatar|icon|sprite|favicon|default[-_]?share|blank\.gif|spacer)/i.test(abs)) {
+              return abs;
+            }
+          } catch (e) {}
+        }
+        return '';
+      };
+      const saveOgCache = (urlKey, img) => {
+        if (global.__pplNewsOgImageCache.size >= OG_CACHE_MAX) {
+          let removed = 0;
+          for (const k of global.__pplNewsOgImageCache.keys()) {
+            global.__pplNewsOgImageCache.delete(k);
+            if (++removed >= 100) break;
+          }
+        }
+        global.__pplNewsOgImageCache.set(urlKey, { ts: Date.now(), img: img || '' });
+      };
+      const fetchArticleOgImage = (articleUrl, hops = 0) => new Promise((resolve) => {
+        try {
+          const u = new URL(articleUrl);
+          if (!/^https?:$/i.test(u.protocol) || isBlockedOgHost(u.hostname)) return resolve('');
+          const cached = global.__pplNewsOgImageCache.get(articleUrl);
+          if (cached && (Date.now() - cached.ts) < OG_CACHE_TTL_MS) return resolve(cached.img);
+          const lib = u.protocol === 'https:' ? https : http;
+          let settled = false;
+          const done = (val) => {
+            if (settled) return;
+            settled = true;
+            if (hops === 0) saveOgCache(articleUrl, val);
+            resolve(val);
+          };
+          const reqOg = lib.get({
+            hostname: u.hostname,
+            path: u.pathname + u.search,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+              Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8'
+            },
+            timeout: 1800
+          }, (resp) => {
+            if (resp.statusCode >= 300 && resp.statusCode < 400 && resp.headers.location && hops < 2) {
+              resp.resume();
+              try {
+                const nextUrl = new URL(resp.headers.location, articleUrl).href;
+                fetchArticleOgImage(nextUrl, hops + 1).then(done);
+              } catch (e) { done(''); }
+              return;
+            }
+            if (resp.statusCode !== 200) { resp.resume(); return done(''); }
+            const ct = String((resp.headers && resp.headers['content-type']) || '').toLowerCase();
+            if (ct && !ct.includes('html') && !ct.includes('xml')) { resp.resume(); return done(''); }
+            let buf = '';
+            let bytes = 0;
+            const finishParse = () => {
+              const found = extractMetaImage(buf, articleUrl);
+              done(found);
+            };
+            resp.setEncoding('utf8');
+            resp.on('data', (chunk) => {
+              if (settled) return;
+              buf += chunk;
+              bytes += Buffer.byteLength(chunk, 'utf8');
+              if (bytes >= 24576 || /<\/head>/i.test(buf)) {
+                try { resp.destroy(); } catch (e) {}
+                finishParse();
+              }
+            });
+            resp.on('end', finishParse);
+            resp.on('error', () => done(''));
+          });
+          reqOg.on('timeout', () => { try { reqOg.destroy(); } catch (e) {} done(''); });
+          reqOg.on('error', () => done(''));
+        } catch (e) {
+          resolve('');
+        }
+      });
+
+      const missingImgItems = picked.filter((it) => !it.image && it.sourceUrl).slice(0, 12);
+      if (missingImgItems.length > 0) {
+        await Promise.race([
+          Promise.all(missingImgItems.map(async (it) => {
+            const og = await fetchArticleOgImage(it.sourceUrl);
+            if (og) it.image = og;
+          })),
+          new Promise((r) => setTimeout(r, 2200))
+        ]);
+      }
+
+      // Limita tamanho da memória volátil de rotação
+      if (seenLangMap.size > 320) {
+        const overflow = seenLangMap.size - 240;
+        let removed = 0;
+        for (const k of seenLangMap.keys()) {
+          seenLangMap.delete(k);
+          if (++removed >= overflow) break;
+        }
+      }
+
+      if (picked.length > 0 && !isMoreRequest) {
+        global.__pplLatestNewsCache.set(cacheKey, { ts: nowMs, items: picked, total24h, counts24hByCat });
+      }
+      const remainingPool = Array.from(freshByCat.values()).reduce((s, a) => s + a.length, 0) +
+        Array.from(recentByCat.values()).reduce((s, a) => s + a.length, 0);
+      sendCompressed(req, res, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': isMoreRequest ? 'no-store' : 'public, max-age=120' }, JSON.stringify({
         ok: true,
         locale: devLocale,
-        windowHours: 24,
+        windowHours: isMoreRequest ? 168 : 24,
+        refreshIntervalMs: LATEST_NEWS_REFRESH_MS,
+        batchSize: LATEST_NEWS_BATCH_SIZE,
+        total24h,
+        counts24hByCat,
+        hasMore: remainingPool > 0,
         isolatedFromAi: true,
         items: picked
       }));
+      return;
+    }
+
+    // Busca sob demanda de vídeo relacionado a uma notícia (com cache em RAM de 20 min e validação de relevância)
+    if (pathname === '/api/news-related-video' && req.method === 'GET') {
+      const rawQ = String(reqUrl.searchParams.get('q') || '').trim().slice(0, 160);
+      if (!rawQ || rawQ.length < 8) {
+        sendCompressed(req, res, 200, { 'Content-Type': 'application/json; charset=utf-8' }, JSON.stringify({ ok: true, videos: [] }));
+        return;
+      }
+      if (!global.__pplNewsRelVidCache) global.__pplNewsRelVidCache = new Map();
+      const normKey = rawQ.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 90);
+      const nowMs = Date.now();
+      const cachedRv = global.__pplNewsRelVidCache.get(normKey);
+      if (cachedRv && (nowMs - cachedRv.ts) < 20 * 60 * 1000) {
+        sendCompressed(req, res, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=300' }, JSON.stringify({ ok: true, videos: cachedRv.videos, cached: true }));
+        return;
+      }
+      try {
+        const devLocale = await resolveRequestLocaleAsync(req, null, reqUrl.searchParams.get('ui_lang') || '');
+        const hl = (devLocale && devLocale.hl) || 'pt-BR';
+        const country = (devLocale && devLocale.country) || 'BR';
+        const stopW = new Set(['para', 'como', 'sobre', 'apos', 'após', 'entre', 'contra', 'pelo', 'pela', 'mais', 'menos', 'pode', 'esta', 'este', 'esse', 'essa', 'hoje', 'ontem', 'agora', 'anos', 'nova', 'novo', 'diz', 'afirma', 'fala', 'veja', 'saiba', 'entenda', 'confira', 'segundo', 'durante', 'ainda', 'tambem', 'depois', 'antes', 'quais', 'qual', 'quem', 'onde', 'quando', 'porque']);
+        const tokens = Array.from(new Set(
+          rawQ.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !stopW.has(w))
+        ));
+        const searchTerms = tokens.slice(0, 7).join(' ') || rawQ;
+        const found = await searchYoutubeVideos(searchTerms, hl, false, 'week', false, '', country).catch(() => []);
+        const scored = [];
+        for (const v of (Array.isArray(found) ? found : [])) {
+          if (!v || !v.id || !v.title) continue;
+          const vNorm = String(v.title).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+          let hits = 0;
+          let score = 0;
+          for (const tk of tokens) {
+            if (vNorm.includes(tk)) {
+              hits += 1;
+              score += tk.length >= 7 ? 3 : 2;
+            }
+          }
+          if (hits >= 2 || (tokens.length <= 2 && hits >= 1 && score >= 3)) {
+            scored.push({
+              score,
+              video: {
+                id: v.id,
+                title: v.title,
+                channel: v.channel || v.author || 'BaixaTube',
+                duration: v.duration || '',
+                thumbnail: v.thumbnail || `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`
+              }
+            });
+          }
+        }
+        scored.sort((a, b) => b.score - a.score);
+        const topVideos = scored.slice(0, 2).map((x) => x.video);
+        if (global.__pplNewsRelVidCache.size > 200) global.__pplNewsRelVidCache.clear();
+        global.__pplNewsRelVidCache.set(normKey, { ts: nowMs, videos: topVideos });
+        sendCompressed(req, res, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=300' }, JSON.stringify({ ok: true, videos: topVideos }));
+      } catch (e) {
+        sendCompressed(req, res, 200, { 'Content-Type': 'application/json; charset=utf-8' }, JSON.stringify({ ok: true, videos: [] }));
+      }
       return;
     }
 
@@ -17941,6 +18827,13 @@ function getDevicePlaylistsRoot(clientId, req) {
       } else {
         res.end(JSON.stringify({ ok: true, params: aiSmartParamsMod.getConfig() }, null, 2));
       }
+      return;
+    }
+    if ((pathname === '/api/niara/evo' || pathname === '/api/papaleguas-ai/evo') && req.method === 'GET') {
+      let pplEvoMod = null;
+      try { pplEvoMod = require('../niara/core/ppl-evo'); } catch (e) {}
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(pplEvoMod ? pplEvoMod.getStatus() : { ok: false, error: 'ppl_evo_unavailable' }, null, 2));
       return;
     }
     if ((pathname === '/api/niara/autotrainer' || pathname === '/api/papaleguas-ai/autotrainer') && req.method === 'GET') {
@@ -18475,7 +19368,7 @@ function getDevicePlaylistsRoot(clientId, req) {
         const enrichedBody = (resolvedLoc && resolvedLoc.countryFromNetwork && resolvedLoc.country && !hasValidBodyCountry)
           ? Object.assign({}, body || {}, { country: resolvedLoc.country })
           : (body || {});
-        siteAgentMod.handleSiteAgentStream(req, res, enrichedBody, { aiClient, botCommander }).catch((err) => {
+        siteAgentMod.handleSiteAgentStream(req, res, enrichedBody, { aiClient }).catch((err) => {
           swallowed(err, 'server:site-agent-stream');
           if (!res.headersSent) {
             res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
@@ -18503,7 +19396,7 @@ function getDevicePlaylistsRoot(clientId, req) {
         return;
       }
       if (req.method === 'GET') {
-        siteAgentMod.handleSiteAgentInfo(req, res, { botCommander });
+        siteAgentMod.handleSiteAgentInfo(req, res);
         return;
       }
       if (req.method === 'POST') {
@@ -18513,7 +19406,7 @@ function getDevicePlaylistsRoot(clientId, req) {
         const enrichedBody = (resolvedLoc && resolvedLoc.countryFromNetwork && resolvedLoc.country && !hasValidBodyCountry)
           ? Object.assign({}, body || {}, { country: resolvedLoc.country })
           : (body || {});
-        siteAgentMod.handleSiteAgentChat(req, res, enrichedBody, { aiClient, botCommander }).catch((err) => {
+        siteAgentMod.handleSiteAgentChat(req, res, enrichedBody, { aiClient }).catch((err) => {
           swallowed(err, 'server:site-agent-post');
           if (!res.headersSent) {
             res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
@@ -18658,15 +19551,11 @@ function getDevicePlaylistsRoot(clientId, req) {
     async function isClientOnSameHomeWifi(reqObj, whoObj) {
       if (whoObj && whoObj.isLocal) return true;
       try {
-        const rawClientIp = String(
-          reqObj.headers['cf-connecting-ip'] ||
-          (reqObj.headers['x-forwarded-for'] ? String(reqObj.headers['x-forwarded-for']).split(',')[0] : '') ||
-          (whoObj && whoObj.ip) || ''
-        ).trim().replace(/^::ffff:/i, '').toLowerCase();
-        if (!rawClientIp) return false;
-        if (/^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(rawClientIp) || rawClientIp === '::1') {
-          return true;
-        }
+        const rawClientIp = String((whoObj && whoObj.ip) || '')
+          .trim()
+          .replace(/^::ffff:/i, '')
+          .toLowerCase();
+        if (!rawClientIp || isPrivateIpAddress(rawClientIp)) return false;
 
         const ipv6Prefix64 = (addr) => {
           const s = String(addr || '').trim().toLowerCase();
@@ -19260,11 +20149,24 @@ function getDevicePlaylistsRoot(clientId, req) {
       return;
     }
 
+    if (pathname === '/api/ppl-crawler/status') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store'
+      });
+      res.end(JSON.stringify({
+        ok: true,
+        ...pplWebCrawler.getStatus()
+      }));
+      return;
+    }
+
     if (pathname === '/api/rust-engine') {
       const q = (reqUrl.searchParams.get('q') || '').trim();
       const onlyOnion = reqUrl.searchParams.get('onion') === '1';
       const metrics = nativeCore.getEngineMetrics();
       const localResults = q ? nativeCore.searchLocalIndex(q, 30, onlyOnion) : [];
+      const crawlerStatus = pplWebCrawler.getStatus();
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store'
@@ -19273,7 +20175,8 @@ function getDevicePlaylistsRoot(clientId, req) {
         active: nativeCore.isRustActive,
         version: nativeCore.rustVersion(),
         metrics,
-        spiderQueueLength: rustSpiderQueue.length,
+        spiderQueueLength: crawlerStatus.queueLength,
+        crawler: crawlerStatus,
         results: localResults
       }));
       return;
@@ -19309,11 +20212,11 @@ function getDevicePlaylistsRoot(clientId, req) {
           {
             osId: 'android',
             osName: 'Android (Celular / Tablet / TV)',
-            shortLabel: 'Baixar App Android',
+            shortLabel: 'Baixar APK Android',
             icon: '🤖',
             downloadUrl: '/api/download-app?os=android',
-            fileName: 'Papaleguas-Android-Installer.html',
-            badge: 'App Nativo Android • Tela Cheia'
+            fileName: 'Papaleguas-Android.apk',
+            badge: 'APK Nativo Android • Tela Cheia'
           },
           {
             osId: 'ios',
@@ -19526,98 +20429,18 @@ function getDevicePlaylistsRoot(clientId, req) {
         const winScript = [
           '@echo off',
           'chcp 65001 >nul',
-          'title Instalador Super Navegador Papaleguas + IA Local (Windows)',
+          'title Instalador Super Navegador Papaleguas (Windows)',
           'echo ==============================================================',
-          'echo   INSTALANDO PAPALEGUAS SUPER NAVEGADOR + IA LOCAL (WINDOWS)',
-          'echo   Sua IA roda 100%% no seu PC (zero uso de servidor!)',
+          'echo   INSTALANDO PAPALEGUAS SUPER NAVEGADOR (WINDOWS)',
+          'echo   Rapido, sem anuncios, musicas, videos e filmes gratis!',
           'echo ==============================================================',
           'set "APP_DIR=%LOCALAPPDATA%\\PapaleguasBrowser"',
-          'set "AI_DIR=%LOCALAPPDATA%\\PapaleguasAI"',
           'if not exist "%APP_DIR%" mkdir "%APP_DIR%"',
-          'if not exist "%AI_DIR%" mkdir "%AI_DIR%"',
-          `set "ORIGIN=${appOrigin}"`,
-          `set "APP_URL=${appOrigin}/?app=desktop&localai=1${installQuerySuffix}"`,
-          'echo [0/4] Analisando modelo do PC, CPU e memoria RAM...',
-          'for /f "tokens=1-4 delims=|" %%A in (\'powershell -NoProfile -Command "$cs=Get-CimInstance Win32_ComputerSystem; $ram=[math]::Round($cs.TotalPhysicalMemory/1GB,1); $cores=[int]$cs.NumberOfLogicalProcessors; $mdl=($cs.Manufacturer + \' \' + $cs.Model).Trim(); if($ram -ge 11.5 -and $cores -ge 4){$t=\'max\';$f=\'papaleguas-3b.q8_4.pplmodel\';$lbl=\'Completa 3B (~2.2 GB)\'} elseif($ram -ge 6.5 -and $cores -ge 4){$t=\'pro\';$f=\'papaleguas.pplmodel\';$lbl=\'Pro 1.5B (~1.1 GB)\'} else {$t=\'lite\';$f=\'papaleguas-lite-0.5b.pplmodel\';$lbl=\'Leve 0.5B (~297 MB)\'}; Write-Output ($t + \'|\' + $f + \'|\' + $lbl + \'|\' + $mdl + \' (\' + $ram + \' GB RAM, \' + $cores + \' threads)\')"\') do (',
-          '  set "AI_TIER=%%A"',
-          '  set "AI_FILE=%%B"',
-          '  set "AI_LABEL=%%C"',
-          '  set "HW_DESC=%%D"',
-          ')',
-          'if not defined AI_TIER set "AI_TIER=lite"',
-          'if not defined AI_FILE set "AI_FILE=papaleguas-lite-0.5b.pplmodel"',
-          'if not defined AI_LABEL set "AI_LABEL=Leve 0.5B (~297 MB)"',
-          'echo %AI_TIER%> "%AI_DIR%\\tier.txt"',
-          'echo %AI_FILE%> "%AI_DIR%\\model-file.txt"',
-          'echo   Dispositivo: %HW_DESC%',
-          'echo   Versao recomendada: %AI_LABEL% [%AI_TIER%]',
-          'echo.',
-          'echo [1/4] Baixando motor nativo C11 da Papaleguas IA Local...',
-          `curl.exe -fsSL --retry 3 "${appOrigin}/api/local-ai/bin?os=windows" -o "%AI_DIR%\\papaleguas-local-ai-win64.exe"`,
-          'echo [2/4] Baixando modelo neural recomendado (%AI_LABEL%, retomavel)...',
-          `curl.exe -fL --retry 5 -C - "${appOrigin}/api/android-app/offline-model?tier=%AI_TIER%" -o "%AI_DIR%\\%AI_FILE%"`,
-          'echo [3/4] Baixando base de conhecimento verificada (.pplmem)...',
-          `curl.exe -fsSL "${appOrigin}/api/local-ai/knowledge-pack" -o "%AI_DIR%\\knowledge-pack.json" 2>nul`,
+          `set "APP_URL=${appOrigin}/?app=desktop${installQuerySuffix}"`,
           `curl.exe -fsSL "${appOrigin}/favicon.ico" -o "%APP_DIR%\\papaleguas.ico" 2>nul`,
-          'echo [4/4] Configurando atualizacao programada automatica (diaria 03:30)...',
-          'set "UPD_PS1=%AI_DIR%\\update-local-ai.ps1"',
-          '(',
-          '  echo $ErrorActionPreference = "SilentlyContinue"',
-          `  echo $origin = "${appOrigin}"`,
-          '  echo $aiDir = "$env:LOCALAPPDATA\\PapaleguasAI"',
-          '  echo $tier = if (Test-Path "$aiDir\\tier.txt") { (Get-Content "$aiDir\\tier.txt" -Raw).Trim() } else { "lite" }',
-          '  echo $modFile = if (Test-Path "$aiDir\\model-file.txt") { (Get-Content "$aiDir\\model-file.txt" -Raw).Trim() } else { "papaleguas-lite-0.5b.pplmodel" }',
-          '  echo $m = Invoke-RestMethod -Uri "$origin/api/local-ai/manifest" -TimeoutSec 20',
-          '  echo if (-not $m -or -not $m.ok) { exit 0 }',
-          '  echo $verFile = "$aiDir\\version.txt"',
-          '  echo $curVer = if (Test-Path $verFile) { (Get-Content $verFile -Raw).Trim() } else { "" }',
-          '  echo if ($curVer -eq $m.version) { exit 0 }',
-          '  echo if ($m.knowledgePack -and $m.knowledgePack.url) {',
-          '  echo   Invoke-WebRequest -Uri ($origin + $m.knowledgePack.url) -OutFile "$aiDir\\knowledge-pack.json.tmp" -UseBasicParsing',
-          '  echo   if (Test-Path "$aiDir\\knowledge-pack.json.tmp") { Move-Item -Force "$aiDir\\knowledge-pack.json.tmp" "$aiDir\\knowledge-pack.json" }',
-          '  echo }',
-          '  echo $binPath = "$aiDir\\papaleguas-local-ai-win64.exe"',
-          '  echo if ($m.binaries -and $m.binaries.win_x64 -and $m.binaries.win_x64.sha256) {',
-          '  echo   $curHash = if (Test-Path $binPath) { (Get-FileHash $binPath -Algorithm SHA256).Hash.ToLower() } else { "" }',
-          '  echo   if ($curHash -ne $m.binaries.win_x64.sha256.ToLower()) {',
-          '  echo     Invoke-WebRequest -Uri ($origin + $m.binaries.win_x64.url) -OutFile "$binPath.new" -UseBasicParsing',
-          '  echo     $newHash = (Get-FileHash "$binPath.new" -Algorithm SHA256).Hash.ToLower()',
-          '  echo     if ($newHash -eq $m.binaries.win_x64.sha256.ToLower()) {',
-          '  echo       Get-Process -Name "papaleguas-local-ai-win64" | Stop-Process -Force',
-          '  echo       Start-Sleep -Seconds 1',
-          '  echo       Move-Item -Force "$binPath.new" $binPath',
-          '  echo       Start-Process -FilePath $binPath -ArgumentList "--port","18080","--model","$aiDir\\$modFile" -WindowStyle Hidden',
-          '  echo     }',
-          '  echo   }',
-          '  echo }',
-          '  echo $modPath = "$aiDir\\$modFile"',
-          '  echo $tierMeta = $m.models.$tier',
-          '  echo if ($tierMeta -and $tierMeta.sha256) {',
-          '  echo   $mHash = if (Test-Path $modPath) { (Get-FileHash $modPath -Algorithm SHA256).Hash.ToLower() } else { "" }',
-          '  echo   if ($mHash -ne $tierMeta.sha256.ToLower()) {',
-          '  echo     curl.exe -fL --retry 3 -C - ($origin + $tierMeta.url) -o "$modPath.new"',
-          '  echo     $nmHash = (Get-FileHash "$modPath.new" -Algorithm SHA256).Hash.ToLower()',
-          '  echo     if ($nmHash -eq $tierMeta.sha256.ToLower()) {',
-          '  echo       Move-Item -Force "$modPath.new" $modPath',
-          '  echo       Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:18080/v1/reload" -UseBasicParsing -TimeoutSec 5 | Out-Null',
-          '  echo     }',
-          '  echo   }',
-          '  echo }',
-          '  echo Set-Content -Path $verFile -Value $m.version',
-          ') > "%UPD_PS1%"',
-          'schtasks /Create /TN "PapaleguasLocalAIUpdate" /SC DAILY /ST 03:30 /F /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \\"%UPD_PS1%\\"" >nul 2>&1',
           'set "LAUNCH_CMD=%APP_DIR%\\PapaleguasLauncher.cmd"',
           '(',
           '  echo @echo off',
-          '  echo set "AI_DIR=%LOCALAPPDATA%\\PapaleguasAI"',
-          '  echo set "AI_FILE=papaleguas-lite-0.5b.pplmodel"',
-          '  echo if exist "%AI_DIR%\\model-file.txt" set /p AI_FILE=^<"%AI_DIR%\\model-file.txt"',
-          '  echo tasklist /FI "IMAGENAME eq papaleguas-local-ai-win64.exe" 2^>nul ^| find /I "papaleguas-local-ai-win64.exe" ^>nul',
-          '  echo if errorlevel 1 (',
-          '  echo   if exist "%AI_DIR%\\papaleguas-local-ai-win64.exe" (',
-          '  echo     powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "Start-Process -FilePath \'%AI_DIR%\\papaleguas-local-ai-win64.exe\' -ArgumentList \'--port\',\'18080\',\'--model\',\'%AI_DIR%\\%%AI_FILE%%\' -WindowStyle Hidden"',
-          '  echo   )',
-          '  echo )',
           '  echo set "APP_URL=%APP_URL%"',
           '  echo for %%%%B in ("%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe") do (',
           '  echo   if exist %%%%~B ( start "" %%%%~B --app="%%APP_URL%%" --window-size=1280,840 ^& exit /b 0 )',
@@ -19627,8 +20450,7 @@ function getDevicePlaylistsRoot(clientId, req) {
           'powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws = New-Object -ComObject WScript.Shell; $desk = [Environment]::GetFolderPath(\'Desktop\'); $s = $ws.CreateShortcut($desk + \'\\Papaleguas Super Navegador.lnk\'); $s.TargetPath = \'%LAUNCH_CMD%\'; $s.WindowStyle = 7; if (Test-Path \'%APP_DIR%\\papaleguas.ico\') { $s.IconLocation = \'%APP_DIR%\\papaleguas.ico\' }; $s.Save()"',
           (installId && confirmToken) ? `powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -Method Post -Uri '${appOrigin}/api/papaleguas/app-install-confirm' -ContentType 'application/json' -Body '${winConfirmBody}' -UseBasicParsing -TimeoutSec 5 | Out-Null } catch {}"` : 'rem no install_id',
           'echo.',
-          'echo [OK] Papaleguas + IA Local instalados! Atalho criado na Area de Trabalho.',
-          'echo [OK] Atualizacoes automaticas programadas todos os dias as 03:30.',
+          'echo [OK] Papaleguas instalado! Atalho criado na Area de Trabalho.',
           'call "%LAUNCH_CMD%"',
           'exit /b 0'
         ].join('\r\n');
@@ -19651,91 +20473,17 @@ function getDevicePlaylistsRoot(clientId, req) {
           '#!/usr/bin/env bash',
           'set -e',
           'echo "=============================================================="',
-          'echo "  🐧 INSTALANDO PAPALÉGUAS SUPER NAVEGADOR + IA LOCAL (LINUX)"',
-          'echo "  Sua IA roda 100% no seu PC (zero uso de servidor!)"',
+          'echo "  🐧 INSTALANDO PAPALÉGUAS SUPER NAVEGADOR (LINUX)"',
+          'echo "  Rápido, sem anúncios, músicas, vídeos e filmes grátis!"',
           'echo "=============================================================="',
           'APP_DIR="$HOME/.local/share/papaleguas-browser"',
-          'AI_DIR="$HOME/.local/share/papaleguas-ai"',
           'BIN_DIR="$HOME/.local/bin"',
           'APPS_DIR="$HOME/.local/share/applications"',
-          `ORIGIN="${appOrigin}"`,
-          `APP_URL="${appOrigin}/?app=desktop&localai=1${installQuerySuffix}"`,
-          'mkdir -p "$APP_DIR" "$AI_DIR" "$BIN_DIR" "$APPS_DIR"',
-          'echo "[0/4] Analisando modelo do PC, CPU e memória RAM..."',
-          'RAM_MB=$(awk \'/MemTotal:/ {printf "%d", $2/1024}\' /proc/meminfo 2>/dev/null || echo 4096)',
-          'CPU_CORES=$(nproc 2>/dev/null || echo 2)',
-          'PC_MODEL=$(cat /sys/devices/virtual/dmi/id/product_name 2>/dev/null || grep -m1 "model name" /proc/cpuinfo 2>/dev/null | cut -d: -f2 | xargs || echo "Linux PC")',
-          'if [ "$RAM_MB" -ge 11500 ] && [ "$CPU_CORES" -ge 4 ]; then',
-          '  AI_TIER="max"; AI_FILE="papaleguas-3b.q8_4.pplmodel"; AI_LABEL="Completa 3B (~2.2 GB)"',
-          'elif [ "$RAM_MB" -ge 6500 ] && [ "$CPU_CORES" -ge 4 ]; then',
-          '  AI_TIER="pro"; AI_FILE="papaleguas.pplmodel"; AI_LABEL="Pro 1.5B (~1.1 GB)"',
-          'else',
-          '  AI_TIER="lite"; AI_FILE="papaleguas-lite-0.5b.pplmodel"; AI_LABEL="Leve 0.5B (~297 MB)"',
-          'fi',
-          'echo "$AI_TIER" > "$AI_DIR/tier.txt"',
-          'echo "$AI_FILE" > "$AI_DIR/model-file.txt"',
-          'echo "  Dispositivo: $PC_MODEL (${RAM_MB} MB RAM, ${CPU_CORES} threads)"',
-          'echo "  ⭐ Versão recomendada: $AI_LABEL [$AI_TIER]"',
-          'echo "[1/4] Baixando motor nativo C11 da Papaléguas IA Local..."',
-          'curl -fsSL --retry 3 "$ORIGIN/api/local-ai/bin?os=linux" -o "$AI_DIR/papaleguas-local-ai-linux-x64"',
-          'chmod +x "$AI_DIR/papaleguas-local-ai-linux-x64"',
-          'echo "[2/4] Baixando modelo neural recomendado ($AI_LABEL, retomável)..."',
-          'curl -fL --retry 5 -C - "$ORIGIN/api/android-app/offline-model?tier=$AI_TIER" -o "$AI_DIR/$AI_FILE"',
-          'echo "[3/4] Baixando base de conhecimento verificada (.pplmem)..."',
-          'curl -fsSL "$ORIGIN/api/local-ai/knowledge-pack" -o "$AI_DIR/knowledge-pack.json" 2>/dev/null || true',
-          'curl -fsSL "$ORIGIN/icon-512.png" -o "$APP_DIR/icon.png" 2>/dev/null || true',
-          'echo "[4/4] Configurando atualizador automático programado (diário 03:30)..."',
-          'cat << \'UPDEOF\' > "$AI_DIR/update-local-ai.sh"',
-          '#!/usr/bin/env bash',
-          'set -e',
-          `ORIGIN="${appOrigin}"`,
-          'AI_DIR="$HOME/.local/share/papaleguas-ai"',
-          'AI_TIER=$(cat "$AI_DIR/tier.txt" 2>/dev/null || echo "lite")',
-          'AI_FILE=$(cat "$AI_DIR/model-file.txt" 2>/dev/null || echo "papaleguas-lite-0.5b.pplmodel")',
-          'MANIFEST="$AI_DIR/manifest.json"',
-          'curl -fsSL --max-time 20 "$ORIGIN/api/local-ai/manifest" -o "$MANIFEST.tmp" || exit 0',
-          'mv "$MANIFEST.tmp" "$MANIFEST"',
-          'NEW_VER=$(grep -o \'"version"[[:space:]]*:[[:space:]]*"[^"]*"\' "$MANIFEST" | head -n1 | cut -d\'"\' -f4)',
-          'CUR_VER=$(cat "$AI_DIR/version.txt" 2>/dev/null || echo "")',
-          '[ -n "$NEW_VER" ] && [ "$NEW_VER" = "$CUR_VER" ] && exit 0',
-          'curl -fsSL "$ORIGIN/api/local-ai/knowledge-pack" -o "$AI_DIR/knowledge-pack.json.tmp" && mv "$AI_DIR/knowledge-pack.json.tmp" "$AI_DIR/knowledge-pack.json" || true',
-          'BIN_SHA=$(python3 -c "import json; m=json.load(open(\'$MANIFEST\')); print(m.get(\'binaries\',{}).get(\'linux_x64\',{}).get(\'sha256\',\'\'))" 2>/dev/null || echo "")',
-          'CUR_BIN_SHA=$(sha256sum "$AI_DIR/papaleguas-local-ai-linux-x64" 2>/dev/null | awk \'{print $1}\' || echo "")',
-          'if [ -n "$BIN_SHA" ] && [ "$BIN_SHA" != "$CUR_BIN_SHA" ]; then',
-          '  curl -fsSL "$ORIGIN/api/local-ai/bin?os=linux" -o "$AI_DIR/papaleguas-local-ai-linux-x64.new"',
-          '  NEW_BIN_SHA=$(sha256sum "$AI_DIR/papaleguas-local-ai-linux-x64.new" | awk \'{print $1}\')',
-          '  if [ "$NEW_BIN_SHA" = "$BIN_SHA" ]; then',
-          '    chmod +x "$AI_DIR/papaleguas-local-ai-linux-x64.new"',
-          '    pkill -f "papaleguas-local-ai-linux-x64" 2>/dev/null || true',
-          '    mv "$AI_DIR/papaleguas-local-ai-linux-x64.new" "$AI_DIR/papaleguas-local-ai-linux-x64"',
-          '    nohup "$AI_DIR/papaleguas-local-ai-linux-x64" --port 18080 --model "$AI_DIR/$AI_FILE" >/dev/null 2>&1 &',
-          '  fi',
-          'fi',
-          'MOD_SHA=$(python3 -c "import json,os; m=json.load(open(\'$MANIFEST\')); print(m.get(\'models\',{}).get(\'$AI_TIER\',{}).get(\'sha256\',\'\'))" 2>/dev/null || echo "")',
-          'CUR_MOD_SHA=$(sha256sum "$AI_DIR/$AI_FILE" 2>/dev/null | awk \'{print $1}\' || echo "")',
-          'if [ -n "$MOD_SHA" ] && [ "$MOD_SHA" != "$CUR_MOD_SHA" ]; then',
-          '  curl -fL --retry 3 -C - "$ORIGIN/api/android-app/offline-model?tier=$AI_TIER" -o "$AI_DIR/$AI_FILE.new"',
-          '  NEW_MOD_SHA=$(sha256sum "$AI_DIR/$AI_FILE.new" | awk \'{print $1}\')',
-          '  if [ "$NEW_MOD_SHA" = "$MOD_SHA" ]; then',
-          '    mv "$AI_DIR/$AI_FILE.new" "$AI_DIR/$AI_FILE"',
-          '    curl -fsS -X POST "http://127.0.0.1:18080/v1/reload" >/dev/null 2>&1 || true',
-          '  fi',
-          'fi',
-          '[ -n "$NEW_VER" ] && echo "$NEW_VER" > "$AI_DIR/version.txt"',
-          'UPDEOF',
-          'chmod +x "$AI_DIR/update-local-ai.sh"',
-          'if command -v crontab >/dev/null 2>&1; then',
-          '  (crontab -l 2>/dev/null | grep -v "papaleguas-ai/update-local-ai.sh"; echo "30 3 * * * $AI_DIR/update-local-ai.sh >/dev/null 2>&1") | crontab - 2>/dev/null || true',
-          'fi',
+          `APP_URL="${appOrigin}/?app=desktop${installQuerySuffix}"`,
+          'mkdir -p "$APP_DIR" "$BIN_DIR" "$APPS_DIR"',
+          `curl -fsSL "${appOrigin}/icon-512.png" -o "$APP_DIR/icon.png" 2>/dev/null || true`,
           'cat << \'EOF\' > "$BIN_DIR/papaleguas-browser"',
           '#!/usr/bin/env bash',
-          'AI_DIR="$HOME/.local/share/papaleguas-ai"',
-          'AI_FILE=$(cat "$AI_DIR/model-file.txt" 2>/dev/null || echo "papaleguas-lite-0.5b.pplmodel")',
-          'if ! curl -fsS -m 1 "http://127.0.0.1:18080/health" >/dev/null 2>&1; then',
-          '  if [ -x "$AI_DIR/papaleguas-local-ai-linux-x64" ] && [ -f "$AI_DIR/$AI_FILE" ]; then',
-          '    nohup "$AI_DIR/papaleguas-local-ai-linux-x64" --port 18080 --model "$AI_DIR/$AI_FILE" >/dev/null 2>&1 &',
-          '  fi',
-          'fi',
           'if curl -fsS -m 2 -X POST "http://127.0.0.1:8080/api/open-native-window" >/dev/null 2>&1; then',
           '  exit 0',
           'fi',
@@ -19743,7 +20491,7 @@ function getDevicePlaylistsRoot(clientId, req) {
           `  exec "${electronBin}" --no-sandbox --no-zygote "${projectDir}" "$@" >/dev/null 2>&1 &`,
           '  exit 0',
           'fi',
-          `APP_URL="${appOrigin}/?app=desktop&localai=1${installQuerySuffix}"`,
+          `APP_URL="${appOrigin}/?app=desktop${installQuerySuffix}"`,
           'for br in google-chrome chromium chromium-browser microsoft-edge brave-browser; do',
           '  if command -v "$br" >/dev/null 2>&1; then',
           '    exec "$br" --app="$APP_URL" >/dev/null 2>&1 &',
@@ -19759,7 +20507,7 @@ function getDevicePlaylistsRoot(clientId, req) {
           'Version=1.0',
           'Type=Application',
           'Name=Papaléguas Super Navegador',
-          'Comment=Super Navegador com IA Local C11 Nativa (0% servidor) e Atualização Programada',
+          'Comment=Super Navegador rápido, sem anúncios, com músicas, BaixaTube e filmes',
           'Exec=$HOME/.local/bin/papaleguas-browser',
           'Icon=$HOME/.local/share/papaleguas-browser/icon.png',
           'Terminal=false',
@@ -19772,7 +20520,7 @@ function getDevicePlaylistsRoot(clientId, req) {
           'done',
           installId ? `echo "${installId}" > "$APP_DIR/install_id"` : ':',
           (installId && confirmToken) ? `curl -fsS -m 5 -X POST -H "Content-Type: application/json" -d '${linuxConfirmBody}' "${appOrigin}/api/papaleguas/app-install-confirm" >/dev/null 2>&1 || true` : ':',
-          'echo "✅ Papaléguas + IA Local C11 instalados! Atualizações programadas diariamente às 03:30."',
+          'echo "✅ Papaléguas Super Navegador instalado!"',
           '"$BIN_DIR/papaleguas-browser" &',
           ''
         ].join('\n');
@@ -19810,9 +20558,9 @@ function getDevicePlaylistsRoot(clientId, req) {
       <key>Label</key>
       <string>Papaléguas</string>
       <key>PayloadDescription</key>
-      <string>Instala o Super Navegador Papaléguas com IA Local Offline (WebGPU/WASM + .pplmem) em Tela Cheia no iOS</string>
+      <string>Instala o Super Navegador Papaléguas em Tela Cheia no iOS</string>
       <key>PayloadDisplayName</key>
-      <string>Papaléguas Super Navegador + IA Local</string>
+      <string>Papaléguas Super Navegador</string>
       <key>PayloadIdentifier</key>
       <string>app.papaleguas.webclip</string>
       <key>PayloadType</key>
@@ -19824,12 +20572,12 @@ function getDevicePlaylistsRoot(clientId, req) {
       <key>Precomposed</key>
       <true/>
       <key>URL</key>
-      <string>${escapeHtml(appOrigin)}/?app=ios&amp;localai=1${escapeHtml(installQuerySuffix)}</string>
+      <string>${escapeHtml(appOrigin)}/?app=ios${escapeHtml(installQuerySuffix)}</string>
       ${iconBase64 ? `<key>Icon</key>\n      <data>${iconBase64}</data>` : ''}
     </dict>
   </array>
   <key>PayloadDescription</key>
-  <string>Super Navegador Papaléguas com IA Local no Dispositivo (WebGPU/WASM + Base .pplmem + Atualização Programada)</string>
+  <string>Super Navegador Papaléguas — rápido, sem anúncios, com músicas, BaixaTube e filmes</string>
   <key>PayloadDisplayName</key>
   <string>Papaléguas Super Navegador (iOS)</string>
   <key>PayloadIdentifier</key>
@@ -19849,7 +20597,7 @@ function getDevicePlaylistsRoot(clientId, req) {
 
         res.writeHead(200, {
           'Content-Type': 'application/x-apple-aspen-config; charset=utf-8',
-          'Content-Disposition': 'attachment; filename="Papaleguas-iOS.mobileconfig"',
+          'Content-Disposition': 'inline; filename="Papaleguas-iOS.mobileconfig"',
           'Cache-Control': 'no-store',
           'X-Robots-Tag': 'noindex, nofollow'
         });
@@ -19907,28 +20655,12 @@ function getDevicePlaylistsRoot(clientId, req) {
         } catch (e) {}
       }
 
-      const androidHtml = `<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="refresh" content="0;url=${escapeHtml(appOrigin)}/?install=android${escapeHtml(installQuerySuffix)}">
-  <title>Instalador Papaléguas Android</title>
-</head>
-<body style="background:#090a10;color:#fff;font-family:sans-serif;text-align:center;padding:40px 20px;">
-  <img src="${escapeHtml(appOrigin)}/icon-192.png" width="88" height="88" style="border-radius:20px;box-shadow:0 8px 24px rgba(0,240,255,0.35);" alt="Papaléguas">
-  <h2 style="margin:18px 0 8px;">🤖 Papaléguas Super Navegador (Android)</h2>
-  <p style="color:#94a3b8;font-size:14px;max-width:360px;margin:0 auto 24px;">Toque no botão abaixo para abrir e instalar na tela inicial do seu Android com zero anúncios.</p>
-  <a href="${escapeHtml(appOrigin)}/?install=android${escapeHtml(installQuerySuffix)}" style="display:inline-block;background:linear-gradient(135deg,#10b981,#0284c7);color:#fff;text-decoration:none;font-weight:700;padding:14px 28px;border-radius:14px;font-size:15px;">🚀 Abrir e Instalar no Android</a>
-</body>
-</html>`;
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Content-Disposition': 'attachment; filename="Papaleguas-Android-App.html"',
+      res.writeHead(503, {
+        'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
         'X-Robots-Tag': 'noindex, nofollow'
       });
-      res.end(androidHtml);
+      res.end(JSON.stringify({ ok: false, error: 'APK Android indisponível no momento' }));
       return;
     }
 
@@ -19959,7 +20691,7 @@ function getDevicePlaylistsRoot(clientId, req) {
               versionName: (nameMatch && nameMatch[1]) || '1.0.0',
               size: apkStat.size,
               sha256,
-              changelog: 'IA Offline Nativa no Celular (ARM64 NEON + KV-Cache FP16): baixe o modelo Papaléguas IA sob demanda para rodar 100% no processador do celular mesmo sem internet, além de histórico de conversas e anexo de PDF/arquivos.'
+              changelog: 'APK leve (~861 KB): sem chat/IA embutida (chat disponível apenas no navegador web), carregamento mais rápido, mais privacidade e troca fluida de vídeos na Smart TV.'
             }
           };
         }
@@ -20702,10 +21434,38 @@ function getDevicePlaylistsRoot(clientId, req) {
       return;
     }
 
+    const isPopunderOrAdHost = (host) => {
+      const h = String(host || '').toLowerCase().replace(/\.$/, '');
+      if (!h) return false;
+      return /(?:^|\.)(?:adsco\.re|adscore\.com|popads\.net|popcash\.net|propellerads\.com|clickadu\.com|exoclick\.com|juicyads\.com|acscdn\.com|onclickalgo\.com|highperformanceformat\.com|profitablegatecpm\.com|effectivegatecpm\.com|adsterra\.com|monetag\.com|hilltopads\.com|adcash\.com|doublepimp\.com|realsrv\.com|magsrv\.com|tsyndicate\.com|alwingulla\.com|deloplen\.com)$/i.test(h);
+    };
+    const sendBlockedAdOrScriptPage = (reasonTitle, reasonDesc, blockedUrl = '') => {
+      if (res.headersSent || res.writableEnded) return;
+      const safeTitle = escapeHtml(reasonTitle || 'Redirecionamento de anúncio bloqueado');
+      const safeDesc = escapeHtml(reasonDesc || 'O Papaléguas bloqueou um script/popunder de anúncio que tentou assumir esta aba.');
+      const safeHost = (() => { try { return escapeHtml(new URL(blockedUrl).hostname); } catch { return ''; } })();
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Papaleguas-Blocked': 'proxy:ad-script-guard' });
+      res.end(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>${safeTitle}</title></head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0d14;color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:24px;box-sizing:border-box;"><div style="max-width:440px;width:100%;background:#111422;border:1px solid rgba(56,189,248,0.35);border-radius:16px;padding:24px;text-align:center;"><div style="font-size:34px;margin-bottom:10px;">🛡️</div><h2 style="margin:0 0 8px;font-size:18px;color:#38bdf8;">${safeTitle}</h2><p style="margin:0 0 14px;font-size:13.5px;line-height:1.5;color:#94a3b8;">${safeDesc}</p>${safeHost ? `<div style="font-size:12px;color:#64748b;margin-bottom:16px;word-break:break-all;">Origem bloqueada: ${safeHost}</div>` : ''}<button type="button" onclick="if(history.length>1){history.back();}else{try{window.parent.postMessage({type:'papaleguas-go-back'},'*');}catch(e){}}" style="background:#0284c7;color:#fff;border:0;border-radius:10px;padding:10px 20px;font-size:13.5px;font-weight:700;cursor:pointer;">← Voltar para os resultados</button></div></body></html>`);
+    };
+
+    const incomingInitialDest = String(req.headers['sec-fetch-dest'] || '').toLowerCase();
+    const incomingInitialAccept = String(req.headers.accept || '').toLowerCase();
+    const isInitialDocNav = !['script', 'style', 'image', 'font', 'empty', 'worker', 'audio', 'video', 'manifest'].includes(incomingInitialDest)
+      && (incomingInitialDest === 'document' || incomingInitialDest === 'iframe' || incomingInitialAccept.includes('text/html'));
+
     if (
+      isPopunderOrAdHost(parsedTarget.hostname) ||
       checkPplUrlFilter(parsedTarget.href) === 'blocked_tracker' ||
       (nativeCore && typeof nativeCore.isTrackerOrAd === 'function' && nativeCore.isTrackerOrAd(parsedTarget.href))
     ) {
+      if (isInitialDocNav) {
+        sendBlockedAdOrScriptPage(
+          'Anúncio / redirecionamento bloqueado',
+          'Esta URL pertence a uma rede de anúncios/popunder e foi bloqueada para não exibir código na sua tela.',
+          parsedTarget.href
+        );
+        return;
+      }
       res.writeHead(204, { 'Cache-Control': 'public, max-age=3600', 'X-Papaleguas-Blocked': 'url_filter.ppl:tracker' });
       res.end();
       return;
@@ -20964,9 +21724,23 @@ function getDevicePlaylistsRoot(clientId, req) {
         if (proxyRes.statusCode >= 300 && proxyRes.statusCode < 400 && proxyRes.headers.location) {
           proxyRes.resume();
           if (redirectCount < 8) {
-            let nextUrl = proxyRes.headers.location;
+            let nextUrlStr = proxyRes.headers.location;
             try {
-              nextUrl = new URL(nextUrl, targetUrlObj.href);
+              const nextUrl = new URL(nextUrlStr, targetUrlObj.href);
+              if (isPopunderOrAdHost(nextUrl.hostname)) {
+                const isDocNav = !isSubresourceReq && (incomingDest === 'document' || incomingDest === 'iframe' || String(req.headers.accept || '').toLowerCase().includes('text/html'));
+                if (isDocNav) {
+                  sendBlockedAdOrScriptPage(
+                    'Redirecionamento de anúncio bloqueado',
+                    'O site tentou redirecionar esta aba para uma rede de popunder/anúncio.',
+                    nextUrl.href
+                  );
+                } else if (!res.headersSent) {
+                  res.writeHead(204, { 'Cache-Control': 'public, max-age=3600', 'X-Papaleguas-Blocked': 'proxy:ad-redirect' });
+                  res.end();
+                }
+                return;
+              }
               const nextMethod = (proxyRes.statusCode === 303 || ((proxyRes.statusCode === 301 || proxyRes.statusCode === 302) && effectiveMethod === 'POST'))
                 ? 'GET'
                 : effectiveMethod;
@@ -21012,15 +21786,7 @@ function getDevicePlaylistsRoot(clientId, req) {
 
         const processAndSendHtml = (rawHtml) => {
           let html = rawHtml;
-          // Alimenta automaticamente o motor de busca nativo em Rust (BM25) com as páginas públicas abertas
-          if (proxyRes.statusCode === 200 && html && html.length > 200) {
-            try {
-              const extracted = nativeCore.extractPageMetadataAndLinks(targetUrlObj.href, html);
-              if (extracted && Array.isArray(extracted.links) && extracted.links.length) {
-                enqueueRustSpiderUrls(extracted.links.slice(0, 8));
-              }
-            } catch (e) {}
-          }
+          // Privacidade estrita: páginas abertas pelo usuário no proxy NÃO são indexadas no banco de busca.
 
           const keepDirectProxy = !isOnion && (isDirectProxyReq || Boolean(forceDirect));
           if (clientSession) {
@@ -21030,7 +21796,7 @@ function getDevicePlaylistsRoot(clientId, req) {
           html = rewriteMetaRefresh(html, clientId, targetUrlObj.href, proxyRes.headers['refresh'], keepDirectProxy);
 
           const initialClientCookies = cookieHeaderForProxy(clientId, targetUrlObj.hostname, '', targetUrlObj.pathname, { excludeHttpOnly: true });
-          const injectedScript = (botCommander ? botCommander.getAiDirectiveHtml() : '') + buildProxyLeakShield(clientId, targetUrlObj.href, targetUrlObj.origin, useTor ? torLocale : null, keepDirectProxy, initialClientCookies) + `
+          const injectedScript = buildProxyLeakShield(clientId, targetUrlObj.href, targetUrlObj.origin, useTor ? torLocale : null, keepDirectProxy, initialClientCookies) + `
               <script>
                 (function() {
                   var CLIENT_ID = ${JSON.stringify(String(clientId || 'client_default'))};
@@ -21091,9 +21857,21 @@ function getDevicePlaylistsRoot(clientId, req) {
                   }
 
                   function openInside(url) {
-                    var target = url == null ? '' : String(url);
+                    var target = url == null ? '' : String(url).trim();
                     if (!target || target === 'about:blank' || /^javascript:/i.test(target)) return null;
-                    postToApp({ type: 'open-new-tab', url: realTargetFromHref(target) });
+                    var resolved = realTargetFromHref(target);
+                    // Bloqueia popunders/scripts de anúncios e aberturas espontâneas sem interação do usuário
+                    if (/\\.(?:m?js)(?:[?#]|$)/i.test(resolved)) return null;
+                    try {
+                      var parsedHost = new URL(resolved, location.href).hostname.toLowerCase();
+                      if (/(?:^|\\.)(?:adsco\\.re|adscore\\.com|popads\\.net|popcash\\.net|propellerads\\.com|clickadu\\.com|exoclick\\.com|juicyads\\.com|acscdn\\.com|onclickalgo\\.com|highperformanceformat\\.com|profitablegatecpm\\.com|effectivegatecpm\\.com|adsterra\\.com|monetag\\.com|hilltopads\\.com|adcash\\.com|doublepimp\\.com|realsrv\\.com|magsrv\\.com|tsyndicate\\.com|doubleclick\\.net|googlesyndication\\.com)$/i.test(parsedHost)) {
+                        return null;
+                      }
+                    } catch (e) {}
+                    try {
+                      if (navigator.userActivation && !navigator.userActivation.isActive) return null;
+                    } catch (e) {}
+                    postToApp({ type: 'open-new-tab', url: resolved });
                     return null;
                   }
                   // Trava o open de verdade: a página não recupera o nativo pelo protótipo
@@ -21570,6 +22348,23 @@ function getDevicePlaylistsRoot(clientId, req) {
             }
           });
         } else {
+          // Guarda: se uma navegação principal de aba/iframe recebeu JavaScript bruto (ex.: AdscoreInit / ad-redirect),
+          // não despeja código-fonte JS na tela do usuário.
+          const isJsMime = /(?:text|application)\/(?:x-)?(?:java|ecma)script/i.test(contentType);
+          const isDocNavigation = !isSubresourceReq && (
+            incomingDest === 'document' ||
+            incomingDest === 'iframe' ||
+            String(req.headers.accept || '').toLowerCase().includes('text/html')
+          );
+          if (isDocNavigation && isJsMime) {
+            proxyRes.resume();
+            sendBlockedAdOrScriptPage(
+              'Script externo bloqueado nesta aba',
+              'O destino respondeu com código JavaScript bruto em vez de uma página da web (comum em redirecionamentos de anúncios/popunders).',
+              targetUrlObj.href
+            );
+            return;
+          }
           // Arquivos de mídia, imagens e scripts repassados como vieram (inclusive comprimidos)
           if (!res.headersSent) {
             res.writeHead(proxyRes.statusCode, responseHeaders);
@@ -21840,6 +22635,7 @@ function getDevicePlaylistsRoot(clientId, req) {
     const isDirectNoTor = getParam('direct', '') === '1' || getParam('notor', '') === '1';
     const useTor = !isDirectNoTor && (activeFilter === 'tor' || getParam('tor', '') === '1' || Boolean(clientSession && clientSession.torEnabled));
     res.setHeader('X-Papaleguas-Transport', useTor ? 'TOR+PPL-PQC-MLKEM768' : 'PPL-PQC-MLKEM768');
+    const exactSearch = getParam('exact', '') === '1';
     let results = [];
     let onionItems = [];
     let newsItems = [];
@@ -21849,6 +22645,8 @@ function getDevicePlaylistsRoot(clientId, req) {
     let didYouMeanData = null;
     let videosItems = [];
     let imagesItems = [];
+    let autoCorrectedFrom = '';
+    let effectiveSearchQuery = q;
     try {
       const rich = q ? await getRichSearchData(q, useTor, activeFilter) : null;
       if (rich) {
@@ -21861,6 +22659,31 @@ function getDevicePlaylistsRoot(clientId, req) {
         didYouMeanData = rich.didYouMean || null;
         videosItems = rich.videos || [];
         imagesItems = rich.images || [];
+      }
+      // Autocorreção inteligente: quando há erro ortográfico claro e poucos resultados, busca automaticamente pela forma corrigida
+      if (q && !exactSearch && activeFilter === 'all' && results.length <= 2 && !wikiData && !instantAnswerData) {
+        const autoSpell = correctQuerySpelling(q, [
+          ...(Array.isArray(relatedTerms) ? relatedTerms : []),
+          ...((results || []).map((r) => r && r.title).filter(Boolean)),
+          ...((results || []).slice(0, 6).map((r) => r && r.snippet).filter(Boolean))
+        ]);
+        const autoCandidate = (autoSpell && autoSpell.corrected) || didYouMeanData || '';
+        if (autoCandidate && autoCandidate.toLowerCase() !== q.toLowerCase()) {
+          const autoRich = await getRichSearchData(autoCandidate, useTor, activeFilter);
+          if (autoRich && ((autoRich.results && autoRich.results.length > results.length) || autoRich.wiki || autoRich.instantAnswer)) {
+            autoCorrectedFrom = q;
+            effectiveSearchQuery = autoCandidate;
+            results = autoRich.results || results;
+            onionItems = autoRich.onion || onionItems;
+            newsItems = autoRich.news || newsItems;
+            relatedTerms = autoRich.related || relatedTerms;
+            wikiData = autoRich.wiki || wikiData;
+            instantAnswerData = autoRich.instantAnswer || instantAnswerData;
+            videosItems = autoRich.videos || videosItems;
+            imagesItems = autoRich.images || imagesItems;
+            didYouMeanData = null;
+          }
+        }
       }
     } catch (err) {
       console.warn('[SEARCH PAGE] falhou:', err && err.message ? err.message : err);
@@ -21884,7 +22707,8 @@ function getDevicePlaylistsRoot(clientId, req) {
           onion: onionItems,
           wiki: wikiData
         };
-        initialAiSources = buildAiSources(aiPayload, 12);
+        const rawInitialAiSources = buildAiSources(aiPayload, 12);
+        initialAiSources = filterRelevantAiSources(q, rawInitialAiSources, aiPayload, { limit: 6 }).sources;
         const cacheKey = (useTor ? 'tor:' : 'web:') + q.toLowerCase();
         const cachedAi = searchAnswerCache.get(cacheKey);
         if (cachedAi && cachedAi.payload && cachedAi.payload.isRealAi && cachedAi.payload.answer && (Date.now() - cachedAi.t < 15 * 60 * 1000)) {
@@ -22229,17 +23053,36 @@ function getDevicePlaylistsRoot(clientId, req) {
       </section>
     ` : '';
 
-    const didYouMeanCandidate = didYouMeanData || (q
-      ? suggestQueryCorrection(q, [
+    const spellEval = (!autoCorrectedFrom && q)
+      ? correctQuerySpelling(q, [
           ...(Array.isArray(relatedTerms) ? relatedTerms : []),
+          ...(wikiData && wikiData.title ? [wikiData.title] : []),
           ...((results || []).map((r) => r && r.title).filter(Boolean)),
+          ...((results || []).slice(0, 8).map((r) => r && r.snippet).filter(Boolean))
         ])
-      : '');
-    const didYouMeanHtml = didYouMeanCandidate
-      ? `<div class="did-you-mean-banner" id="didYouMeanBanner" style="margin: 10px 0 14px; padding: 10px 14px; border-radius: 12px; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.28); font-size: 13.5px; color: #cbd5e1; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          <span>💡 Você quis dizer:</span> <a href="/search" onclick="event.preventDefault(); window.__pplPostSearch(${JSON.stringify(didYouMeanCandidate)}, ${JSON.stringify(activeFilter)});" style="color: #38bdf8; font-weight: 700; text-decoration: underline;">${escapeHtml(didYouMeanCandidate)}</a>?
+      : { corrected: '', changedWords: [] };
+    const didYouMeanCandidate = autoCorrectedFrom
+      ? ''
+      : (didYouMeanData || (spellEval && spellEval.corrected) || '');
+    const highlightCorrectedHtml = (text, changedList) => {
+      if (!changedList || !changedList.length) return escapeHtml(text);
+      const targets = new Set(changedList.map((c) => String(c.to || '').toLowerCase()).filter(Boolean));
+      return String(text || '').split(/(\s+)/).map((part) => {
+        const clean = part.replace(/^[^a-zA-ZÀ-ÖØ-öø-ÿ]+|[^a-zA-ZÀ-ÖØ-öø-ÿ]+$/g, '').toLowerCase();
+        if (clean && targets.has(clean)) return `<em style="font-style:italic;text-decoration:underline;color:#7dd3fc;">${escapeHtml(part)}</em>`;
+        return escapeHtml(part);
+      }).join('');
+    };
+    const didYouMeanHtml = autoCorrectedFrom
+      ? `<div class="did-you-mean-banner is-autocorrected" id="didYouMeanBanner" style="margin: 10px 0 14px; padding: 11px 15px; border-radius: 12px; background: rgba(14, 165, 233, 0.12); border: 1px solid rgba(56, 189, 248, 0.38); font-size: 13.5px; color: #e2e8f0; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span>✏️ Mostrando resultados para</span> <a href="/search" onclick="event.preventDefault(); window.__pplPostSearch(${JSON.stringify(effectiveSearchQuery)}, ${JSON.stringify(activeFilter)});" style="color: #38bdf8; font-weight: 700; text-decoration: underline;">${escapeHtml(effectiveSearchQuery)}</a>
+          <span style="color:#94a3b8;">· Pesquisar em vez disso por</span> <a href="/search" onclick="event.preventDefault(); window.__pplPostSearch(${JSON.stringify(autoCorrectedFrom)}, ${JSON.stringify(activeFilter)}, true);" style="color: #cbd5e1; font-weight: 600; text-decoration: underline;">${escapeHtml(autoCorrectedFrom)}</a>
         </div>`
-      : '';
+      : (didYouMeanCandidate
+        ? `<div class="did-you-mean-banner" id="didYouMeanBanner" style="margin: 10px 0 14px; padding: 10px 14px; border-radius: 12px; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.28); font-size: 13.5px; color: #cbd5e1; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span>✏️ Você quis dizer:</span> <a href="/search" onclick="event.preventDefault(); window.__pplPostSearch(${JSON.stringify(didYouMeanCandidate)}, ${JSON.stringify(activeFilter)});" style="color: #38bdf8; font-weight: 700; text-decoration: underline;">${highlightCorrectedHtml(didYouMeanCandidate, spellEval && spellEval.changedWords)}</a>?
+          </div>`
+        : '');
 
     const rustMetrics = nativeCore.getEngineMetrics();
     const rustIndexedDocs = rustMetrics.indexedDocumentsCount || rustMetrics.indexed_documents_count || 0;
@@ -22422,7 +23265,6 @@ function getDevicePlaylistsRoot(clientId, req) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="${safeQ ? 'Resultados de busca por ' + safeQ + ' no Motor de Busca Próprio Papaléguas (PPL) com vídeos, imagens e web.' : 'Motor de Busca Próprio Papaléguas (PPL) com índice BM25, vídeos, imagens e privacidade total.'}">
   <title>${safeQ ? safeQ + ' - Papaléguas Search (Motor PPL)' : 'Papaléguas Search • Motor de Busca Próprio PPL'}</title>
-  ${botCommander ? botCommander.getAiDirectiveHtml() : ''}
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap">
@@ -24496,7 +25338,7 @@ function getDevicePlaylistsRoot(clientId, req) {
     <form class="ddg-form" action="/search" method="POST" autocomplete="off">
       <input type="hidden" name="clientId" value="${clientId}">
       <input type="hidden" name="filter" id="searchFilterInput" value="${escapeHtml(activeFilter)}">
-      <input type="text" name="q" id="searchInput" class="ddg-input" value="${safeQ}" placeholder="Pesquise no Motor de Busca Próprio Papaléguas (PPL)..." autofocus autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-autocomplete="none" data-form-type="other" data-lpignore="true" data-1p-ignore="true" />
+      <input type="text" name="q" id="searchInput" class="ddg-input" value="${safeQ}" placeholder="Pesquise no Motor de Busca Próprio Papaléguas (PPL)..." autofocus autocomplete="off" autocorrect="on" autocapitalize="off" spellcheck="true" lang="pt-BR" aria-autocomplete="none" data-form-type="other" data-lpignore="true" data-1p-ignore="true" />
       <button type="button" class="ppl-voice-mic-btn" id="ddgVoiceMicBtn" title="Pesquisar por voz">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
       </button>
@@ -24523,12 +25365,12 @@ function getDevicePlaylistsRoot(clientId, req) {
     <section class="ai-card" id="aiCard" style="${activeFilter === 'all' ? '' : 'display:none;'}">
       <div class="ai-head">
         <span class="ai-badge"><span class="ai-spark">✦</span> Papaléguas PPL-AI</span>
-        <span class="ai-state" id="aiState">${initialAiEngine ? escapeHtml(initialAiEngine) + (initialAiSources.length ? ' · ' + initialAiSources.length + (initialAiSources.length === 1 ? ' fonte' : ' fontes') : '') : (initialAiSources.length ? (initialAiSources.length === 1 ? 'resumo de 1 fonte' : 'resumo de ' + initialAiSources.length + ' fontes') : 'Lendo os resultados…')}</span>
+        <span class="ai-state" id="aiState">${initialAiNeedsUpgrade ? '⚡ Papaléguas PPL-AI + .pplmem analisando fontes…' : (initialAiEngine ? escapeHtml(initialAiEngine) + (initialAiSources.length ? ' · ' + initialAiSources.length + (initialAiSources.length === 1 ? ' fonte' : ' fontes') : '') : (initialAiSources.length ? (initialAiSources.length === 1 ? 'resumo de 1 fonte' : 'resumo de ' + initialAiSources.length + ' fontes') : 'Lendo os resultados…'))}</span>
       </div>
-      <div class="ai-answer" id="aiAnswer">${formatAiAnswerToHtml(initialAiAnswer, initialAiSources)}</div>
-      <div class="ai-sources" id="aiSources">${formatAiSourcesToHtml(initialAiSources, clientId)}</div>
+      <div class="ai-answer" id="aiAnswer">${initialAiNeedsUpgrade ? '<p class="ai-loading" style="opacity:0.72;font-size:13.5px;margin:0;">Analisando e filtrando as melhores fontes para gerar uma única resposta…</p>' : formatAiAnswerToHtml(initialAiAnswer, initialAiSources)}</div>
+      <div class="ai-sources" id="aiSources">${initialAiNeedsUpgrade ? '' : formatAiSourcesToHtml(initialAiSources, clientId)}</div>
       <div class="ai-thread" id="aiThread"></div>
-      <form class="ai-ask" id="aiAsk" ${initialAiAnswer ? '' : 'hidden'} autocomplete="off">
+      <form class="ai-ask" id="aiAsk" ${initialAiAnswer && !initialAiNeedsUpgrade ? '' : 'hidden'} autocomplete="off">
         <input class="ai-ask-input" id="aiAskInput" placeholder="Pergunte mais e a IA pesquisa de novo…" autocomplete="off" spellcheck="false">
         <button type="button" class="ppl-voice-mic-btn" id="aiAskVoiceMicBtn" title="Perguntar por voz">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
@@ -24808,7 +25650,7 @@ function getDevicePlaylistsRoot(clientId, req) {
         window.history.replaceState(null, '', '/search');
       }
     } catch (e) {}
-    window.__pplPostSearch = function(queryText, filterMode) {
+    window.__pplPostSearch = function(queryText, filterMode, exactFlag) {
       const f = document.createElement('form');
       f.method = 'POST';
       f.action = '/search';
@@ -24817,6 +25659,7 @@ function getDevicePlaylistsRoot(clientId, req) {
       add('q', queryText || '');
       add('filter', filterMode || 'all');
       add('clientId', suggestClientId || 'client_default');
+      if (exactFlag) add('exact', '1');
       document.body.appendChild(f);
       f.submit();
     };
@@ -25866,12 +26709,17 @@ function getDevicePlaylistsRoot(clientId, req) {
 
       let targetUrl = String(url).trim();
 
-      // Desembrulha se já for rota /proxy?url=
+      // Desembrulha se já for rota /proxy?url= ou /proxy?ppl=
       let realTarget = targetUrl;
-      if (targetUrl.includes('/proxy?url=')) {
+      if (targetUrl.includes('/proxy?')) {
         try {
           const u = new URL(targetUrl, window.location.origin);
-          realTarget = u.searchParams.get('url') || targetUrl;
+          if (u.searchParams.get('url')) {
+            realTarget = u.searchParams.get('url');
+          } else if (u.searchParams.get('ppl') && typeof window.__pplDecryptPayload === 'function') {
+            const dec = window.__pplDecryptPayload(u.searchParams.get('ppl'));
+            if (dec && dec.url) realTarget = String(dec.url);
+          }
         } catch (e) {}
       }
 
@@ -26038,10 +26886,15 @@ function getDevicePlaylistsRoot(clientId, req) {
     function openInNewTab(url, rowEl) {
       if (!url) return;
       let targetUrl = String(url).trim();
-      if (targetUrl.includes('/proxy?url=')) {
+      if (targetUrl.includes('/proxy?')) {
         try {
           const u = new URL(targetUrl, window.location.origin);
-          targetUrl = u.searchParams.get('url') || targetUrl;
+          if (u.searchParams.get('url')) {
+            targetUrl = u.searchParams.get('url');
+          } else if (u.searchParams.get('ppl') && typeof window.__pplDecryptPayload === 'function') {
+            const dec = window.__pplDecryptPayload(u.searchParams.get('ppl'));
+            if (dec && dec.url) targetUrl = String(dec.url);
+          }
         } catch (e) {}
       }
       if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://') && !targetUrl.startsWith('/')) {
@@ -26328,7 +27181,7 @@ function getDevicePlaylistsRoot(clientId, req) {
     }
 
     if (aiCard && currentQuery) {
-      if (initialAiData && initialAiData.answer) {
+      if (initialAiData && initialAiData.answer && !initialAiData.needsAiUpgrade) {
         aiState.textContent = aiSourcesLabel((initialAiData.sources || []).length, initialAiData.aiEngine || '');
         if (!aiAnswerEl.querySelector('p, ul')) {
           aiRenderAnswer(aiAnswerEl, initialAiData.answer, initialAiData.sources || []);
@@ -26340,81 +27193,91 @@ function getDevicePlaylistsRoot(clientId, req) {
         aiHistory.push({ role: 'user', content: currentQuery });
         aiHistory.push({ role: 'assistant', content: initialAiData.answer });
         if (aiAsk) aiAsk.hidden = false;
-
-        // Upgrade em tempo real via Streaming SSE com a Papaléguas PPL-AI + memória .pplmem!
-        if (initialAiData.needsAiUpgrade) {
-          aiState.textContent = '⚡ Papaléguas PPL-AI + .pplmem analisando…';
-          (async function streamSearchAiUpgrade() {
-            let liveBuf = '';
-            let gotFinal = false;
-            try {
-              const streamRes = await fetch('/api/search-answer/stream?q=' + encodeURIComponent(currentQuery) + '&clientId=' + encodeURIComponent(suggestClientId));
-              if (streamRes.ok && streamRes.body && typeof streamRes.body.getReader === 'function') {
-                const reader = streamRes.body.getReader();
-                const decoder = new TextDecoder('utf-8');
-                let sseBuf = '';
-                let liveP = null;
-                const handleSse = function (part) {
-                  const lines = String(part || '').split(/\\r?\\n/);
-                  let evName = 'message';
-                  let dStr = '';
-                  for (let i = 0; i < lines.length; i++) {
-                    if (lines[i].startsWith('event:')) evName = lines[i].slice(6).trim();
-                    else if (lines[i].startsWith('data:')) dStr += lines[i].slice(5).trim();
+      } else if (initialAiData && initialAiData.needsAiUpgrade) {
+        // Evita exibir rascunho provisório para depois apagar e sobrescrever com a resposta real da IA.
+        aiState.textContent = '⚡ Papaléguas PPL-AI + .pplmem analisando fontes…';
+        if (!aiAnswerEl.querySelector('p, ul')) {
+          aiAnswerEl.innerHTML = '<p class="ai-loading" style="opacity:0.72;font-size:13.5px;margin:0;">Analisando e filtrando as melhores fontes para gerar uma única resposta…</p>';
+        }
+        (async function streamSearchAiSinglePass() {
+          let liveBuf = '';
+          let gotFinal = false;
+          const renderFallbackOnce = function (ansText, srcList, engineLabel) {
+            const safeSrc = Array.isArray(srcList) ? srcList : [];
+            if (ansText) {
+              aiRenderAnswer(aiAnswerEl, ansText, safeSrc);
+              aiRenderSources(aiSourcesEl, safeSrc);
+              aiHistory.push({ role: 'user', content: currentQuery });
+              aiHistory.push({ role: 'assistant', content: ansText });
+              aiState.textContent = aiSourcesLabel(safeSrc.length, engineLabel || 'Resumo das fontes');
+            } else {
+              aiState.textContent = '';
+              aiAnswerEl.innerHTML = '<p style="opacity:0.72;font-size:13.5px;margin:0;">Não foi possível gerar resumo prévio para esta busca. Faça sua pergunta no campo abaixo:</p>';
+              aiSourcesEl.innerHTML = '';
+            }
+            if (aiAsk) aiAsk.hidden = false;
+          };
+          try {
+            const streamRes = await fetch('/api/search-answer/stream?q=' + encodeURIComponent(currentQuery) + '&clientId=' + encodeURIComponent(suggestClientId));
+            if (streamRes.ok && streamRes.body && typeof streamRes.body.getReader === 'function') {
+              const reader = streamRes.body.getReader();
+              const decoder = new TextDecoder('utf-8');
+              let sseBuf = '';
+              let liveP = null;
+              const handleSse = function (part) {
+                const lines = String(part || '').split(/\\r?\\n/);
+                let evName = 'message';
+                let dStr = '';
+                for (let i = 0; i < lines.length; i++) {
+                  if (lines[i].startsWith('event:')) evName = lines[i].slice(6).trim();
+                  else if (lines[i].startsWith('data:')) dStr += lines[i].slice(5).trim();
+                }
+                if (!dStr) return;
+                let payload = null;
+                try { payload = JSON.parse(dStr); } catch (e) { return; }
+                if (evName === 'status' && payload && payload.text && !liveBuf) {
+                  aiState.textContent = payload.text;
+                } else if (evName === 'token' && payload && typeof payload.token === 'string') {
+                  liveBuf += payload.token;
+                  if (!liveP) {
+                    aiAnswerEl.innerHTML = '';
+                    liveP = document.createElement('p');
+                    aiAnswerEl.appendChild(liveP);
+                    aiState.textContent = '⚡ Papaléguas PPL-AI escrevendo…';
                   }
-                  if (!dStr) return;
-                  let payload = null;
-                  try { payload = JSON.parse(dStr); } catch (e) { return; }
-                  if (evName === 'status' && payload && payload.text && !liveBuf) {
-                    aiState.textContent = payload.text;
-                  } else if (evName === 'token' && payload && typeof payload.token === 'string') {
-                    liveBuf += payload.token;
-                    if (!liveP) {
-                      aiAnswerEl.innerHTML = '';
-                      liveP = document.createElement('p');
-                      aiAnswerEl.appendChild(liveP);
-                      aiState.textContent = '⚡ Papaléguas PPL-AI escrevendo…';
-                    }
-                    liveP.textContent = liveBuf;
-                  } else if (evName === 'done' && payload) {
-                    gotFinal = true;
-                    const sources = payload.sources || initialAiData.sources || [];
-                    if (payload.answer && (payload.isRealAi || liveBuf)) {
-                      aiRenderAnswer(aiAnswerEl, payload.answer, sources);
-                      aiRenderSources(aiSourcesEl, sources);
-                      aiHistory[aiHistory.length - 1] = { role: 'assistant', content: payload.answer };
-                      aiState.textContent = aiSourcesLabel(sources.length, payload.aiEngine || 'Papaléguas PPL-AI');
-                    } else {
-                      aiState.textContent = aiSourcesLabel(sources.length, payload.aiEngine || 'Resumo das fontes');
-                    }
-                  }
-                };
-                while (true) {
-                  const chunk = await reader.read();
-                  if (chunk.done) {
-                    sseBuf += decoder.decode();
-                    if (sseBuf.trim()) handleSse(sseBuf);
-                    break;
-                  }
-                  sseBuf += decoder.decode(chunk.value, { stream: true });
-                  const parts = sseBuf.split(/\\r?\\n\\r?\\n/);
-                  sseBuf = parts.pop() || '';
-                  for (let i = 0; i < parts.length; i++) {
-                    if (parts[i].trim()) handleSse(parts[i]);
-                  }
+                  liveP.textContent = liveBuf;
+                } else if (evName === 'done' && payload) {
+                  gotFinal = true;
+                  const sources = (payload.sources && payload.sources.length) ? payload.sources : (initialAiData.sources || []);
+                  const finalAns = (payload.answer && (payload.isRealAi || liveBuf)) ? payload.answer : (payload.answer || liveBuf || initialAiData.answer || '');
+                  const finalEngine = (payload.isRealAi || liveBuf) ? (payload.aiEngine || 'Papaléguas PPL-AI') : (payload.aiEngine || 'Resumo das fontes');
+                  renderFallbackOnce(finalAns, sources, finalEngine);
+                }
+              };
+              while (true) {
+                const chunk = await reader.read();
+                if (chunk.done) {
+                  sseBuf += decoder.decode();
+                  if (sseBuf.trim()) handleSse(sseBuf);
+                  break;
+                }
+                sseBuf += decoder.decode(chunk.value, { stream: true });
+                const parts = sseBuf.split(/\\r?\\n\\r?\\n/);
+                sseBuf = parts.pop() || '';
+                for (let i = 0; i < parts.length; i++) {
+                  if (parts[i].trim()) handleSse(parts[i]);
                 }
               }
-            } catch (e) {}
-            if (!gotFinal) {
-              if (liveBuf) {
-                aiRenderAnswer(aiAnswerEl, liveBuf, initialAiData.sources || []);
-                aiState.textContent = aiSourcesLabel((initialAiData.sources || []).length, 'Papaléguas PPL-AI');
-              } else {
-                aiState.textContent = aiSourcesLabel((initialAiData.sources || []).length, 'Resumo das fontes');
-              }
             }
-          })();
-        }
+          } catch (e) {}
+          if (!gotFinal) {
+            if (liveBuf) {
+              renderFallbackOnce(liveBuf, initialAiData.sources || [], 'Papaléguas PPL-AI');
+            } else {
+              renderFallbackOnce(initialAiData.answer || '', initialAiData.sources || [], 'Resumo das fontes');
+            }
+          }
+        })();
       } else {
         aiState.textContent = '⚡ Papaléguas PPL-AI + .pplmem analisando…';
         fetch('/api/search-answer?q=' + encodeURIComponent(currentQuery) + '&clientId=' + encodeURIComponent(suggestClientId))
@@ -27741,6 +28604,7 @@ function getDevicePlaylistsRoot(clientId, req) {
     if (videoId && /^[a-zA-Z0-9_-]{6,15}$/.test(videoId)) {
       const cleanVid = escapeHtml(videoId);
       const titleParam = reqUrl.searchParams.get('t') || reqUrl.searchParams.get('title');
+      const qParam = reqUrl.searchParams.get('q') || '';
 
       if (!isSocialCrawler) {
         // Usuário normal (app, navegador, celular): serve newtab.html instantaneamente (0ms) sem travar no oEmbed
@@ -27753,6 +28617,7 @@ function getDevicePlaylistsRoot(clientId, req) {
           }
           const srvParams = { v: videoId };
           if (titleParam) srvParams.t = titleParam;
+          if (qParam) srvParams.q = qParam;
           const modifiedHtml = injectSeoIntoHtml(html, seoData).replace(
             '</head>',
             `<script>window.__plServerPplParams=${JSON.stringify(srvParams)};</script></head>`
@@ -27789,6 +28654,7 @@ function getDevicePlaylistsRoot(clientId, req) {
           }
           const srvParams = { v: videoId };
           if (titleParam) srvParams.t = titleParam;
+          if (qParam) srvParams.q = qParam;
           const modifiedHtml = injectSeoIntoHtml(html, seoData).replace(
             '</head>',
             `<script>window.__plServerPplParams=${JSON.stringify(srvParams)};</script></head>`
@@ -27817,6 +28683,7 @@ function getDevicePlaylistsRoot(clientId, req) {
           }
           const srvParams = { v: videoId };
           if (titleParam) srvParams.t = titleParam;
+          if (qParam) srvParams.q = qParam;
           const modifiedHtml = injectSeoIntoHtml(html, seoData).replace(
             '</head>',
             `<script>window.__plServerPplParams=${JSON.stringify(srvParams)};</script></head>`
@@ -28212,6 +29079,13 @@ function getDevicePlaylistsRoot(clientId, req) {
     const searchQuery = (q || '').trim();
     const useTor = false;
     const isRefresh = !!reqUrl.searchParams.get('r');
+    const isJsonFormat = reqUrl.searchParams.get('format') === 'json';
+    const excludeIdsSet = new Set(
+      String(reqUrl.searchParams.get('exclude') || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
     if (!global.__plMovieCategoryCache) {
       global.__plMovieCategoryCache = new Map();
     }
@@ -28273,7 +29147,7 @@ function getDevicePlaylistsRoot(clientId, req) {
     } else {
       const searchPromise = triggerMovieCategoryRefresh();
       // Espera maior para outros países (onde não há fallback em português) para carregar os filmes reais do país
-      const waitMs = searchQuery ? 2600 : (isPt ? 1200 : 2500);
+      const waitMs = searchQuery ? 2800 : (isRefresh ? 2800 : (isPt ? 1400 : 2500));
       const timeoutPromise = new Promise(resolve => setTimeout(() => resolve([]), waitMs));
       try {
         movieResults = await Promise.race([searchPromise, timeoutPromise]);
@@ -28290,7 +29164,7 @@ function getDevicePlaylistsRoot(clientId, req) {
 
     // Ranqueamento nativo PPL para /filmes (mantendo leve rotação quando sem busca explícita)
     const movieRankMod = pplRuntime ? pplRuntime.loadNativeModule('search_rank') : null;
-    if (movieRankMod && typeof movieRankMod.score_filme_candidate === 'function' && movieResults.length > 1) {
+    if (!isRefresh && movieRankMod && typeof movieRankMod.score_filme_candidate === 'function' && movieResults.length > 1) {
       movieResults = movieResults.map((m) => {
         const durMins = parseMovieDurationMins(m && m.duration);
         const ageDays = parseYoutubePublishedAgeDays(m && m.publishedAt);
@@ -28321,6 +29195,15 @@ function getDevicePlaylistsRoot(clientId, req) {
         }
       }
     }
+    if (excludeIdsSet.size > 0 && movieResults.length > 1) {
+      const unseen = movieResults.filter((m) => m && m.id && !excludeIdsSet.has(m.id));
+      const seen = movieResults.filter((m) => m && m.id && excludeIdsSet.has(m.id));
+      if (isRefresh) {
+        shuffleArr(unseen);
+        shuffleArr(seen);
+      }
+      movieResults = unseen.concat(seen);
+    }
 
     // Se o usuário não abriu um vídeo específico via parâmetro ?v=, seleciona dinamicamente
     // o primeiro filme (que varia a cada requisição) para ser o destaque no player
@@ -28341,25 +29224,32 @@ function getDevicePlaylistsRoot(clientId, req) {
     }
     const activeMovie = activeMovieFromGrid || movieResults[0] || CURATED_OFFICIAL_MOVIES[0];
     if (!activeMovieTitle) activeMovieTitle = activeMovie ? activeMovie.title : ui.brandTitle;
+    if (isJsonFormat) {
+      sendCompressed(req, res, 200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store, no-cache, must-revalidate'
+      }, JSON.stringify({
+        ok: true,
+        cat: catId,
+        country: countryCode,
+        selectedVid,
+        activeTitle: activeMovie ? activeMovie.title : '',
+        items: movieResults.slice(0, 40)
+      }));
+      return;
+    }
     const safeActiveTitle = (activeMovieTitle || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const filmesTrends = await ensureGoogleTrendsWarm('BR', filmesIsSearchBot ? 1800 : 250);
-    const filmesTop2 = formatTopTrendSnippet(filmesTrends, 2, 42);
-    const filmesTop4 = formatTopTrendSnippet(filmesTrends, 4, 90);
-    const filmesTrendKw = filmesTrends.slice(0, 12).map(t => t && t.title).filter(Boolean).join(', ');
-    const baseFilmesCanonical = isAssistirFilmesLanding
-      ? 'https://papaleguas.app/assistir-filmes-online'
-      : 'https://papaleguas.app/filmes';
+    const baseFilmesCanonical = 'https://papaleguas.app/filmes';
     const rawFilmesTitle = explicitSharedVid
-      ? `🍿 ${activeMovieTitle} — Assistir Filme Online Grátis | Cinema Papaléguas`
+      ? `${activeMovieTitle} — Assistir Filme Online Grátis | Papaléguas`
       : (isPt
-        ? (isAssistirFilmesLanding
-          ? `Assistir Filmes Online Grátis Completos Dublados HD Sem Propaganda${filmesTop2 ? ` | Em Alta: ${filmesTop2}` : ''} | Papaléguas`
-          : `Assistir Filmes Online Grátis Sem Propaganda — Cinema Papaléguas${filmesTop2 ? ` | Em Alta: ${filmesTop2}` : ''}`)
+        ? 'Filmes Online Grátis Dublados HD Sem Propaganda | Papaléguas'
         : ui.pageTitle);
     const rawFilmesDesc = explicitSharedVid
       ? `Assista "${activeMovieTitle}" completo, dublado, grátis e sem propaganda no Cinema Papaléguas.`
-      : `Assistir filmes online grátis completos dublados em HD sem propaganda, sem cadastro e com transmissão para Smart TV no Cinema Papaléguas.${filmesTop4 ? ` Em alta hoje no Google Trends Brasil: ${filmesTop4}.` : ''}`;
-    const rawFilmesKeywords = `assistir filmes online, filmes online gratis, filmes completos dublados, filmes online sem propaganda, cinema papaleguas, ${filmesTrendKw ? `${filmesTrendKw}, ` : ''}${CORE_SEO_KEYWORDS}`;
+      : 'Assista filmes online grátis completos e dublados em HD sem propaganda, sem cadastro e com transmissão direta para Smart TV no Cinema Papaléguas.';
+    const rawFilmesKeywords = `assistir filmes online, filmes online gratis, filmes completos dublados, filmes online sem propaganda, cinema papaleguas, ${CORE_SEO_KEYWORDS}`;
     const rawFilmesUrl = explicitSharedVid
       ? `https://papaleguas.app/filmes?v=${encodeURIComponent(selectedVid)}`
       : baseFilmesCanonical;
@@ -29169,15 +30059,91 @@ ${filmesSchemaJson}
     .back-top-btn { user-select: none; -webkit-user-select: none; touch-action: none; }
     .back-top-btn.is-dragging { cursor: grabbing; opacity: 0.85; box-shadow: 0 14px 36px rgba(0,0,0,0.55), 0 0 0 3px rgba(245,158,11,0.35); }
     html.video-true-fs .back-top-btn { display: none !important; }
+    /* Tema Bege Escuro Global (sincronizado pelo ícone do menu superior) */
+    html.light-mode,
+    body.light-mode {
+      background: #d8cdb8 !important;
+      color: #1f1a14 !important;
+    }
+    body.light-mode .cinema-topbar {
+      background: rgba(203, 191, 168, 0.96) !important;
+      border-bottom-color: rgba(45, 34, 20, 0.2) !important;
+    }
+    body.light-mode .cinema-brand { color: #1f1a14 !important; }
+    body.light-mode .cinema-title {
+      background: none !important;
+      -webkit-text-fill-color: #1f1a14 !important;
+      color: #1f1a14 !important;
+    }
+    body.light-mode .cinema-form {
+      background: #e8dfd0 !important;
+      border-color: rgba(45, 34, 20, 0.22) !important;
+    }
+    body.light-mode .cinema-form input,
+    body.light-mode .cinema-form button,
+    body.light-mode h1, body.light-mode h2, body.light-mode h3, body.light-mode p {
+      color: #1f1a14 !important;
+    }
+    body.light-mode .movie-card,
+    body.light-mode .cinema-card,
+    body.light-mode .cinema-chip,
+    body.light-mode .cat-chip {
+      background: #c5b79d !important;
+      border-color: rgba(45, 34, 20, 0.2) !important;
+      color: #1f1a14 !important;
+    }
+    body.light-mode .movie-meta,
+    body.light-mode .cinema-sub,
+    body.light-mode .cinema-muted {
+      color: #3d3326 !important;
+    }
+    body.light-mode .back-top-btn {
+      background: rgba(203, 191, 168, 0.96) !important;
+      color: #1f1a14 !important;
+    }
+    .pl-standalone-home-btn {
+      display: none;
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      left: max(10px, env(safe-area-inset-left));
+      z-index: 2147483647;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      min-height: 30px;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: 999px;
+      background: rgba(10, 15, 28, 0.82);
+      color: #f8fafc;
+      font-size: 11.5px;
+      font-weight: 700;
+      line-height: 1;
+      text-decoration: none;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+    }
+    .pl-standalone-home-btn:hover {
+      background: rgba(14, 116, 144, 0.92);
+      border-color: #38bdf8;
+    }
+    html.pl-standalone-page .pl-standalone-home-btn {
+      display: inline-flex;
+    }
   </style>
+  <script>try{document.documentElement.classList.add(window.self!==window.top?'pl-in-shell':'pl-standalone-page');}catch(e){}</script>
 </head>
 <body>
+  <a href="/" id="pl-standalone-home-btn" class="pl-standalone-home-btn" title="Voltar para a Home" aria-label="Home">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>
+    <span>Home</span>
+  </a>
   <header class="cinema-topbar">
     <a href="/filmes${rawCountryParam ? '?country=' + encodeURIComponent(countryCode) : ''}" class="cinema-brand">
       <div class="cinema-logo-box">
         <img src="/icon-192.png?v=4" alt="Papaléguas" style="width:32px;height:32px;border-radius:50%;object-fit:cover;box-shadow:0 0 10px rgba(245,158,11,0.5);" />
       </div>
-      <div class="cinema-title">${ui.brandTitle}</div>
+      <h1 class="cinema-title" style="margin:0;">${ui.brandTitle}</h1>
     </a>
     <div class="cinema-badges">
       <select id="cinema-country-badge" title="País / Idioma dos Filmes" style="background:rgba(255,255,255,0.07);border:1px solid rgba(255,255,255,0.16);color:#f8fafc;border-radius:14px;padding:4px 8px;font-size:11.5px;font-weight:700;cursor:pointer;outline:none;">
@@ -30873,6 +31839,126 @@ ${filmesSchemaJson}
         });
       }
 
+      // Sorteio instantâneo de novos filmes via AJAX (com exclusão dos já exibidos e fallback seguro)
+      (function setupCinemaShuffleButtons() {
+        const refreshBtns = [
+          document.getElementById('cinema-refresh-btn'),
+          document.getElementById('cinema-refresh-short-btn')
+        ].filter(Boolean);
+        if (refreshBtns.length === 0) return;
+        const originalTexts = refreshBtns.map((b) => b.textContent);
+        const uiCountWord = ${JSON.stringify(ui.countWord)};
+        let isShufflingMovies = false;
+
+        const escapeAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const escapeText = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+        async function runCinemaShuffle(ev) {
+          if (ev) ev.preventDefault();
+          if (isShufflingMovies) return;
+          isShufflingMovies = true;
+          refreshBtns.forEach((b) => {
+            b.textContent = '🎲 Sorteando...';
+            b.style.opacity = '0.75';
+            b.style.pointerEvents = 'none';
+          });
+          const cParam = urlHasExplicitCountry ? ('&country=' + encodeURIComponent(cinemaDetectedCountry)) : '';
+          const excludeParam = Array.from(seenMovieIds).slice(0, 30).join(',');
+          const fallbackUrl = '/filmes?cat=' + encodeURIComponent(currentCat) + cParam + '&r=' + Date.now();
+          const shuffleUrl = fallbackUrl + (excludeParam ? ('&exclude=' + encodeURIComponent(excludeParam)) : '') + '&format=json';
+          try {
+            const resp = await fetch(shuffleUrl, { cache: 'no-store' });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            if (!data || !data.ok || !Array.isArray(data.items) || data.items.length === 0) {
+              throw new Error('empty_shuffle');
+            }
+            if (grid) {
+              grid.innerHTML = '';
+              seenMovieIds.clear();
+              curPage = 1;
+              hasMore = true;
+              data.items.forEach((m) => {
+                if (!m || !m.id || seenMovieIds.has(m.id)) return;
+                seenMovieIds.add(m.id);
+                const safeId = escapeAttr(m.id);
+                const safeTitleAttr = escapeAttr(m.title || '');
+                const safeTitleTxt = escapeText(m.title || '');
+                const safeChan = escapeText(m.channel || uiDefaultChannel);
+                const safeThumb = escapeAttr(m.thumbnail || ('https://i.ytimg.com/vi/' + encodeURIComponent(m.id) + '/hqdefault.jpg'));
+                const durHtml = m.duration ? ('<span class="movie-dur">' + escapeText(m.duration) + '</span>') : '';
+                const card = document.createElement('article');
+                card.className = 'movie-card';
+                card.setAttribute('data-id', m.id);
+                card.setAttribute('data-title', m.title || '');
+                card.innerHTML =
+                  '<div class="movie-thumb-wrap">' +
+                    '<img src="' + safeThumb + '" alt="' + safeTitleAttr + '" loading="lazy">' +
+                    durHtml +
+                  '</div>' +
+                  '<div class="movie-details">' +
+                    '<h2 class="movie-title">' + safeTitleTxt + '</h2>' +
+                    '<div class="movie-channel">' + safeChan + '</div>' +
+                    '<div class="movie-card-actions">' +
+                      '<button type="button" onclick="event.stopPropagation(); openCinemaResolutionModal(\\'' + safeId + '\\', this)">🎬 MP4</button>' +
+                      '<button type="button" class="movie-act-mp3" onclick="event.stopPropagation(); downloadActiveCinemaVideo(\\'mp3\\', \\'' + safeId + '\\', this)">🎵 MP3</button>' +
+                      '<button type="button" class="movie-act-save" onclick="event.stopPropagation(); toggleCinemaWatchlistFromCard(\\'' + safeId + '\\', this)">⭐ Lista</button>' +
+                      '<button type="button" class="movie-act-share" onclick="event.stopPropagation(); shareCinemaFromCard(\\'' + safeId + '\\', this)">📲 Enviar</button>' +
+                      '<button type="button" class="movie-act-cast" onclick="event.stopPropagation(); openCinemaCastForMovie(\\'' + safeId + '\\', this)">' + escapeText(uiCastBtn) + '</button>' +
+                    '</div>' +
+                  '</div>';
+                attachMovieClickListener(card);
+                grid.appendChild(card);
+              });
+            }
+            const counterEl = document.querySelector('.section-counter');
+            if (counterEl) {
+              const totalCount = grid ? grid.querySelectorAll('.movie-card').length : data.items.length;
+              counterEl.setAttribute('data-count', String(totalCount));
+              counterEl.textContent = totalCount + ' ' + uiCountWord;
+            }
+            const newVid = data.selectedVid || (data.items[0] && data.items[0].id) || '';
+            const newTitle = data.activeTitle || (data.items[0] && data.items[0].title) || '';
+            if (newVid) {
+              window.currentCinemaVid = newVid;
+              currentCinemaVid = newVid;
+              window.currentCinemaTitle = newTitle;
+              currentCinemaTitle = newTitle;
+              if (titleEl) titleEl.textContent = '▶ ' + newTitle;
+              if (iframe) {
+                const originEnc = encodeURIComponent(window.location.origin || 'http://localhost:8080');
+                iframe.style.display = '';
+                iframe.src = 'https://www.youtube.com/embed/' + encodeURIComponent(newVid) + '?autoplay=0&enablejsapi=1&playsinline=1&hl=' + encodeURIComponent(cinemaDetectedHl) + '&cc_lang_pref=' + encodeURIComponent(cinemaDetectedLang) + '&rel=0&origin=' + originEnc + '&widget_referrer=' + originEnc;
+              }
+              const nv = document.getElementById('cinema-native-video');
+              if (nv) {
+                try { nv.pause(); } catch (e) {}
+                nv.style.display = 'none';
+              }
+              const directLink = document.getElementById('cinema-direct-link');
+              if (directLink) {
+                const rawWatchUrl = '/youtube?v=' + encodeURIComponent(newVid);
+                directLink.setAttribute('href', (typeof window.__pplCinemaEncUrl === 'function') ? window.__pplCinemaEncUrl(rawWatchUrl) : rawWatchUrl);
+              }
+            }
+            showToast('🎲 Novos filmes sorteados!');
+          } catch (e) {
+            window.location.href = fallbackUrl;
+          } finally {
+            isShufflingMovies = false;
+            refreshBtns.forEach((b, i) => {
+              b.textContent = originalTexts[i];
+              b.style.opacity = '';
+              b.style.pointerEvents = '';
+            });
+          }
+        }
+
+        refreshBtns.forEach((b) => {
+          b.addEventListener('click', runCinemaShuffle);
+        });
+      })();
+
       (function setupCinemaOwnVoiceRecognition() {
         const cinemaMic = document.getElementById('cinema-voice-mic');
         if (!cinemaMic || !input || !form) return;
@@ -31245,6 +32331,23 @@ ${filmesSchemaJson}
     })();
   </script>
   <script src="/i18n-ip.js?v=98"></script>
+  <script>
+    (function () {
+      const applyTheme = (isLight) => {
+        document.documentElement.classList.toggle('light-mode', Boolean(isLight));
+        document.body.classList.toggle('light-mode', Boolean(isLight));
+      };
+      try {
+        if (localStorage.getItem('papaleguas_light_mode') === 'true') applyTheme(true);
+      } catch (e) {}
+      window.addEventListener('message', (ev) => {
+        if (ev && ev.data && ev.data.type === 'ppl-theme-change') applyTheme(Boolean(ev.data.isLight));
+      });
+      window.addEventListener('storage', (ev) => {
+        if (ev && ev.key === 'papaleguas_light_mode') applyTheme(ev.newValue === 'true');
+      });
+    })();
+  </script>
 </body>
 </html>`;
 
@@ -31473,19 +32576,18 @@ ${filmesSchemaJson}
         return;
       }
     } else {
-      const fallbackIndexPath = path.join(SRC_DIR, 'index.html');
-      fs.readFile(fallbackIndexPath, 'utf8', (fbErr, fbHtml) => {
-        if (fbErr || !fbHtml) {
-          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-          res.end('Arquivo não encontrado');
-          return;
-        }
-        const enrichedFallback = injectPortalPageSeo(fbHtml, 'home', getCachedGoogleTrends('BR'));
-        sendCompressed(req, res, 200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-cache, must-revalidate'
-        }, enrichedFallback);
-      });
+      // Aliases amigáveis de Home redirecionam 301 para '/'; rotas inexistentes (ex: /au/) retornam 404 real (elimina Soft 404 no Google)
+      const normalizedUnknown = String(pathname || '').toLowerCase().replace(/\/+$/, '');
+      if (normalizedUnknown === '/home' || normalizedUnknown === '/inicio' || normalizedUnknown === '/menu') {
+        res.writeHead(301, { Location: '/', 'Cache-Control': 'public, max-age=3600' });
+        res.end();
+        return;
+      }
+      const notFoundHtml = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Página não encontrada (404) | Papaléguas</title><meta name="robots" content="noindex, nofollow"><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0d14;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px}.card{max-width:440px;background:#111827;border:1px solid rgba(56,189,248,.28);border-radius:16px;padding:28px 22px}h1{margin:0 0 8px;font-size:22px;color:#38bdf8}p{margin:0 0 18px;color:#94a3b8;font-size:14px;line-height:1.5}a{display:inline-block;padding:10px 18px;border-radius:999px;background:linear-gradient(135deg,#0284c7,#2563eb);color:#fff;font-weight:700;text-decoration:none}</style></head><body><div class="card"><h1>Página não encontrada</h1><p>O endereço acessado não existe no Papaléguas.</p><a href="/">🏠 Voltar para a Home</a></div></body></html>`;
+      sendCompressed(req, res, 404, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store'
+      }, notFoundHtml);
       return;
     }
   }
@@ -31613,6 +32715,10 @@ server.on('connection', (socket) => {
   socket.setKeepAlive(true, 20000);
   socket.setNoDelay(true);
 });
+server.on('upgrade', (req, socket) => {
+  try { socket.destroy(); } catch (e) {}
+});
+
 server.on('clientError', (err, socket) => {
   if (err && (err.code === 'ECONNRESET' || err.code === 'EPIPE')) return;
   if (socket && !socket.destroyed && socket.writable) {

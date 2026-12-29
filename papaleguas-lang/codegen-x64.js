@@ -66,6 +66,7 @@ function selectX64EligibleFunctions(ast, enumMap = buildEnumMap(ast)) {
       if (s.type === 'IndexAssignStmt' || s.type === 'MemberAssignStmt') return false;
       if (s.type === 'ReturnStmt' && s.value && !scanExpr(s.value, deps)) return false;
       if (s.type === 'ExprStmt' && !scanExpr(s.expr, deps)) return false;
+      if (s.type === 'Block' && !scanBlock(s, deps)) return false;
       if (s.type === 'IfStmt') {
         if (!scanExpr(s.test, deps) || !scanBlock(s.consequent, deps)) return false;
         if (s.alternate && !(s.alternate.type === 'Block' ? scanBlock(s.alternate, deps) : scanBlock({ stmts: [s.alternate] }, deps))) return false;
@@ -447,9 +448,11 @@ function generateNativeX64Elf(ast, options = {}) {
       for (const s of b.stmts) {
         if (s.type === 'LetStmt') allocLocal(s.name, s.varType || 'u64');
         else if (s.type === 'ForStmt') {
-          allocLocal(s.varName, 'u64');
+          allocLocal(s.iter || s.varName, 'u64');
           extraSlots += 2;
           preScanLocals(s.body);
+        } else if (s.type === 'Block') {
+          preScanLocals(s);
         } else if (s.type === 'IfStmt') {
           preScanLocals(s.consequent);
           if (s.alternate) preScanLocals(s.alternate.type === 'Block' ? s.alternate : { stmts: [s.alternate] });
@@ -487,13 +490,17 @@ function generateNativeX64Elf(ast, options = {}) {
       if (!e) return 'u64';
       if (e.type === 'FloatLiteral') return 'f64';
       if (e.type === 'BoolLiteral') return 'bool';
-      if (e.type === 'IntLiteral') return 'u64';
+      if (e.type === 'IntLiteral') return (e.inferredType === 'i64' || Number(e.value) < 0) ? 'i64' : 'u64';
       if (e.type === 'IdentExpr') {
         const sl = locals.get(e.name);
         return sl ? sl.type : 'u64';
       }
       if (e.type === 'MemberExpr') return 'u64';
-      if (e.type === 'UnaryExpr') return e.op === 'not' || e.op === '!' ? 'bool' : exprType(e.operand);
+      if (e.type === 'UnaryExpr') {
+        if (e.op === 'not' || e.op === '!') return 'bool';
+        if (e.op === '-') return exprType(e.operand) === 'f64' ? 'f64' : 'i64';
+        return exprType(e.operand);
+      }
       if (e.type === 'BinaryExpr') {
         if (['==', '!=', '<', '<=', '>', '>=', 'and', 'or', '&&', '||'].includes(e.op)) return 'bool';
         const lt = exprType(e.left);
@@ -512,6 +519,15 @@ function generateNativeX64Elf(ast, options = {}) {
     }
 
     function emitExpr(e, targetType = null) {
+      const actual = emitExprInner(e, targetType);
+      if (targetType === 'f64' && actual !== 'f64') {
+        asm.emit(0xF2, 0x48, 0x0F, 0x2A, 0xC0); // cvtsi2sd xmm0, rax
+        return 'f64';
+      }
+      return actual;
+    }
+
+    function emitExprInner(e, targetType = null) {
       const et = exprType(e);
       if (e.type === 'IntLiteral') {
         if (targetType === 'f64') {
@@ -519,7 +535,7 @@ function generateNativeX64Elf(ast, options = {}) {
           return 'f64';
         }
         asm.movRaxImm64(BigInt(e.value));
-        return targetType === 'i64' ? 'i64' : 'u64';
+        return (targetType === 'i64' || et === 'i64') ? 'i64' : 'u64';
       }
       if (e.type === 'FloatLiteral') {
         asm.movXmm0ImmF64(Number(e.value));
@@ -530,7 +546,8 @@ function generateNativeX64Elf(ast, options = {}) {
         return 'bool';
       }
       if (e.type === 'MemberExpr' && e.target && e.target.type === 'IdentExpr' && enumMap.has(e.target.name)) {
-        const val = enumMap.get(e.target.name).get(e.property) || 0;
+        const variantName = e.field || e.property;
+        const val = enumMap.get(e.target.name).get(variantName) || 0;
         asm.movRaxImm64(BigInt(val));
         return 'u64';
       }
@@ -545,10 +562,6 @@ function generateNativeX64Elf(ast, options = {}) {
           return 'f64';
         }
         asm.loadLocalInt(sl.offset, 0);
-        if (targetType === 'f64') {
-          asm.emit(0xF2, 0x48, 0x0F, 0x2A, 0xC0); // cvtsi2sd xmm0, rax
-          return 'f64';
-        }
         return sl.type;
       }
       if (e.type === 'UnaryExpr') {
@@ -648,8 +661,9 @@ function generateNativeX64Elf(ast, options = {}) {
         if (op === '-') { asm.emit(0x48, 0x29, 0xC1); asm.emit(0x48, 0x89, 0xC8); return isSigned ? 'i64' : 'u64'; }
         if (op === '*') { asm.emit(0x48, 0x0F, 0xAF, 0xC1); return isSigned ? 'i64' : 'u64'; }
         if (op === '/' || op === '%') {
-          // Proteção contra divisão por zero (retorna 0 seguro como PPL verifier garante)
+          // Proteção contra divisão por zero e overflow INT64_MIN / -1 (sem SIGFPE)
           const lblDivOk = asm.newLabel('div_ok');
+          const lblDoDiv = asm.newLabel('do_div');
           const lblDivEnd = asm.newLabel('div_end');
           asm.emit(0x48, 0x85, 0xC0); // test rax, rax (divisor)
           asm.jnz(lblDivOk);
@@ -658,6 +672,18 @@ function generateNativeX64Elf(ast, options = {}) {
           asm.defineLabel(lblDivOk);
           asm.emit(0x48, 0x87, 0xC1); // xchg rax, rcx (rax=left, rcx=right)
           if (isSigned) {
+            asm.emit(0x48, 0x83, 0xF9, 0xFF); // cmp rcx, -1
+            asm.jnz(lblDoDiv);
+            asm.emit(0x48, 0xBA); asm.emitU64(0x8000000000000000n); // mov rdx, INT64_MIN
+            asm.emit(0x48, 0x39, 0xD0); // cmp rax, rdx
+            asm.jnz(lblDoDiv);
+            if (op === '/') {
+              asm.movRaxImm64(0x7FFFFFFFFFFFFFFFn); // INT64_MAX
+            } else {
+              asm.emit(0x31, 0xC0); // xor eax, eax
+            }
+            asm.jmp(lblDivEnd);
+            asm.defineLabel(lblDoDiv);
             asm.emit(0x48, 0x99); // cqo
             asm.emit(0x48, 0xF7, 0xF9); // idiv rcx
           } else {
@@ -822,6 +848,8 @@ function generateNativeX64Elf(ast, options = {}) {
         asm.jmp(epilogueLabel);
       } else if (s.type === 'ExprStmt') {
         emitExpr(s.expr);
+      } else if (s.type === 'Block') {
+        emitBlock(s);
       } else if (s.type === 'IfStmt') {
         const lblElse = asm.newLabel('else');
         const lblEnd = asm.newLabel('endif');
@@ -849,8 +877,9 @@ function generateNativeX64Elf(ast, options = {}) {
         asm.defineLabel(lblEnd);
         loopStack.pop();
       } else if (s.type === 'ForStmt') {
-        const slVar = allocLocal(s.varName, 'u64');
-        const slEnd = allocLocal(`__for_end_${s.varName}_${asm.pos()}`, 'u64');
+        const iterName = s.iter || s.varName;
+        const slVar = allocLocal(iterName, 'u64');
+        const slEnd = allocLocal(`__for_end_${iterName}_${asm.pos()}`, 'u64');
         emitExpr(s.start, 'u64');
         asm.storeLocalInt(slVar.offset, 0);
         emitExpr(s.end, 'u64');
@@ -863,9 +892,13 @@ function generateNativeX64Elf(ast, options = {}) {
         asm.loadLocalInt(slVar.offset, 0); // rax = var
         asm.loadLocalInt(slEnd.offset, 1); // rcx = end
         asm.emit(0x48, 0x39, 0xC8);        // cmp rax, rcx
-        asm.emit(0x0F, 0x83);              // jae lblEnd (unsigned >=)
-        asm.fixups.push({ offset: asm.bytes.length, label: lblEnd });
-        asm.emitI32(0);
+        if (s.inclusive) {
+          asm.ja(lblEnd);                  // unsigned >
+        } else {
+          asm.emit(0x0F, 0x83);            // jae lblEnd (unsigned >=)
+          asm.fixups.push({ offset: asm.bytes.length, label: lblEnd });
+          asm.emitI32(0);
+        }
         emitBlock(s.body);
         asm.defineLabel(lblStep);
         asm.loadLocalInt(slVar.offset, 0);

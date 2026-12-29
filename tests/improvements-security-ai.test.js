@@ -263,7 +263,7 @@ test('site-agent: responde chat local sem travar e não captura perguntas gerais
     mockReq({ method: 'POST', ip: '127.0.0.1' }),
     res,
     { message: 'Como criar playlist e baixar músicas?', clientId: 'test_agent_1' },
-    { aiClient: null, botCommander: null }
+    { aiClient: null }
   );
   assert.equal(res.statusCode, 200);
   const parsed = JSON.parse(res.body);

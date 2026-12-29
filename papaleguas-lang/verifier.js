@@ -502,6 +502,20 @@ function verify(ast) {
     }
   }
 
+  function getMissingEnumVariants(matchStmt, subjType) {
+    if (!subjType || !enumTable.has(subjType)) return null;
+    const covered = new Set();
+    for (const arm of matchStmt.arms || []) {
+      for (const pat of arm.patterns || []) {
+        if (pat.type === 'MemberExpr' && pat.target && pat.target.name === subjType) {
+          covered.add(pat.field);
+        }
+      }
+    }
+    const allVariants = Array.from(enumTable.get(subjType).keys());
+    return allVariants.filter((v) => !covered.has(v));
+  }
+
   let loopDepth = 0;
 
   function verifyBlock(block, parentScope, fnMeta, policy) {
@@ -648,21 +662,15 @@ function verify(ast) {
           verifyBlock(arm.body, scope, fnMeta, policy);
         }
         if (!hasWildcard && subjType && enumTable.has(subjType)) {
-          // Opcional: verificar exaustividade de enum se não houver '_'
-          const covered = new Set();
-          for (const arm of stmt.arms || []) {
-            for (const pat of arm.patterns || []) {
-              if (pat.type === 'MemberExpr' && pat.target && pat.target.name === subjType) {
-                covered.add(pat.field);
-              }
-            }
-          }
-          const allVariants = Array.from(enumTable.get(subjType).keys());
-          const missing = allVariants.filter((v) => !covered.has(v));
+          const missing = getMissingEnumVariants(stmt, subjType) || [];
           if (missing.length > 0) {
             errors.push(`[${stmt.line}:${stmt.col}] 'match' no enum '${subjType}' não é exaustivo (faltam: ${missing.join(', ')}) — adicione os casos ou '_ => { ... }'`);
           }
         }
+        break;
+      }
+      case 'Block': {
+        verifyBlock(stmt, scope, fnMeta, policy);
         break;
       }
       case 'BreakStmt':
@@ -692,7 +700,10 @@ function verify(ast) {
       const arms = stmt.arms || [];
       if (arms.length === 0) return false;
       const hasDefault = arms.some((a) => a.isWildcard);
-      return hasDefault && arms.every((a) => blockAlwaysReturns(a.body));
+      const subjType = stmt.subject && stmt.subject.inferredType;
+      const missing = !hasDefault ? getMissingEnumVariants(stmt, subjType) : null;
+      const isExhaustive = hasDefault || (Array.isArray(missing) && missing.length === 0);
+      return isExhaustive && arms.every((a) => blockAlwaysReturns(a.body));
     }
     return false;
   }

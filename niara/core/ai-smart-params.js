@@ -208,13 +208,13 @@ function classifyIntentProfile(message, { hasFactualContext = false, hasAction =
   if (/\b(?:traduza|traduzir|translate|em\s+(?:ingl[eê]s|espanhol|franc[eê]s|alem[aã]o|italiano|portugu[eê]s)|como\s+se\s+diz)\b/i.test(s)) {
     return 'translation';
   }
-  if (/\b(?:c[oó]digo|javascript|python|html|css|sql|node\.?js|fun[cç][aã]o|algoritmo|bug|erro\s+no\s+c[oó]digo|regex|api|json|linux|bash|git)\b/i.test(s)) {
+  if (/(?:c\+\+|\b(?:c[oó]digo|javascript|typescript|python|rust|java|golang|php|ruby|kotlin|swift|dart|flutter|react|html|css|sql|node\.?js|fun[cç][aã]o|algoritmo|bug|erro\s+no\s+c[oó]digo|regex|api|json|linux|bash|git|commit|branch|merge|rebase|docker|kubernetes|terminal|shell|ssh|ppl)\b)/i.test(s)) {
     return 'code_tech';
   }
   if (/\b(?:crie|escreva|poema|hist[oó]ria|piada|conto|redija|mensagem\s+de|carta|frase\s+motivacional|slogan|ideia\s+criativa|write|story|poem|joke|motivational)\b/i.test(s)) {
     return 'creative_writing';
   }
-  if (/\b(?:dicas?|passos?|passo\s+a\s+passo|como\s+(?:fazer|posso|melhorar|aprender|come[cç]ar|estudar|dormir|relaxar|manter)|conselho|recomenda|diferen[cç]a|compare|explique|explica|tips?|advice|how\s+to|explain)\b/i.test(s)) {
+  if (/\b(?:dicas?|passos?|passo\s+a\s+passo|como\s+(?:fazer|posso|melhorar|aprender|come[cç]ar|estudar|dormir|relaxar|manter)|conselho|recomenda|diferen[cç]a|compare|explique|explica|o\s+que\s+(?:[eé]|s[aã]o|significa)|para\s+que\s+serve|vantage[mn]s?|benef[ií]cios?|autentica[cç][aã]o|2fa|tips?|advice|how\s+to|explain|what\s+(?:is|are)|why\s+does)\b/i.test(s)) {
     return 'advice_howto';
   }
   return 'chat_casual';
