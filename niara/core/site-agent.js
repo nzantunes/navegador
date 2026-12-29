@@ -9,6 +9,8 @@ let pplRuntime = null;
 try { pplRuntime = require('../../papaleguas-lang/runtime'); } catch (e) {}
 let marketAnalyzer = null;
 try { marketAnalyzer = require('../../main/market-analyzer'); } catch (e) {}
+let googleNewsResolver = null;
+try { googleNewsResolver = require('../../main/google-news-resolver'); } catch (e) {}
 
 function getAgentIntentPpl() {
   try { return pplRuntime ? pplRuntime.loadNativeModule('agent_intent') : null; } catch (e) { return null; }
@@ -1742,7 +1744,41 @@ function extractCleanContentFromHtml(html, pageUrl = '') {
 
   const metaDescM = rawHtml.match(/<meta[^>]+(?:name|property)=["'](?:description|og:description|twitter:description)["'][^>]+content=["']([\s\S]*?)["']/i)
     || rawHtml.match(/<meta[^>]+content=["']([\s\S]*?)["'][^>]+(?:name|property)=["'](?:description|og:description|twitter:description)["']/i);
-  const metaDescription = decode((metaDescM && metaDescM[1]) || '').slice(0, 380);
+  let metaDescription = decode((metaDescM && metaDescM[1]) || '').slice(0, 380);
+
+  // Extrai dados estruturados JSON-LD (headline, description, articleBody) antes de remover <script>
+  let ldHeadline = '';
+  let ldDescription = '';
+  let ldArticleBody = '';
+  const collectLdNode = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach(collectLdNode);
+      return;
+    }
+    if (Array.isArray(node['@graph'])) {
+      node['@graph'].forEach(collectLdNode);
+    }
+    if (!ldHeadline && typeof node.headline === 'string' && node.headline.trim()) {
+      ldHeadline = decode(node.headline).slice(0, 180);
+    }
+    if (!ldDescription && typeof node.description === 'string' && node.description.trim()) {
+      ldDescription = decode(node.description).slice(0, 420);
+    }
+    if (typeof node.articleBody === 'string' && node.articleBody.trim().length > ldArticleBody.length) {
+      ldArticleBody = decode(node.articleBody);
+    }
+  };
+  const ldRe = /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let ldM;
+  while ((ldM = ldRe.exec(rawHtml)) !== null) {
+    try {
+      const parsedLd = JSON.parse(String(ldM[1] || '').trim());
+      collectLdNode(parsedLd);
+    } catch (e) {}
+  }
+  if (!title && ldHeadline) title = ldHeadline;
+  if (!metaDescription && ldDescription) metaDescription = ldDescription.slice(0, 380);
 
   // Remove ruído estrutural antes de extrair parágrafos
   let stripped = rawHtml
@@ -1788,17 +1824,57 @@ function extractCleanContentFromHtml(html, pageUrl = '') {
     }
   }
 
+  // Fallback JSON-LD articleBody caso o HTML visível entregue poucos parágrafos
+  if (paragraphs.length < 3 && ldArticleBody && ldArticleBody.length >= 80) {
+    const ldParts = ldArticleBody
+      .split(/\n+|(?<=[.!?])\s+(?=[A-ZÀ-Ý0-9"“‘])/)
+      .map((x) => x.trim())
+      .filter((x) => !isJunkParagraph(x));
+    for (const part of ldParts.slice(0, 28)) {
+      const key = part.slice(0, 64).toLowerCase().replace(/[^a-z0-9]+/g, '');
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        paragraphs.push(part);
+      }
+      if (paragraphs.length >= 28) break;
+    }
+  }
+
   let host = '';
   try { host = new URL(pageUrl).hostname.replace(/^www\./i, ''); } catch (e) {}
   if (!title) title = host || 'Página Web';
   return { title, metaDescription, paragraphs, host };
 }
 
-function buildExtractiveKeyPoints(title, metaDescription, paragraphs, userQuestion = '', maxPoints = 4) {
-  const stop = new Set(['para', 'como', 'mais', 'pelo', 'pela', 'sobre', 'entre', 'ainda', 'tambem', 'muito', 'pode', 'foram', 'esta', 'este', 'essa', 'esse', 'aqui', 'hoje', 'apenas', 'onde', 'quando', 'porque', 'that', 'with', 'from', 'this', 'have', 'they', 'their', 'about', 'which', 'were', 'been', 'will', 'what', 'when', 'into', 'than', 'also', 'more', 'some', 'para', 'como', 'pero', 'entre', 'sobre', 'desde', 'donde', 'der', 'die', 'das', 'und', 'nicht', 'auch', 'nach', 'pour', 'avec', 'dans', 'plus', 'mais', 'cette', 'sono', 'dopo', 'questo', 'questa']);
+function isTextTooSimilar(a, b, threshold = 0.75) {
+  const normFull = (s) => String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const na = normFull(a);
+  const nb = normFull(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if ((na.includes(nb) || nb.includes(na)) && Math.min(na.length, nb.length) / Math.max(na.length, nb.length) >= 0.72) {
+    return true;
+  }
+  const ta = new Set(na.split(' ').filter((w) => w.length >= 3));
+  const tb = new Set(nb.split(' ').filter((w) => w.length >= 3));
+  if (ta.size < 3 || tb.size < 3) return false;
+  let inter = 0;
+  ta.forEach((w) => { if (tb.has(w)) inter++; });
+  const minSz = Math.min(ta.size, tb.size);
+  return (inter / minSz) >= threshold;
+}
+
+function buildExtractiveKeyPoints(title, metaDescription, paragraphs, userQuestion = '', maxPoints = 5) {
+  const stop = new Set(['para', 'como', 'mais', 'pelo', 'pela', 'sobre', 'entre', 'ainda', 'tambem', 'muito', 'pode', 'foram', 'esta', 'este', 'essa', 'esse', 'aqui', 'hoje', 'apenas', 'onde', 'quando', 'porque', 'that', 'with', 'from', 'this', 'have', 'they', 'their', 'about', 'which', 'were', 'been', 'will', 'what', 'when', 'into', 'than', 'also', 'more', 'some', 'pero', 'desde', 'donde', 'der', 'die', 'das', 'und', 'nicht', 'auch', 'nach', 'pour', 'avec', 'dans', 'plus', 'cette', 'sono', 'dopo', 'questo', 'questa']);
   const normToks = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 4 && !stop.has(w));
 
-  const trimCleanSentence = (txt, maxLen = 320) => {
+  const trimCleanSentence = (txt, maxLen = 380) => {
     const s = String(txt || '').replace(/\s+/g, ' ').trim();
     if (s.length <= maxLen) return s;
     const head = s.slice(0, maxLen);
@@ -1824,14 +1900,14 @@ function buildExtractiveKeyPoints(title, metaDescription, paragraphs, userQuesti
   const allSentences = [];
   for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
     const p = paragraphs[pIdx];
-    if (p.length <= 280) {
+    if (p.length <= 340) {
       allSentences.push({ text: p, pos: pIdx });
     } else {
       const parts = p.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter((x) => x.length >= 42);
       if (parts.length > 0) {
-        parts.slice(0, 3).forEach((s, si) => allSentences.push({ text: s, pos: pIdx + si * 0.25 }));
+        parts.slice(0, 4).forEach((s, si) => allSentences.push({ text: s, pos: pIdx + si * 0.25 }));
       } else {
-        allSentences.push({ text: trimCleanSentence(p, 280), pos: pIdx });
+        allSentences.push({ text: trimCleanSentence(p, 380), pos: pIdx });
       }
     }
   }
@@ -1851,13 +1927,14 @@ function buildExtractiveKeyPoints(title, metaDescription, paragraphs, userQuesti
     });
     if (item.pos < 2) score += 4; // bônus de lead jornalístico
     if (/\d{2,4}|%|R\$|\$|€/.test(item.text)) score += 2; // dados concretos
-    if (item.text.length > 320) score *= 0.85;
-    return { text: trimCleanSentence(item.text, 320), pos: item.pos, toks: uniq, score };
+    if (item.text.length > 380) score *= 0.85;
+    return { text: trimCleanSentence(item.text, 380), pos: item.pos, toks: uniq, score };
   }).sort((a, b) => b.score - a.score);
 
   const picked = [];
   for (const cand of scored) {
-    if (picked.length >= maxPoints) break;
+    if (picked.length >= maxPoints + 2) break;
+    if (isTextTooSimilar(cand.text, title, 0.72)) continue;
     const dup = picked.some((ex) => {
       let inter = 0;
       cand.toks.forEach((w) => { if (ex.toks.has(w)) inter++; });
@@ -1869,18 +1946,23 @@ function buildExtractiveKeyPoints(title, metaDescription, paragraphs, userQuesti
   }
   picked.sort((a, b) => a.pos - b.pos);
 
-  let leadSummary = metaDescription;
-  if (!leadSummary || leadSummary.length < 45) {
-    leadSummary = picked.length > 0 ? picked[0].text : (paragraphs[0] || '').slice(0, 320);
+  let leadSummary = '';
+  if (metaDescription && metaDescription.length >= 50 && !isTextTooSimilar(metaDescription, title, 0.72)) {
+    leadSummary = metaDescription;
+  } else {
+    const distinctParas = paragraphs.filter((p) => p && p.length >= 40 && !isTextTooSimilar(p, title, 0.72));
+    if (distinctParas.length > 0) {
+      let combined = distinctParas[0];
+      if (distinctParas.length > 1 && combined.length < 220 && !isTextTooSimilar(distinctParas[1], combined, 0.65)) {
+        combined = `${combined} ${distinctParas[1]}`;
+      }
+      leadSummary = trimCleanSentence(combined, 440);
+    } else if (picked.length > 0) {
+      leadSummary = trimCleanSentence(picked[0].text, 440);
+    }
   }
   const bullets = picked
-    .filter((p) => {
-      const nLead = leadSummary.toLowerCase().slice(0, 50);
-      const pLow = p.text.toLowerCase();
-      if (nLead && pLow.startsWith(nLead)) return false;
-      if (nLead.length >= 30 && pLow.includes(nLead)) return false;
-      return true;
-    })
+    .filter((p) => !isTextTooSimilar(p.text, title, 0.72) && !isTextTooSimilar(p.text, leadSummary, 0.65))
     .map((p) => p.text)
     .slice(0, maxPoints);
 
@@ -1939,6 +2021,178 @@ async function analyzeAttachedDocument(attachment, userQuestion = '', clientLoca
   };
 }
 
+async function tryFetchEspnPublicArticle(pageUrl, options = {}) {
+  let u;
+  try { u = new URL(String(pageUrl || '')); } catch (e) { return null; }
+  const host = u.hostname.toLowerCase().replace(/^www\./, '');
+  const localeMap = {
+    'espn.com.br': { lang: 'pt', region: 'br' },
+    'espn.com.ar': { lang: 'es', region: 'ar' },
+    'espn.com.mx': { lang: 'es', region: 'mx' },
+    'espn.com.co': { lang: 'es', region: 'co' },
+    'espn.co.uk': { lang: 'en', region: 'gb' },
+    'espn.com': { lang: 'en', region: 'us' }
+  };
+  const cfg = localeMap[host];
+  if (!cfg) return null;
+  const idM = u.pathname.match(/\/_\/id\/(\d+)/i);
+  if (!idM || !idM[1]) return null;
+
+  const fetchImpl = (options && typeof options.fetchImpl === 'function')
+    ? options.fetchImpl
+    : (typeof fetch === 'function' ? fetch : null);
+  if (!fetchImpl) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => { try { controller.abort(); } catch (e) {} }, 3500);
+  if (timer.unref) timer.unref();
+  const onExtAbort = () => { try { controller.abort(); } catch (e) {} };
+  if (options && options.signal && typeof options.signal.addEventListener === 'function') {
+    if (options.signal.aborted) { clearTimeout(timer); return null; }
+    options.signal.addEventListener('abort', onExtAbort, { once: true });
+  }
+
+  try {
+    const apiUrl = `https://now.core.api.espn.com/v1/sports/news/${encodeURIComponent(idM[1])}?lang=${cfg.lang}&region=${cfg.region}`;
+    const resp = await fetchImpl(apiUrl, {
+      headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' },
+      signal: controller.signal
+    });
+    if (!resp || !resp.ok) return null;
+    const data = await resp.json();
+    const item = data && Array.isArray(data.headlines) ? data.headlines[0] : null;
+    if (!item || !item.story) return null;
+    const parsed = extractCleanContentFromHtml(String(item.story), pageUrl);
+    if (!parsed.paragraphs || parsed.paragraphs.length === 0) return null;
+    return {
+      title: String(item.headline || item.title || parsed.title || '').trim(),
+      metaDescription: String(item.description || parsed.metaDescription || '').trim(),
+      paragraphs: parsed.paragraphs,
+      host
+    };
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    if (options && options.signal && typeof options.signal.removeEventListener === 'function') {
+      options.signal.removeEventListener('abort', onExtAbort);
+    }
+  }
+}
+
+async function tryFetchComplementaryNewsCoverage(headline, targetLang, blockedHost, options = {}) {
+  const cleanHead = String(headline || '').replace(/\s+[-–|]\s+[^-–|]{2,45}$/, '').trim();
+  if (cleanHead.length < 18) return null;
+  const fetchImpl = (options && typeof options.fetchImpl === 'function')
+    ? options.fetchImpl
+    : (typeof fetch === 'function' ? fetch : null);
+  if (!fetchImpl || !googleNewsResolver) return null;
+
+  const stop = new Set(['para', 'como', 'mais', 'pelo', 'pela', 'sobre', 'entre', 'apos', 'antes', 'ainda', 'com', 'sem', 'uma', 'das', 'dos', 'que', 'nao', 'por', 'the', 'and', 'for', 'with', 'from', 'after', 'over', 'into']);
+  const headToks = cleanHead.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 4 && !stop.has(w));
+  const headSet = new Set(headToks);
+  if (headSet.size < 2) return null;
+
+  const gnLocaleMap = {
+    pt: 'hl=pt-BR&gl=BR&ceid=BR:pt-419',
+    en: 'hl=en-US&gl=US&ceid=US:en',
+    es: 'hl=es&gl=ES&ceid=ES:es',
+    de: 'hl=de&gl=DE&ceid=DE:de',
+    fr: 'hl=fr&gl=FR&ceid=FR:fr',
+    it: 'hl=it&gl=IT&ceid=IT:it'
+  };
+  const gnParams = gnLocaleMap[targetLang] || gnLocaleMap.pt;
+  const query = headToks.slice(0, 5).join(' ') + ' when:7d';
+  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&${gnParams}`;
+  const blockedNorm = String(blockedHost || '').toLowerCase().replace(/^www\./, '');
+  const socialRe = /(?:instagram|facebook|x\.com|twitter|youtube|tiktok|threads|reddit)\./i;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => { try { controller.abort(); } catch (e) {} }, 4500);
+  if (timer.unref) timer.unref();
+  const onExtAbort = () => { try { controller.abort(); } catch (e) {} };
+  if (options && options.signal && typeof options.signal.addEventListener === 'function') {
+    if (options.signal.aborted) { clearTimeout(timer); return null; }
+    options.signal.addEventListener('abort', onExtAbort, { once: true });
+  }
+
+  try {
+    const r = await fetchImpl(rssUrl, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36' },
+      signal: controller.signal
+    });
+    if (!r || !r.ok) return null;
+    const xml = await readResponseTextLimited(r, 260000);
+    const candidates = [];
+    const re = /<item>([\s\S]*?)<\/item>/gi;
+    let m;
+    while ((m = re.exec(xml)) !== null && candidates.length < 10) {
+      const blk = m[1];
+      const tM = blk.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
+      const lM = blk.match(/<link>([\s\S]*?)<\/link>/i);
+      const sM = blk.match(/<source[^>]*url=["']([^"']+)["'][^>]*>/i);
+      const candTitle = tM ? String(tM[1]).replace(/<[^>]+>/g, ' ').trim() : '';
+      const candLink = lM ? String(lM[1]).replace(/&amp;/g, '&').trim() : '';
+      const srcHost = sM && sM[1] ? (() => { try { return new URL(sM[1]).hostname.toLowerCase().replace(/^www\./, ''); } catch (e) { return ''; } })() : '';
+      if (!candTitle || !candLink) continue;
+      if (srcHost && (srcHost === blockedNorm || srcHost.endsWith('.' + blockedNorm) || socialRe.test(srcHost))) continue;
+      const cToks = new Set(candTitle.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 4 && !stop.has(w)));
+      let inter = 0;
+      headSet.forEach((w) => { if (cToks.has(w)) inter++; });
+      const overlap = inter / Math.max(1, Math.min(headSet.size, cToks.size));
+      if (inter >= 2 && overlap >= 0.35) {
+        candidates.push({ title: candTitle, link: candLink, srcHost, score: inter + overlap });
+      }
+    }
+    candidates.sort((a, b) => b.score - a.score);
+
+    for (const cand of candidates.slice(0, 2)) {
+      let realUrl = cand.link;
+      if (googleNewsResolver.isGoogleNewsArticleUrl(realUrl)) {
+        const dec = await googleNewsResolver.resolveGoogleNewsArticleUrl(realUrl, {
+          signal: controller.signal,
+          timeoutMs: 3200
+        });
+        if (!dec) continue;
+        realUrl = dec;
+      }
+      const normUrl = normalizeUserLinkUrl(realUrl);
+      if (!normUrl) continue;
+      const out = await fetchPublicUrlWithSafeRedirects(normUrl, {
+        signal: controller.signal,
+        fetchImpl,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
+          'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.7'
+        }
+      });
+      if (!out || out.blockedRedirect || !out.resp || !out.resp.ok || out.resp.status === 202) continue;
+      const html = await readResponseTextLimited(out.resp, 550000);
+      const parsed = extractCleanContentFromHtml(html, out.finalUrl || normUrl);
+      if (parsed && Array.isArray(parsed.paragraphs) && parsed.paragraphs.length >= 2) {
+        return {
+          title: parsed.title,
+          metaDescription: parsed.metaDescription,
+          paragraphs: parsed.paragraphs,
+          complementaryHost: parsed.host || cand.srcHost,
+          complementaryUrl: out.finalUrl || normUrl
+        };
+      }
+    }
+    return null;
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    if (options && options.signal && typeof options.signal.removeEventListener === 'function') {
+      options.signal.removeEventListener('abort', onExtAbort);
+    }
+  }
+}
+
 async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLocale = null, sendStatus = null, options = {}) {
   const targetUrl = normalizeUserLinkUrl(rawUrl);
   const targetLang = (clientLocale && clientLocale.lang) || 'pt';
@@ -1951,6 +2205,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
       pointsTitle: '🧾 **Principais pontos extraídos:**',
       learned: (n, langTag) => `🧠 **Aprendizado salvo na memória \`.pplmem\`:** **+${n}** bloco${n === 1 ? '' : 's'} verificado${n === 1 ? '' : 's'} (idioma detectado: \`${langTag}\`). Agora você pode fazer perguntas sobre esse conteúdo aqui no chat!`,
       source: 'Fonte',
+      blockedBody: 'O portal original bloqueou a leitura automática do texto completo desta matéria (anti-bot/paywall). Toque em "Ler matéria completa" para abrir diretamente na fonte.',
       failed: '⚠️ Não consegui ler o conteúdo dessa página (o site pode exigir login ou bloquear leitura automática). Tente enviar outro link público!'
     },
     en: {
@@ -1961,6 +2216,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
       pointsTitle: '🧾 **Key extracted points:**',
       learned: (n, langTag) => `🧠 **Saved to \`.pplmem\` memory:** **+${n}** verified knowledge block${n === 1 ? '' : 's'} (detected language: \`${langTag}\`). You can now ask follow-up questions about this page!`,
       source: 'Source',
+      blockedBody: 'The original publisher blocked automated reading of the full article text (anti-bot/paywall). Tap "Ler matéria completa" to open it directly.',
       failed: '⚠️ I could not extract readable content from that page (it may require login or block automated access). Try another public link!'
     },
     es: {
@@ -1971,6 +2227,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
       pointsTitle: '🧾 **Puntos clave extraídos:**',
       learned: (n, langTag) => `🧠 **Aprendizaje guardado en \`.pplmem\`:** **+${n}** bloque${n === 1 ? '' : 's'} verificado${n === 1 ? '' : 's'} (idioma: \`${langTag}\`). ¡Ahora puedes hacer preguntas sobre este enlace!`,
       source: 'Fuente',
+      blockedBody: 'El portal original bloqueó la lectura automática del texto completo (anti-bot/paywall). Pulsa en "Ler matéria completa" para abrirlo directamente.',
       failed: '⚠️ No pude extraer texto legible de esa página (puede requerir inicio de sesión o bloquear bots). ¡Prueba otro enlace público!'
     },
     de: {
@@ -1981,6 +2238,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
       pointsTitle: '🧾 **Wichtigste Punkte:**',
       learned: (n, langTag) => `🧠 **Im \`.pplmem\`-Speicher gelernt:** **+${n}** verifizierte Wissensblöcke (Sprache: \`${langTag}\`). Du kannst jetzt Rückfragen zu dieser Seite stellen!`,
       source: 'Quelle',
+      blockedBody: 'Die Originalquelle hat das automatische Auslesen des vollständigen Artikels blockiert (Anti-Bot/Paywall). Tippe auf "Ler matéria completa", um ihn direkt zu öffnen.',
       failed: '⚠️ Ich konnte keinen lesbaren Inhalt von dieser Seite extrahieren. Bitte versuche einen anderen öffentlichen Link!'
     },
     fr: {
@@ -1991,6 +2249,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
       pointsTitle: '🧾 **Points clés extraits :**',
       learned: (n, langTag) => `🧠 **Enregistré en mémoire \`.pplmem\` :** **+${n}** bloc${n === 1 ? '' : 's'} vérifié${n === 1 ? '' : 's'} (langue : \`${langTag}\`). Vous pouvez maintenant poser des questions sur cette page !`,
       source: 'Source',
+      blockedBody: 'La source originale a bloqué la lecture automatique de l’article complet (anti-bot/paywall). Appuyez sur "Ler matéria completa" pour l’ouvrir directement.',
       failed: '⚠️ Impossible d’extraire un contenu lisible de cette page. Essayez un autre lien public !'
     },
     it: {
@@ -2001,6 +2260,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
       pointsTitle: '🧾 **Punti chiave estratti:**',
       learned: (n, langTag) => `🧠 **Salvato nella memoria \`.pplmem\`:** **+${n}** blocchi verificati (lingua: \`${langTag}\`). Ora puoi fare domande su questa pagina!`,
       source: 'Fonte',
+      blockedBody: 'La fonte originale ha bloccato la lettura automatica del testo completo (anti-bot/paywall). Tocca "Ler matéria completa" per aprirlo direttamente.',
       failed: '⚠️ Non sono riuscito a estrarre contenuto leggibile da quella pagina. Prova un altro link pubblico!'
     }
   };
@@ -2013,8 +2273,24 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
     sendStatus(lbl.reading(targetUrl.slice(0, 56)));
   }
 
+  let effectiveTargetUrl = targetUrl;
+  if (effectiveTargetUrl && googleNewsResolver && typeof googleNewsResolver.isGoogleNewsArticleUrl === 'function' && googleNewsResolver.isGoogleNewsArticleUrl(effectiveTargetUrl)) {
+    try {
+      const decodedGn = await googleNewsResolver.resolveGoogleNewsArticleUrl(effectiveTargetUrl, {
+        signal: options && options.signal,
+        timeoutMs: 3800
+      });
+      if (decodedGn) {
+        const normalizedDecoded = normalizeUserLinkUrl(decodedGn);
+        if (normalizedDecoded) effectiveTargetUrl = normalizedDecoded;
+      }
+    } catch (e) {
+      swallowed(e, 'siteAgent:googleNewsResolve');
+    }
+  }
+
   let extracted = { title: '', metaDescription: '', paragraphs: [], host: '' };
-  try { extracted.host = new URL(targetUrl).hostname.replace(/^www\./i, ''); } catch (e) {}
+  try { extracted.host = new URL(effectiveTargetUrl).hostname.replace(/^www\./i, ''); } catch (e) {}
 
   // 1) Leitura HTTP direta limpa com redirecionamentos validados contra SSRF e limite estrito de RAM (600KB)
   const fetchImpl = (options && typeof options.fetchImpl === 'function') ? options.fetchImpl : (typeof fetch === 'function' ? fetch : null);
@@ -2024,7 +2300,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
     const timer = setTimeout(() => { try { controller.abort(); } catch (e) {} }, 5500);
     if (timer.unref) timer.unref();
     try {
-      const fetchOut = await fetchPublicUrlWithSafeRedirects(targetUrl, {
+      const fetchOut = await fetchPublicUrlWithSafeRedirects(effectiveTargetUrl, {
         signal: controller.signal,
         fetchImpl,
         headers: {
@@ -2035,9 +2311,9 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
       });
       if (fetchOut && fetchOut.blockedRedirect) {
         blockedByRedirect = true;
-      } else if (fetchOut && fetchOut.resp && fetchOut.resp.ok) {
+      } else if (fetchOut && fetchOut.resp && fetchOut.resp.ok && fetchOut.resp.status !== 202) {
         const resp = fetchOut.resp;
-        const effectiveUrl = fetchOut.finalUrl || targetUrl;
+        const effectiveUrl = fetchOut.finalUrl || effectiveTargetUrl;
         const ctype = String((resp.headers && typeof resp.headers.get === 'function' ? resp.headers.get('content-type') : '') || '').toLowerCase();
         const rawBody = await readResponseTextLimited(resp, 600000);
         if (ctype.includes('text/plain') && !rawBody.trim().startsWith('<')) {
@@ -2073,22 +2349,40 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
     extracted.paragraphs = extracted.paragraphs.filter((p) => !isGarbageExtractedText(p));
   }
 
-  // 2) Fallback: Crawler / Scraper nativo PPL C11 caso a página exija TLS nativo (pula se já temos fallback editorial limpo da notícia)
-  const hasEditorialFallback = Boolean(
-    options && (String(options.fallbackSummary || '').trim().length >= 20 || String(options.fallbackTitle || '').trim().length >= 16)
+  const fbTitle = String((options && options.fallbackTitle) || '').trim();
+  const fbSum = String((options && options.fallbackSummary) || '').trim();
+  let complementaryHost = '';
+
+  // 2a) Fallback API pública da ESPN quando a página HTML retorna 202 (anti-bot)
+  if ((!extracted.paragraphs || extracted.paragraphs.length < 2)) {
+    const espnData = await tryFetchEspnPublicArticle(effectiveTargetUrl, {
+      fetchImpl,
+      signal: options && options.signal
+    });
+    if (espnData && Array.isArray(espnData.paragraphs) && espnData.paragraphs.length > 0) {
+      extracted.title = espnData.title || extracted.title || fbTitle || extracted.host;
+      extracted.metaDescription = espnData.metaDescription || extracted.metaDescription;
+      extracted.paragraphs = espnData.paragraphs;
+      extracted.host = espnData.host || extracted.host;
+    }
+  }
+
+  // 2b) Fallback: só considera resumo editorial suficiente quando é longo e realmente distinto do título
+  const hasRichEditorialFallback = Boolean(
+    fbSum.length >= 140 && !isTextTooSimilar(fbSum, fbTitle || extracted.title, 0.72)
   );
-  if ((!extracted.paragraphs || extracted.paragraphs.length === 0) && !extracted.metaDescription && !hasEditorialFallback) {
+  if ((!extracted.paragraphs || extracted.paragraphs.length === 0) && !extracted.metaDescription && !hasRichEditorialFallback) {
     try {
       if (niaraLearner && typeof niaraLearner.exploreWebAutonomously === 'function') {
         const crawlOut = await niaraLearner.exploreWebAutonomously({
-          startUrl: targetUrl,
+          startUrl: effectiveTargetUrl,
           maxPages: 1,
           respectUserPriority: false
         });
         if (crawlOut && crawlOut.ok && crawlOut.visited && crawlOut.visited.length > 0) {
           const v0 = crawlOut.visited[0];
           const cleanSample = String(v0.sample || '').replace(/\|\s*Fonte:\s*https?:\/\/\S+/gi, '').trim();
-          if (!isGarbageExtractedText(cleanSample)) {
+          if (!isGarbageExtractedText(cleanSample) && !isTextTooSimilar(cleanSample, fbTitle || extracted.title, 0.72)) {
             extracted.title = v0.title || extracted.title || extracted.host;
             extracted.paragraphs = [cleanSample];
           }
@@ -2097,13 +2391,51 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
     } catch (e) {}
   }
 
-  if ((!extracted.paragraphs || extracted.paragraphs.length === 0) && (!extracted.metaDescription || extracted.metaDescription.length < 30)) {
-    const fbTitle = String((options && options.fallbackTitle) || '').trim();
-    const fbSum = String((options && options.fallbackSummary) || '').trim();
-    if (fbTitle.length >= 12 || fbSum.length >= 20) {
+  // 2c) Fallback: cobertura aberta complementar via Google News RSS quando o portal primário bloqueia leitura automática
+  if ((!extracted.paragraphs || extracted.paragraphs.length < 2) && !hasRichEditorialFallback) {
+    const searchHeadline = fbTitle || (extracted.title && extracted.title !== extracted.host ? extracted.title : '');
+    if (searchHeadline.length >= 18) {
+      const compData = await tryFetchComplementaryNewsCoverage(searchHeadline, targetLang, extracted.host, {
+        fetchImpl,
+        signal: options && options.signal
+      });
+      if (compData && Array.isArray(compData.paragraphs) && compData.paragraphs.length >= 2) {
+        if (!extracted.title || extracted.title === extracted.host) {
+          extracted.title = fbTitle || compData.title || extracted.host;
+        }
+        if (!extracted.metaDescription && compData.metaDescription) {
+          extracted.metaDescription = compData.metaDescription;
+        }
+        extracted.paragraphs = compData.paragraphs;
+        complementaryHost = compData.complementaryHost || '';
+      }
+    }
+  }
+
+  if ((!extracted.paragraphs || extracted.paragraphs.length === 0) && (!extracted.metaDescription || extracted.metaDescription.length < 30 || isTextTooSimilar(extracted.metaDescription, fbTitle || extracted.title, 0.72))) {
+    const distinctFbSum = fbSum && fbSum.length >= 45 && !isTextTooSimilar(fbSum, fbTitle || extracted.title, 0.72) ? fbSum : '';
+    if (distinctFbSum) {
       extracted.title = fbTitle || extracted.title || extracted.host;
-      extracted.metaDescription = fbSum;
-      extracted.paragraphs = fbSum ? [fbSum] : [fbTitle];
+      extracted.metaDescription = distinctFbSum;
+      extracted.paragraphs = [distinctFbSum];
+    } else if (fbTitle.length >= 12 || (extracted.title && extracted.title !== extracted.host)) {
+      const finalBlockedTitle = fbTitle || extracted.title || extracted.host;
+      return {
+        ok: true,
+        reply: [
+          lbl.header,
+          '',
+          `📌 **${finalBlockedTitle}** *(${extracted.host || 'web'})*`,
+          '',
+          lbl.summaryTitle,
+          lbl.blockedBody,
+          '',
+          `🔗 **${lbl.source}:** ${effectiveTargetUrl}`
+        ].join('\n'),
+        engine: 'Papaléguas Extrator PPL',
+        learnedBlocks: 0,
+        title: finalBlockedTitle
+      };
     } else {
       return { ok: false, reply: lbl.failed, engine: 'Papaléguas Extrator PPL' };
     }
@@ -2111,7 +2443,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
 
   const fullTextSample = `${extracted.title} ${extracted.metaDescription} ${extracted.paragraphs.slice(0, 6).join(' ')}`;
   const pageLang = (niaraI18n && typeof niaraI18n.detectTextLanguage === 'function')
-    ? niaraI18n.detectTextLanguage(fullTextSample, targetUrl)
+    ? niaraI18n.detectTextLanguage(fullTextSample, effectiveTargetUrl)
     : targetLang;
 
   const { leadSummary, bullets } = buildExtractiveKeyPoints(
@@ -2119,7 +2451,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
     extracted.metaDescription,
     extracted.paragraphs,
     userQuestion,
-    4
+    5
   );
 
   // 3) Tradução nativa pela Niara quando o conteúdo da página/notícia está em outro idioma diferente do dispositivo
@@ -2142,11 +2474,11 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
     const bundleLines = [
       `TITLE: ${extracted.title}`,
       `SUMMARY: ${leadSummary}`,
-      ...bullets.slice(0, 3).map((b, idx) => `POINT_${idx + 1}: ${b}`)
+      ...bullets.slice(0, 5).map((b, idx) => `POINT_${idx + 1}: ${b}`)
     ];
     const translatedBundle = await translateTextWithNiara(bundleLines.join('\n'), targetLang, {
       sourceLang: pageLang,
-      maxTokens: 260,
+      maxTokens: 340,
       timeoutMs: 32000,
       signal: options && options.signal
     });
@@ -2154,7 +2486,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
       const tLine = translatedBundle.match(/^TITLE:\s*(.+)$/im);
       const sLine = translatedBundle.match(/^SUMMARY:\s*([\s\S]*?)(?=\nPOINT_1:|$)/im);
       const pLines = [];
-      for (let pi = 1; pi <= 3; pi++) {
+      for (let pi = 1; pi <= 5; pi++) {
         const pm = translatedBundle.match(new RegExp(`^POINT_${pi}:\\s*(.+)$`, 'im'));
         if (pm && pm[1] && pm[1].trim().length >= 10) pLines.push(pm[1].trim());
       }
@@ -2183,10 +2515,13 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
 
   // 4) Privacidade estrita: URLs pesquisadas/abertas pelo usuário NÃO são gravadas na memória .pplmem compartilhada.
   const langTag = translatedByNiara ? `${pageLang.toUpperCase()}→${targetLang.toUpperCase()}` : pageLang.toUpperCase();
+  const sourceMeta = complementaryHost
+    ? `fonte original: ${extracted.host || 'web'} • cobertura complementar: ${complementaryHost} • ${langTag}`
+    : `${extracted.host || 'web'} • ${langTag}`;
   const lines = [
     lbl.header,
     '',
-    `📌 **${finalTitle}** *(${extracted.host || 'web'} • ${langTag})*`,
+    `📌 **${finalTitle}** *(${sourceMeta})*`,
     '',
     lbl.summaryTitle,
     finalLead
@@ -2197,7 +2532,7 @@ async function extractLearnAndSummarizeUrl(rawUrl, userQuestion = '', clientLoca
   }
   lines.push(
     '',
-    `🔗 **${lbl.source}:** ${targetUrl}`
+    `🔗 **${lbl.source}:** ${effectiveTargetUrl}`
   );
 
   return {
@@ -3850,8 +4185,14 @@ async function handleSiteAgentChat(req, res, body = {}, { aiClient } = {}) {
   let marketHandled = false;
   let dynamicSuggestions = null;
 
+  const isUrlOrNewsSummaryAsk = Boolean(
+    (body && body.extractUrlMode)
+    || /https?:\/\/[^\s"'<>]+/i.test(message)
+    || (body && body.fallbackTitle && String(body.fallbackTitle).trim().length >= 12)
+  );
+
   // 1. Análise Interativa do Mercado Financeiro em tempo real (qualquer ativo + follow-ups + Motor PPL)
-  if (!hasCustomSystemPrompt && marketAnalyzer && !(body && body.isFeedback) && typeof marketAnalyzer.isMarketQuery === 'function' && marketAnalyzer.isMarketQuery(message, { inMarketContext })) {
+  if (!hasCustomSystemPrompt && !isUrlOrNewsSummaryAsk && marketAnalyzer && !(body && body.isFeedback) && typeof marketAnalyzer.isMarketQuery === 'function' && marketAnalyzer.isMarketQuery(message, { inMarketContext })) {
     try {
       // 1a. Verifica perguntas interativas (comparação, "qual melhor comprar?", explicação RSI/Stop, simulação de valor)
       if (typeof marketAnalyzer.answerInteractiveMarketFollowUp === 'function') {
@@ -4345,8 +4686,14 @@ async function handleSiteAgentStream(req, res, body = {}, { aiClient } = {}) {
     }
   }
 
+  const isUrlOrNewsSummaryAskStream = Boolean(
+    (body && body.extractUrlMode)
+    || /https?:\/\/[^\s"'<>]+/i.test(message)
+    || (body && body.fallbackTitle && String(body.fallbackTitle).trim().length >= 12)
+  );
+
   // 1. Mercado Financeiro (instantâneo)
-  if (!reply && !isCarouselLearnedAsk && marketAnalyzer && !(body && body.isFeedback) && typeof marketAnalyzer.isMarketQuery === 'function' && marketAnalyzer.isMarketQuery(message, { inMarketContext })) {
+  if (!reply && !isCarouselLearnedAsk && !isUrlOrNewsSummaryAskStream && marketAnalyzer && !(body && body.isFeedback) && typeof marketAnalyzer.isMarketQuery === 'function' && marketAnalyzer.isMarketQuery(message, { inMarketContext })) {
     try {
       if (typeof marketAnalyzer.answerInteractiveMarketFollowUp === 'function') {
         const follow = await marketAnalyzer.answerInteractiveMarketFollowUp(message, lastMarketItems);

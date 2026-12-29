@@ -50,6 +50,10 @@ try {
 } catch (e) { swallowed(e, 'server:require-local-ai-updater'); }
 let marketAnalyzer = null;
 try { marketAnalyzer = require('./market-analyzer'); } catch (e) { swallowed(e, 'server:require-market-analyzer'); }
+let googleNewsResolver = null;
+try { googleNewsResolver = require('./google-news-resolver'); } catch (e) { swallowed(e, 'server:require-google-news-resolver'); }
+let espnArticleHelper = null;
+try { espnArticleHelper = require('./espn-article-helper'); } catch (e) { swallowed(e, 'server:require-espn-article-helper'); }
 let pplRuntime = null;
 try {
   pplRuntime = require('../papaleguas-lang/runtime');
@@ -2672,6 +2676,7 @@ function buildProxyLeakShield(clientId, pageUrl, pageOrigin, torLocale = null, d
 
                   var PAGE_HOST = '';
                   try { PAGE_HOST = new URL(PAGE_URL || PAGE_ORIGIN).hostname; } catch (e) {}
+                  var __plOriginScope = String(PAGE_ORIGIN || (PAGE_HOST ? ('https://' + PAGE_HOST) : 'opaque')).toLowerCase().replace(/[^a-z0-9.:_-]/g, '_');
                   try {
                     var __plVirtualCookies = Object.create(null);
                     var __plInitCookies = ${JSON.stringify(String(initialClientCookies || ''))};
@@ -2688,7 +2693,7 @@ function buildProxyLeakShield(clientId, pageUrl, pageOrigin, torLocale = null, d
                     var __plNativeXhrSend = XMLHttpRequest.prototype.send;
                     var __plNativeXhrSetHeader = XMLHttpRequest.prototype.setRequestHeader;
                     Object.defineProperty(Document.prototype, 'cookie', {
-                      configurable: true,
+                      configurable: false,
                       get: function() {
                         var out = [];
                         for (var k in __plVirtualCookies) {
@@ -2708,13 +2713,19 @@ function buildProxyLeakShield(clientId, pageUrl, pageOrigin, torLocale = null, d
                           var name = first.slice(0, eq).trim();
                           var val = first.slice(eq + 1).trim();
                           if (!name) return;
+                          var shouldDel = false;
                           if (/;\\s*max-age\\s*=\\s*-?\\d+/i.test(s)) {
                             var ma = s.match(/;\\s*max-age\\s*=\\s*(-?\\d+)/i);
-                            if (ma && parseInt(ma[1], 10) <= 0) delete __plVirtualCookies[name];
-                            else __plVirtualCookies[name] = val;
-                          } else {
-                            __plVirtualCookies[name] = val;
+                            if (ma && parseInt(ma[1], 10) <= 0) shouldDel = true;
+                          } else if (/;\\s*expires\\s*=/i.test(s)) {
+                            var ex = s.match(/;\\s*expires\\s*=\\s*([^;]+)/i);
+                            if (ex && ex[1]) {
+                              var exTs = Date.parse(ex[1].trim());
+                              if (isFinite(exTs) && exTs <= Date.now()) shouldDel = true;
+                            }
                           }
+                          if (shouldDel) delete __plVirtualCookies[name];
+                          else __plVirtualCookies[name] = val;
                           if (PAGE_HOST) {
                             var x = new XMLHttpRequest();
                             __plNativeXhrOpen.call(x, 'POST', '/api/proxy-cookie', false);
@@ -2724,6 +2735,279 @@ function buildProxyLeakShield(clientId, pageUrl, pageOrigin, torLocale = null, d
                         } catch (e) {}
                       }
                     });
+                  } catch (e) {}
+
+                  // Isolamento estrito de localStorage e sessionStorage por origem (100% efêmero em sessionStorage/RAM)
+                  try {
+                    var __plNativeSS = null;
+                    try { __plNativeSS = window.sessionStorage; } catch (e) { __plNativeSS = null; }
+                    var __plMemFallback = Object.create(null);
+                    function __plCreateScopedStorage(prefix) {
+                      var api = {
+                        getItem: function(k) {
+                          var key = prefix + String(k);
+                          if (__plNativeSS) {
+                            try { return __plNativeSS.getItem(key); } catch (e) {}
+                          }
+                          return Object.prototype.hasOwnProperty.call(__plMemFallback, key) ? __plMemFallback[key] : null;
+                        },
+                        setItem: function(k, v) {
+                          var key = prefix + String(k);
+                          var val = String(v);
+                          if (__plNativeSS) {
+                            try { __plNativeSS.setItem(key, val); return; } catch (e) {}
+                          }
+                          __plMemFallback[key] = val;
+                        },
+                        removeItem: function(k) {
+                          var key = prefix + String(k);
+                          if (__plNativeSS) {
+                            try { __plNativeSS.removeItem(key); return; } catch (e) {}
+                          }
+                          delete __plMemFallback[key];
+                        },
+                        clear: function() {
+                          var toDel = [];
+                          if (__plNativeSS) {
+                            try {
+                              for (var i = 0; i < __plNativeSS.length; i++) {
+                                var full = __plNativeSS.key(i);
+                                if (full && full.indexOf(prefix) === 0) toDel.push(full);
+                              }
+                              for (var j = 0; j < toDel.length; j++) __plNativeSS.removeItem(toDel[j]);
+                              return;
+                            } catch (e) {}
+                          }
+                          for (var mk in __plMemFallback) {
+                            if (Object.prototype.hasOwnProperty.call(__plMemFallback, mk) && mk.indexOf(prefix) === 0) {
+                              delete __plMemFallback[mk];
+                            }
+                          }
+                        },
+                        _listKeys: function() {
+                          var out = [];
+                          if (__plNativeSS) {
+                            try {
+                              for (var i = 0; i < __plNativeSS.length; i++) {
+                                var full = __plNativeSS.key(i);
+                                if (full && full.indexOf(prefix) === 0) out.push(full.slice(prefix.length));
+                              }
+                              return out;
+                            } catch (e) {}
+                          }
+                          for (var mk in __plMemFallback) {
+                            if (Object.prototype.hasOwnProperty.call(__plMemFallback, mk) && mk.indexOf(prefix) === 0) {
+                              out.push(mk.slice(prefix.length));
+                            }
+                          }
+                          return out;
+                        },
+                        key: function(idx) {
+                          var keys = api._listKeys();
+                          var n = Number(idx);
+                          return (n >= 0 && n < keys.length) ? keys[n] : null;
+                        }
+                      };
+                      Object.defineProperty(api, 'length', {
+                        get: function() { return api._listKeys().length; },
+                        enumerable: false,
+                        configurable: true
+                      });
+                      var reserved = { getItem: 1, setItem: 1, removeItem: 1, clear: 1, key: 1, length: 1, _listKeys: 1 };
+                      if (typeof Proxy !== 'function') return api;
+                      return new Proxy(api, {
+                        get: function(target, prop) {
+                          if (prop === 'length') return target._listKeys().length;
+                          if (typeof prop === 'string' && prop !== '_listKeys' && Object.prototype.hasOwnProperty.call(target, prop)) {
+                            return target[prop];
+                          }
+                          if (typeof prop !== 'string') return undefined;
+                          if (prop === 'toString') return function() { return '[object Storage]'; };
+                          if (prop === '_listKeys') return undefined;
+                          var val = target.getItem(prop);
+                          return val === null ? undefined : val;
+                        },
+                        set: function(target, prop, value) {
+                          if (typeof prop === 'string' && !reserved[prop]) {
+                            target.setItem(prop, value);
+                            return true;
+                          }
+                          return false;
+                        },
+                        deleteProperty: function(target, prop) {
+                          if (typeof prop === 'string' && !reserved[prop]) {
+                            target.removeItem(prop);
+                            return true;
+                          }
+                          return false;
+                        },
+                        has: function(target, prop) {
+                          if (typeof prop !== 'string') return false;
+                          if (reserved[prop] && prop !== '_listKeys') return true;
+                          return target.getItem(prop) !== null;
+                        },
+                        ownKeys: function(target) {
+                          return target._listKeys();
+                        },
+                        getOwnPropertyDescriptor: function(target, prop) {
+                          if (typeof prop !== 'string') return undefined;
+                          if (prop === 'length') {
+                            return { configurable: true, enumerable: false, writable: false, value: target._listKeys().length };
+                          }
+                          if (reserved[prop] && prop !== '_listKeys') {
+                            return { configurable: true, enumerable: false, writable: false, value: target[prop] };
+                          }
+                          var val = target.getItem(prop);
+                          if (val === null) return undefined;
+                          return { configurable: true, enumerable: true, writable: true, value: val };
+                        }
+                      });
+                    }
+                    var __plLsPrefix = '__pl_ls__' + __plOriginScope + '__';
+                    var __plSsPrefix = '__pl_ss__' + __plOriginScope + '__';
+                    var __plScopedLS = __plCreateScopedStorage(__plLsPrefix);
+                    var __plScopedSS = __plCreateScopedStorage(__plSsPrefix);
+                    try {
+                      Object.defineProperty(window, 'localStorage', { value: __plScopedLS, writable: false, configurable: false });
+                    } catch (e) {
+                      try { Object.defineProperty(window, 'localStorage', { get: function() { return __plScopedLS; }, configurable: false }); } catch (e2) {}
+                    }
+                    try {
+                      Object.defineProperty(window, 'sessionStorage', { value: __plScopedSS, writable: false, configurable: false });
+                    } catch (e) {
+                      try { Object.defineProperty(window, 'sessionStorage', { get: function() { return __plScopedSS; }, configurable: false }); } catch (e2) {}
+                    }
+                    if (typeof window.addEventListener === 'function') {
+                      var __plOrigAddEvt = window.addEventListener.bind(window);
+                      window.addEventListener = function(type, listener, options) {
+                        if (String(type || '').toLowerCase() === 'storage' && typeof listener === 'function') {
+                          return __plOrigAddEvt(type, function(ev) {
+                            try {
+                              var k = ev && ev.key ? String(ev.key) : '';
+                              if (!k || (k.indexOf(__plLsPrefix) !== 0 && k.indexOf(__plSsPrefix) !== 0)) return;
+                            } catch (e) { return; }
+                            return listener.apply(this, arguments);
+                          }, options);
+                        }
+                        return __plOrigAddEvt(type, listener, options);
+                      };
+                    }
+                  } catch (e) {}
+
+                  // Isolamento de IndexedDB por origem
+                  try {
+                    if (window.indexedDB) {
+                      var __plIdbPrefix = '__pl_idb__' + __plOriginScope + '__';
+                      if (typeof window.indexedDB.open === 'function') {
+                        var __plOrigIdbOpen = window.indexedDB.open.bind(window.indexedDB);
+                        window.indexedDB.open = function(name, version) {
+                          var scopedName = __plIdbPrefix + String(name || '');
+                          return (version === undefined) ? __plOrigIdbOpen(scopedName) : __plOrigIdbOpen(scopedName, version);
+                        };
+                      }
+                      if (typeof window.indexedDB.deleteDatabase === 'function') {
+                        var __plOrigIdbDel = window.indexedDB.deleteDatabase.bind(window.indexedDB);
+                        window.indexedDB.deleteDatabase = function(name) {
+                          return __plOrigIdbDel(__plIdbPrefix + String(name || ''));
+                        };
+                      }
+                      if (typeof window.indexedDB.databases === 'function') {
+                        var __plOrigIdbList = window.indexedDB.databases.bind(window.indexedDB);
+                        window.indexedDB.databases = function() {
+                          return __plOrigIdbList().then(function(list) {
+                            var out = [];
+                            for (var i = 0; i < (list ? list.length : 0); i++) {
+                              var item = list[i];
+                              if (item && typeof item.name === 'string' && item.name.indexOf(__plIdbPrefix) === 0) {
+                                out.push({ name: item.name.slice(__plIdbPrefix.length), version: item.version });
+                              }
+                            }
+                            return out;
+                          });
+                        };
+                      }
+                    }
+                  } catch (e) {}
+
+                  // Isolamento de BroadcastChannel por origem
+                  try {
+                    if (typeof window.BroadcastChannel === 'function') {
+                      var __plOrigBC = window.BroadcastChannel;
+                      var __plBcPrefix = '__pl_bc__' + __plOriginScope + '__';
+                      var __plScopedBC = function(name) {
+                        var rawName = String(name || '');
+                        var inst = new __plOrigBC(__plBcPrefix + rawName);
+                        try { Object.defineProperty(inst, 'name', { get: function() { return rawName; }, configurable: false }); } catch (e) {}
+                        return inst;
+                      };
+                      __plScopedBC.prototype = __plOrigBC.prototype;
+                      Object.defineProperty(window, 'BroadcastChannel', { value: __plScopedBC, writable: false, configurable: false });
+                    }
+                  } catch (e) {}
+
+                  // Isolamento de CacheStorage (window.caches) por origem
+                  try {
+                    if (window.caches) {
+                      var __plCsPrefix = '__pl_cs__' + __plOriginScope + '__';
+                      var __plOrigCaches = window.caches;
+                      var __plScopedCaches = {
+                        open: function(name) { return __plOrigCaches.open(__plCsPrefix + String(name || '')); },
+                        has: function(name) { return __plOrigCaches.has(__plCsPrefix + String(name || '')); },
+                        delete: function(name) { return __plOrigCaches.delete(__plCsPrefix + String(name || '')); },
+                        keys: function() {
+                          return __plOrigCaches.keys().then(function(list) {
+                            var out = [];
+                            for (var i = 0; i < (list ? list.length : 0); i++) {
+                              if (typeof list[i] === 'string' && list[i].indexOf(__plCsPrefix) === 0) {
+                                out.push(list[i].slice(__plCsPrefix.length));
+                              }
+                            }
+                            return out;
+                          });
+                        },
+                        match: function(req, opts) {
+                          return __plScopedCaches.keys().then(function(names) {
+                            if (opts && opts.cacheName) {
+                              return __plOrigCaches.open(__plCsPrefix + String(opts.cacheName)).then(function(c) {
+                                return c.match(req, opts);
+                              });
+                            }
+                            var idx = 0;
+                            function next() {
+                              if (idx >= names.length) return Promise.resolve(undefined);
+                              var cur = names[idx++];
+                              return __plOrigCaches.open(__plCsPrefix + cur).then(function(c) {
+                                return c.match(req, opts);
+                              }).then(function(res) {
+                                return res !== undefined ? res : next();
+                              });
+                            }
+                            return next();
+                          });
+                        }
+                      };
+                      try {
+                        Object.defineProperty(window, 'caches', { value: __plScopedCaches, writable: false, configurable: false });
+                      } catch (e) {
+                        try { Object.defineProperty(window, 'caches', { get: function() { return __plScopedCaches; }, configurable: false }); } catch (e2) {}
+                      }
+                    }
+                  } catch (e) {}
+
+                  // Bloqueia acesso de sites proxied ao Service Worker do Papaléguas
+                  try {
+                    if (navigator && navigator.serviceWorker) {
+                      var __plSw = navigator.serviceWorker;
+                      var __plSwReject = function() {
+                        var err = (typeof DOMException === 'function')
+                          ? new DOMException('Blocked in proxy', 'SecurityError')
+                          : new Error('Blocked in proxy');
+                        return Promise.reject(err);
+                      };
+                      try { Object.defineProperty(__plSw, 'register', { value: __plSwReject, writable: false, configurable: false }); } catch (e) { try { __plSw.register = __plSwReject; } catch (e2) {} }
+                      try { Object.defineProperty(__plSw, 'getRegistrations', { value: function() { return Promise.resolve([]); }, writable: false, configurable: false }); } catch (e) { try { __plSw.getRegistrations = function() { return Promise.resolve([]); }; } catch (e2) {} }
+                      try { Object.defineProperty(__plSw, 'getRegistration', { value: function() { return Promise.resolve(undefined); }, writable: false, configurable: false }); } catch (e) { try { __plSw.getRegistration = function() { return Promise.resolve(undefined); }; } catch (e2) {} }
+                    }
                   } catch (e) {}
 
                   try {
@@ -18234,6 +18518,7 @@ function getDevicePlaylistsRoot(clientId, req) {
                 const pubMs = dM ? Date.parse(cleanXmlTxt(dM[1])) : nowMs;
                 const ts = (Number.isFinite(pubMs) && pubMs > 0) ? pubMs : nowMs;
                 if (!title || title.length < 22 || !/^https?:\/\//i.test(link)) continue;
+                if (/^https?:\/\/(?:www\.)?exame\.com\/blog-saint-paul\//i.test(link)) continue;
                 if (UNIMPORTANT_NEWS_RE.test(title)) continue;
                 if ((nowMs - ts) > maxAgeMs) continue;
                 const summary = buildEditorialSummary(descM ? descM[1] : '', contM ? contM[1] : '', title);
@@ -18464,10 +18749,10 @@ function getDevicePlaylistsRoot(clientId, req) {
       if (picked.length < LATEST_NEWS_BATCH_SIZE) takeRoundRobin(recentByCat, false);
       if (picked.length < LATEST_NEWS_BATCH_SIZE) takeRoundRobin(recentByCat, true);
 
-      // Enriquecimento leve de og:image / twitter:image para os cards ainda sem foto (cache 30min + limite de 24KB e 1.8s)
-      global.__pplNewsOgImageCache = global.__pplNewsOgImageCache || new Map();
-      const OG_CACHE_TTL_MS = 30 * 60 * 1000;
-      const OG_CACHE_MAX = 500;
+      // Enriquecimento leve de foto + trecho real de resumo para cards sem og:image ou sem summary (cache 30min + limite de 40KB e 1.8s)
+      global.__pplNewsMetaCache = global.__pplNewsMetaCache || new Map();
+      const META_CACHE_TTL_MS = 30 * 60 * 1000;
+      const META_CACHE_MAX = 600;
       const isBlockedOgHost = (hostname) => {
         const h = String(hostname || '').toLowerCase();
         if (!h || h === 'news.google.com' || h === 'localhost' || h === '::1' || h === '[::1]' || h.endsWith('.local')) return true;
@@ -18501,29 +18786,60 @@ function getDevicePlaylistsRoot(clientId, req) {
         }
         return '';
       };
-      const saveOgCache = (urlKey, img) => {
-        if (global.__pplNewsOgImageCache.size >= OG_CACHE_MAX) {
+      const extractMetaDescription = (html, title) => {
+        const patterns = [
+          /<meta\b[^>]*\b(?:property|name)=["']og:description["'][^>]*\bcontent=["']([^"']+)["']/i,
+          /<meta\b[^>]*\bcontent=["']([^"']+)["'][^>]*\b(?:property|name)=["']og:description["']/i,
+          /<meta\b[^>]*\b(?:property|name)=["']description["'][^>]*\bcontent=["']([^"']+)["']/i,
+          /<meta\b[^>]*\bcontent=["']([^"']+)["'][^>]*\b(?:property|name)=["']description["']/i,
+          /<meta\b[^>]*\b(?:property|name)=["']twitter:description["'][^>]*\bcontent=["']([^"']+)["']/i,
+          /<meta\b[^>]*\bcontent=["']([^"']+)["'][^>]*\b(?:property|name)=["']twitter:description["']/i,
+          /"description"\s*:\s*"([^"]{40,420})"/i
+        ];
+        for (const re of patterns) {
+          const m = html.match(re);
+          if (!m || !m[1]) continue;
+          const cleaned = buildEditorialSummary(String(m[1]).replace(/\\"/g, '"'), '', title);
+          if (cleaned && cleaned.length >= 30) return cleaned;
+        }
+        const stripped = html.replace(/<(?:script|style|noscript|svg|nav|header|footer|aside)[^>]*>[\s\S]*?<\/(?:script|style|noscript|svg|nav|header|footer|aside)>/gi, ' ');
+        const pRe = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
+        let pm;
+        let checked = 0;
+        while ((pm = pRe.exec(stripped)) !== null && checked < 6) {
+          checked++;
+          const txt = cleanXmlTxt(pm[1]);
+          if (txt.length < 55) continue;
+          if (/^(?:aceitar|pol[ií]tica|termos|cookies|assine|compartilhe|publicidade|todos os direitos|foto:|cr[eé]dito:)/i.test(txt)) continue;
+          const cleaned = buildEditorialSummary(txt, '', title);
+          if (cleaned && cleaned.length >= 35) return cleaned;
+        }
+        return '';
+      };
+      const saveMetaCache = (urlKey, metaObj) => {
+        if (global.__pplNewsMetaCache.size >= META_CACHE_MAX) {
           let removed = 0;
-          for (const k of global.__pplNewsOgImageCache.keys()) {
-            global.__pplNewsOgImageCache.delete(k);
-            if (++removed >= 100) break;
+          for (const k of global.__pplNewsMetaCache.keys()) {
+            global.__pplNewsMetaCache.delete(k);
+            if (++removed >= 120) break;
           }
         }
-        global.__pplNewsOgImageCache.set(urlKey, { ts: Date.now(), img: img || '' });
+        global.__pplNewsMetaCache.set(urlKey, {
+          ts: Date.now(),
+          img: (metaObj && metaObj.img) || '',
+          summary: (metaObj && metaObj.summary) || ''
+        });
       };
-      const fetchArticleOgImage = (articleUrl, hops = 0) => new Promise((resolve) => {
+      const fetchHtmlMeta = (articleUrl, title, hops = 0) => new Promise((resolve) => {
         try {
           const u = new URL(articleUrl);
-          if (!/^https?:$/i.test(u.protocol) || isBlockedOgHost(u.hostname)) return resolve('');
-          const cached = global.__pplNewsOgImageCache.get(articleUrl);
-          if (cached && (Date.now() - cached.ts) < OG_CACHE_TTL_MS) return resolve(cached.img);
+          if (!/^https?:$/i.test(u.protocol) || isBlockedOgHost(u.hostname)) return resolve({ img: '', summary: '' });
           const lib = u.protocol === 'https:' ? https : http;
           let settled = false;
           const done = (val) => {
             if (settled) return;
             settled = true;
-            if (hops === 0) saveOgCache(articleUrl, val);
-            resolve(val);
+            resolve(val || { img: '', summary: '' });
           };
           const reqOg = lib.get({
             hostname: u.hostname,
@@ -18538,47 +18854,83 @@ function getDevicePlaylistsRoot(clientId, req) {
               resp.resume();
               try {
                 const nextUrl = new URL(resp.headers.location, articleUrl).href;
-                fetchArticleOgImage(nextUrl, hops + 1).then(done);
-              } catch (e) { done(''); }
+                fetchHtmlMeta(nextUrl, title, hops + 1).then(done);
+              } catch (e) { done({ img: '', summary: '' }); }
               return;
             }
-            if (resp.statusCode !== 200) { resp.resume(); return done(''); }
+            if (resp.statusCode !== 200) { resp.resume(); return done({ img: '', summary: '' }); }
             const ct = String((resp.headers && resp.headers['content-type']) || '').toLowerCase();
-            if (ct && !ct.includes('html') && !ct.includes('xml')) { resp.resume(); return done(''); }
+            if (ct && !ct.includes('html') && !ct.includes('xml')) { resp.resume(); return done({ img: '', summary: '' }); }
             let buf = '';
             let bytes = 0;
             const finishParse = () => {
-              const found = extractMetaImage(buf, articleUrl);
-              done(found);
+              done({
+                img: extractMetaImage(buf, articleUrl),
+                summary: extractMetaDescription(buf, title)
+              });
             };
             resp.setEncoding('utf8');
             resp.on('data', (chunk) => {
               if (settled) return;
               buf += chunk;
               bytes += Buffer.byteLength(chunk, 'utf8');
-              if (bytes >= 24576 || /<\/head>/i.test(buf)) {
+              const headClosed = /<\/head>/i.test(buf);
+              if (bytes >= 40960 || (headClosed && extractMetaImage(buf, articleUrl) && extractMetaDescription(buf, title))) {
                 try { resp.destroy(); } catch (e) {}
                 finishParse();
               }
             });
             resp.on('end', finishParse);
-            resp.on('error', () => done(''));
+            resp.on('error', () => done({ img: '', summary: '' }));
           });
-          reqOg.on('timeout', () => { try { reqOg.destroy(); } catch (e) {} done(''); });
-          reqOg.on('error', () => done(''));
+          reqOg.on('timeout', () => { try { reqOg.destroy(); } catch (e) {} done({ img: '', summary: '' }); });
+          reqOg.on('error', () => done({ img: '', summary: '' }));
         } catch (e) {
-          resolve('');
+          resolve({ img: '', summary: '' });
         }
       });
+      const fetchArticleMeta = async (articleUrl, title) => {
+        const cached = global.__pplNewsMetaCache.get(articleUrl);
+        if (cached && (Date.now() - cached.ts) < META_CACHE_TTL_MS) {
+          return { img: cached.img || '', summary: cached.summary || '' };
+        }
+        let target = articleUrl;
+        if (googleNewsResolver && typeof googleNewsResolver.isGoogleNewsArticleUrl === 'function' && googleNewsResolver.isGoogleNewsArticleUrl(target)) {
+          try {
+            const resolved = await googleNewsResolver.resolveGoogleNewsArticleUrl(target, { timeoutMs: 1800 });
+            if (resolved) target = resolved;
+          } catch (e) {}
+        }
+        if (espnArticleHelper && typeof espnArticleHelper.parseEspnArticleTarget === 'function' && espnArticleHelper.parseEspnArticleTarget(target)) {
+          try {
+            const eData = await espnArticleHelper.fetchEspnPublicArticleData(target, { timeoutMs: 2200 });
+            if (eData) {
+              const out = {
+                img: eData.image || '',
+                summary: buildEditorialSummary(eData.description || '', eData.storyHtml || '', title)
+              };
+              saveMetaCache(articleUrl, out);
+              return out;
+            }
+          } catch (e) {}
+        }
+        const out = await fetchHtmlMeta(target, title, 0);
+        saveMetaCache(articleUrl, out);
+        return out;
+      };
 
-      const missingImgItems = picked.filter((it) => !it.image && it.sourceUrl).slice(0, 12);
-      if (missingImgItems.length > 0) {
+      const needsMetaItems = picked.filter((it) => (!it.image || !it.summary || it.summary.trim().length < 30) && it.sourceUrl).slice(0, 16);
+      if (needsMetaItems.length > 0) {
         await Promise.race([
-          Promise.all(missingImgItems.map(async (it) => {
-            const og = await fetchArticleOgImage(it.sourceUrl);
-            if (og) it.image = og;
+          Promise.all(needsMetaItems.map(async (it) => {
+            const meta = await fetchArticleMeta(it.sourceUrl, it.title);
+            if (!it.image && meta && meta.img) it.image = meta.img;
+            if ((!it.summary || it.summary.trim().length < 30) && meta && meta.summary) {
+              it.summary = meta.summary;
+              it.text = `${it.title} — ${it.summary}`;
+            }
           })),
-          new Promise((r) => setTimeout(r, 2200))
+          new Promise((r) => setTimeout(r, 2600))
         ]);
       }
 
@@ -21434,6 +21786,20 @@ function getDevicePlaylistsRoot(clientId, req) {
       return;
     }
 
+    if (googleNewsResolver && typeof googleNewsResolver.isGoogleNewsArticleUrl === 'function' && googleNewsResolver.isGoogleNewsArticleUrl(parsedTarget.href)) {
+      try {
+        const resolvedGnUrl = await googleNewsResolver.resolveGoogleNewsArticleUrl(parsedTarget.href, { timeoutMs: 3800 });
+        if (resolvedGnUrl) {
+          const gnTarget = new URL(resolvedGnUrl);
+          if (/^https?:$/i.test(gnTarget.protocol) && !isBlockedInternalProxyHost(gnTarget.hostname) && checkPplUrlFilter(gnTarget.href) !== 'unsafe_scheme') {
+            parsedTarget = gnTarget;
+          }
+        }
+      } catch (e) {
+        swallowed(e, 'server:proxy-google-news-resolve');
+      }
+    }
+
     const isPopunderOrAdHost = (host) => {
       const h = String(host || '').toLowerCase().replace(/\.$/, '');
       if (!h) return false;
@@ -21447,11 +21813,32 @@ function getDevicePlaylistsRoot(clientId, req) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Papaleguas-Blocked': 'proxy:ad-script-guard' });
       res.end(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>${safeTitle}</title></head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0d14;color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:24px;box-sizing:border-box;"><div style="max-width:440px;width:100%;background:#111422;border:1px solid rgba(56,189,248,0.35);border-radius:16px;padding:24px;text-align:center;"><div style="font-size:34px;margin-bottom:10px;">🛡️</div><h2 style="margin:0 0 8px;font-size:18px;color:#38bdf8;">${safeTitle}</h2><p style="margin:0 0 14px;font-size:13.5px;line-height:1.5;color:#94a3b8;">${safeDesc}</p>${safeHost ? `<div style="font-size:12px;color:#64748b;margin-bottom:16px;word-break:break-all;">Origem bloqueada: ${safeHost}</div>` : ''}<button type="button" onclick="if(history.length>1){history.back();}else{try{window.parent.postMessage({type:'papaleguas-go-back'},'*');}catch(e){}}" style="background:#0284c7;color:#fff;border:0;border-radius:10px;padding:10px 20px;font-size:13.5px;font-weight:700;cursor:pointer;">← Voltar para os resultados</button></div></body></html>`);
     };
+    const sendWafBlockedFallbackPage = (statusCode, targetObj) => {
+      if (res.headersSent || res.writableEnded) return;
+      const safeExtUrl = String((targetObj && targetObj.href) || '').replace(/[\r\n"'<>]/g, '');
+      const safeExtUrlJs = JSON.stringify(safeExtUrl);
+      const safeHost = escapeHtml((targetObj && targetObj.hostname ? targetObj.hostname : '').replace(/^www\./i, '') || 'site');
+      const codeNum = Number(statusCode) || 403;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Verificação exigida — ${safeHost}</title></head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0d14;color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:24px;box-sizing:border-box;"><div style="max-width:440px;width:100%;background:#111422;border:1px solid rgba(56,189,248,0.35);border-radius:16px;padding:24px;text-align:center;"><div style="font-size:34px;margin-bottom:10px;">🛡️</div><h2 style="margin:0 0 8px;font-size:18px;color:#38bdf8;">${safeHost} exigiu verificação direta</h2><p style="margin:0 0 18px;font-size:13.5px;line-height:1.5;color:#94a3b8;">O site respondeu com bloqueio/desafio anti-bot (HTTP ${codeNum}) no modo embutido. Você pode abrir a matéria diretamente no navegador do celular ou tentar novamente.</p><div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;"><button type="button" onclick="(function(){var u=${safeExtUrlJs};try{var br=window.PapaleguasAndroid||(window.parent&&window.parent!==window&&window.parent.PapaleguasAndroid)||(window.top&&window.top!==window&&window.top.PapaleguasAndroid);if(br&&typeof br.openExternalUrl==='function'){br.openExternalUrl(u);return;}}catch(e){}try{window.open(u,'_blank','noopener,noreferrer');}catch(e){location.href=u;}})()" style="background:#0284c7;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-size:13.5px;font-weight:700;cursor:pointer;">↗️ Abrir no navegador do celular</button><button type="button" onclick="location.reload()" style="background:#1e293b;color:#38bdf8;border:1px solid rgba(56,189,248,0.35);border-radius:10px;padding:10px 16px;font-size:13.5px;font-weight:600;cursor:pointer;">🔄 Tentar novamente</button><button type="button" onclick="if(history.length>1){history.back();}else{try{window.parent.postMessage({type:'papaleguas-go-back'},'*');}catch(e){}}" style="background:#1e293b;color:#e2e8f0;border:1px solid rgba(148,163,184,0.35);border-radius:10px;padding:10px 16px;font-size:13.5px;font-weight:600;cursor:pointer;">← Voltar</button></div></div></body></html>`);
+    };
 
     const incomingInitialDest = String(req.headers['sec-fetch-dest'] || '').toLowerCase();
     const incomingInitialAccept = String(req.headers.accept || '').toLowerCase();
     const isInitialDocNav = !['script', 'style', 'image', 'font', 'empty', 'worker', 'audio', 'video', 'manifest'].includes(incomingInitialDest)
       && (incomingInitialDest === 'document' || incomingInitialDest === 'iframe' || incomingInitialAccept.includes('text/html'));
+
+    if (isInitialDocNav && reqUrl.searchParams.get('raw') !== '1' && espnArticleHelper && typeof espnArticleHelper.parseEspnArticleTarget === 'function' && espnArticleHelper.parseEspnArticleTarget(parsedTarget.href)) {
+      try {
+        const espnArt = await espnArticleHelper.fetchEspnPublicArticleData(parsedTarget.href, { timeoutMs: 3500 });
+        if (espnArt && espnArt.storyHtml) {
+          sendCompressed(req, res, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' }, espnArticleHelper.buildEspnReaderHtml(espnArt, parsedTarget.href));
+          return;
+        }
+      } catch (e) {
+        swallowed(e, 'server:proxy-espn-reader');
+      }
+    }
 
     if (
       isPopunderOrAdHost(parsedTarget.hostname) ||
@@ -21711,11 +22098,19 @@ function getDevicePlaylistsRoot(clientId, req) {
         // Preserva cookies de sessão/verificação em RAM efêmera ANTES de seguir redirects 301/302/303
         applyProxySetCookies(proxyRes.headers, req, clientId, targetUrlObj.hostname);
 
-        // Auto-Rotação de Circuito Tor (apenas em GET/HEAD para não perder corpo POST):
+        // Auto-Rotação de Circuito Tor + Auto-Fallback para Cloudflare WARP (apenas em GET/HEAD e nunca para .onion/ip-check):
         if (useTor && !isOnion && !isWriteMethod && (proxyRes.statusCode === 403 || proxyRes.statusCode === 429 || proxyRes.statusCode === 503)) {
-          if (torCircuitRetry < 2) {
+          if (torCircuitRetry < 1) {
             proxyRes.resume();
             fetchUrlViaProxy(targetUrlObj, redirectCount, torCircuitRetry + 1, false, triedOnionHttp, effectiveMethod, effectiveReferer).catch(() => {});
+            return;
+          }
+          if (!isIpCheck && !forceDirect && warpReady && getOutboundAgent(targetUrlObj.hostname)) {
+            proxyRes.resume();
+            if (!res.headersSent) {
+              try { res.setHeader('X-Papaleguas-Transport', 'WARP-FALLBACK+PPL-PQC-MLKEM768'); } catch (e) {}
+            }
+            fetchUrlViaProxy(targetUrlObj, redirectCount, torCircuitRetry + 1, true, triedOnionHttp, effectiveMethod, effectiveReferer).catch(() => {});
             return;
           }
         }
@@ -21748,6 +22143,12 @@ function getDevicePlaylistsRoot(clientId, req) {
               return;
             } catch (e) { swallowed(e, 'server:fetchUrlViaProxy@11697'); }
           }
+        }
+
+        if (!isSubresourceReq && proxyRes.statusCode === 202 && !res.headersSent) {
+          proxyRes.resume();
+          sendWafBlockedFallbackPage(202, targetUrlObj);
+          return;
         }
 
         const responseHeaders = { ...proxyRes.headers };
@@ -21785,6 +22186,12 @@ function getDevicePlaylistsRoot(clientId, req) {
         );
 
         const processAndSendHtml = (rawHtml) => {
+          if (!isSubresourceReq && (proxyRes.statusCode === 403 || proxyRes.statusCode === 429 || proxyRes.statusCode === 503)) {
+            if (/(?:azion\s*[-–—]\s*default error|attention required!\s*\|\s*cloudflare|just a moment\.\.\.|cf-error-details|sorry,\s*you have been blocked|captcha-delivery\.com|datadome|access denied|you don't have permission|request blocked)/i.test(String(rawHtml || ''))) {
+              sendWafBlockedFallbackPage(proxyRes.statusCode, targetUrlObj);
+              return;
+            }
+          }
           let html = rawHtml;
           // Privacidade estrita: páginas abertas pelo usuário no proxy NÃO são indexadas no banco de busca.
 

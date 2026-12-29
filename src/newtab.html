@@ -5029,14 +5029,17 @@
     function openNewsOutsideApp(targetUrl) {
       const clean = String(targetUrl || '').trim();
       if (!/^https?:\/\//i.test(clean)) return false;
-      // 1) Android APK nativo: abre no navegador externo fora da aplicação
-      try {
-        const apkBr = window.PapaleguasAndroid || (window.parent && window.parent !== window && window.parent.PapaleguasAndroid) || (window.top && window.top !== window && window.top.PapaleguasAndroid);
-        if (apkBr && typeof apkBr.openExternalUrl === 'function') {
-          apkBr.openExternalUrl(clean);
-          return true;
-        }
-      } catch (e) {}
+      // 1) Android APK nativo: abre dentro de uma aba da própria aplicação (conexão direta, sem Tor fora de .onion)
+      if (isRunningInsideAndroidApk()) {
+        if (openDirectLinkInAndroidApk(clean)) return true;
+        try {
+          const apkBr = window.PapaleguasAndroid || (window.parent && window.parent !== window && window.parent.PapaleguasAndroid) || (window.top && window.top !== window && window.top.PapaleguasAndroid);
+          if (apkBr && typeof apkBr.openExternalUrl === 'function') {
+            apkBr.openExternalUrl(clean);
+            return true;
+          }
+        } catch (e) {}
+      }
       // 2) Desktop Electron: abre no navegador externo do sistema operacional
       try {
         if (window.torBrowserAPI && window.torBrowserAPI.isElectron && typeof window.torBrowserAPI.openSystemExternalUrl === 'function') {
@@ -5686,9 +5689,11 @@
         hEl.className = 'pl-home-ai-card-headline';
         hEl.textContent = headline;
 
-        const body = document.createElement('p');
-        body.className = 'pl-home-ai-card-body';
-        body.textContent = summaryText || 'Clique para ler a matéria completa ou pedir o resumo detalhado à Niara IA.';
+        const body = summaryText ? document.createElement('p') : null;
+        if (body) {
+          body.className = 'pl-home-ai-card-body';
+          body.textContent = summaryText;
+        }
 
         const footer = document.createElement('div');
         footer.className = 'pl-home-ai-card-footer';
@@ -5760,7 +5765,7 @@
 
         card.appendChild(meta);
         card.appendChild(hEl);
-        card.appendChild(body);
+        if (body) card.appendChild(body);
         card.appendChild(footer);
 
         const openCardDirectOrSearch = () => {
@@ -6797,6 +6802,9 @@
           if (/^https?:\/\//i.test(directHref)) {
             ev.preventDefault();
             ev.stopPropagation();
+            if (a.closest && a.closest('#pl-news-ai-modal')) {
+              try { closeNewsSummaryModal(); } catch (e) {}
+            }
             if (typeof triggerHaptic === 'function') triggerHaptic(10);
             openDirectLinkInAndroidApk(directHref);
             return;

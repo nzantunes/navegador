@@ -3655,6 +3655,33 @@ Recomendo baixar o nosso <strong>App Oficial Papaléguas</strong> para usar em t
         }, 4500);
       }
 
+      // No APK Android (setSupportMultipleWindows=false) ou dentro de iframe do shell, intercepta links target="_blank" e .pl-chat-link para abrir internamente
+      document.addEventListener('click', (ev) => {
+        const a = ev.target && ev.target.closest ? ev.target.closest('a.pl-chat-link, a[target="_blank"]') : null;
+        if (!a) return;
+        const href = a.href || a.getAttribute('href') || '';
+        if (!/^https?:\/\//i.test(href)) return;
+        const inShell = Boolean(window.parent && window.parent !== window);
+        if (!isNativeApk && !inShell) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const isOnion = /^https?:\/\/[^/]+\.onion(?:[:/]|$)/i.test(href);
+        const direct = !isOnion;
+        try {
+          const app = (window.top && window.top !== window) ? window.top : (inShell ? window.parent : null);
+          if (app) {
+            app.postMessage({ type: 'open-new-tab', url: href, direct }, '*');
+            return;
+          }
+        } catch (e) {}
+        try {
+          const rawProxy = '/proxy?url=' + encodeURIComponent(href) + (direct ? '&direct=1' : '&tor=1');
+          window.location.href = (typeof window.encryptPplSearchUrl === 'function')
+            ? window.encryptPplSearchUrl(rawProxy)
+            : rawProxy;
+        } catch (e) {}
+      }, true);
+
       // Se houver ?q=... na URL, já envia a pergunta automaticamente
       try {
         const params = new URLSearchParams(window.location.search || '');

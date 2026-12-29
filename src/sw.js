@@ -1,5 +1,5 @@
 // Service Worker para Papaléguas PWA + PPL Client Offload (cache em disco de .ppl.wasm, assets e thumbs)
-const CACHE_NAME = 'papaleguas-pwa-2026.12.29-v385';
+const CACHE_NAME = 'papaleguas-pwa-2026.12.29-v388';
 const WASM_CACHE_NAME = 'papaleguas-ppl-wasm-v2';
 const THUMB_CACHE_NAME = 'papaleguas-media-thumbs-v1';
 const MAX_THUMB_ENTRIES = 180;

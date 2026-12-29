@@ -167,6 +167,15 @@ function isMarketQuery(query, options = {}) {
   const folded = foldText(raw);
   const hasExplicitFinIntent = EXPLICIT_FIN_INTENT_RE.test(folded);
 
+  // Nunca disparar análise de mercado para pedidos de resumo/extração de URL ou links de notícias (ex: news.google.com casando "googl")
+  const hasUrlInQuery = /https?:\/\/[^\s"'<>]+|\bwww\.[a-z0-9-]+\.[a-z]{2,}|news\.google\.com/i.test(raw);
+  if ((options && options.extractUrlMode) || hasUrlInQuery) {
+    return false;
+  }
+  if (!hasExplicitFinIntent && /(?:^|\s)(?:resum[aeir]|summarize|traduza|translate|explic[ae],?\s+traduza|pontos\s+principais\s+desta\s+noticia)\b/i.test(folded)) {
+    return false;
+  }
+
   // Nunca confundir saudações em qualquer idioma (ex: "bonjour" != BONJOUR HOLD 0653.HK) com ações da bolsa!
   if (/^(?:oi|ol[aá]|e\s*a[ií]|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|opa|salve|obrigad[oa]|valeu|tchau|hi|hello|hey|good\s+(?:morning|afternoon|evening)|thanks?|thank\s+you|bye|hola|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|gracias|qu[eé]\s+tal|hallo|guten\s+(?:tag|morgen|abend)|danke|wie\s+geht(?:'s|\s+es)?(?:\s+dir)?|bonjour|salut|bonsoir|merci|[cç]a\s+va|ciao|buongiorno|buonasera|grazie|come\s+stai)[\s!?.]*$/i.test(folded)) {
     return false;
@@ -185,7 +194,8 @@ function isMarketQuery(query, options = {}) {
   }
 
   const mod = getMarketEnginePpl();
-  if (mod && typeof mod.is_market_analysis_query === 'function') {
+  const skipNativeForGoogleWord = /\bgoogle\b/i.test(folded) && !hasExplicitFinIntent && !/(?:^|[^a-z0-9])googl(?:$|[^a-z0-9])/i.test(folded);
+  if (!skipNativeForGoogleWord && mod && typeof mod.is_market_analysis_query === 'function') {
     try {
       if (mod.is_market_analysis_query(raw)) return true;
     } catch (e) {}
@@ -244,14 +254,18 @@ const QUERY_STOPWORDS = new Set([
   'criptomoeda', 'criptomoedas', 'moeda', 'moedas', 'fii', 'fiis', 'etf', 'bolsa',
   'mercado', 'financeiro', 'ponto', 'faixa', 'suporte', 'resistencia', 'stop', 'loss',
   'veja', 'ver', 'olha', 'olhar', 'mostra', 'mostre', 'diga', 'diz', 'fala', 'fale',
-  'quero', 'queria', 'pode', 'poderia', 'tambem', 'tb', 'tbm', 'outro', 'outros', 'mais'
+  'quero', 'queria', 'pode', 'poderia', 'tambem', 'tb', 'tbm', 'outro', 'outros', 'mais',
+  'http', 'https', 'www', 'com', 'org', 'net', 'rss', 'articles', 'news', 'html', 'ghtml',
+  'resuma', 'resumo', 'traduza', 'noticia', 'noticias', 'pontos', 'principais', 'portugues',
+  'objetiva', 'clara'
 ]);
 
 /**
  * Extrai termos candidatos que ainda não foram casados pelo catálogo estático (para resolução dinâmica).
  */
 function extractUnresolvedCandidateTerms(query, alreadyMatchedAssets = []) {
-  const folded = foldText(query).replace(/[?!.;:()"]/g, ' ');
+  const withoutUrls = String(query || '').replace(/https?:\/\/\S+|www\.\S+/gi, ' ');
+  const folded = foldText(withoutUrls).replace(/[?!.;:()"]/g, ' ');
   let residual = folded;
   // Remove aliases dos ativos já reconhecidos para sobrar apenas termos desconhecidos
   for (const asset of alreadyMatchedAssets) {

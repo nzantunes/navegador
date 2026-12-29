@@ -134,6 +134,19 @@ function extractYoutubeVideoId(raw) {
   return null;
 }
 
+function extractProxyDirectFlag(parsedUrlObj) {
+  try {
+    if (!parsedUrlObj) return false;
+    if (parsedUrlObj.searchParams.get('direct') === '1' || parsedUrlObj.searchParams.get('notor') === '1') return true;
+    const pplTok = parsedUrlObj.searchParams.get('ppl');
+    if (pplTok && typeof window.__pplDecryptPayload === 'function') {
+      const dec = window.__pplDecryptPayload(pplTok);
+      if (dec && (dec.direct === '1' || dec.direct === true || dec.notor === '1')) return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
 function extractProxyInnerUrl(raw) {
   const s = String(raw || '').trim();
   if (!s) return '';
@@ -219,7 +232,8 @@ function routeUrlInsideTorApp(raw, forceDirect = false) {
       }
       if (innerUrl) {
         const cleanInner = innerIsOnion ? normalizeOnionUrl(innerUrl) : innerUrl;
-        const useDirect = !innerIsOnion && Boolean(forceDirect);
+        const innerWasDirect = extractProxyDirectFlag(parsed);
+        const useDirect = !innerIsOnion && (Boolean(forceDirect) || innerWasDirect);
         const useTorFlag = innerIsOnion || (!useDirect && torNow);
         return resolveAppNavUrl(
           '/proxy?url=' + encodeURIComponent(cleanInner) +
@@ -1938,9 +1952,13 @@ function createTab(initialUrl = DEFAULT_URL, options = {}) {
   const currentActiveTab = getActiveTab();
   const currentSearchUrl = (currentActiveTab && (currentActiveTab.lastSearchUrl || (/\/search(?:\?|$)/i.test(currentActiveTab.url || '') ? currentActiveTab.url : ''))) || '';
 
-  // Garante que qualquer aba aberta para URL externa passe obrigatoriamente pela conexão Tor (exceto BaixaTube, Filmes e Música, que são sempre diretos)
+  // Garante que qualquer aba aberta para URL externa passe pela conexão Tor quando não estiver marcada como direta (BaixaTube, Filmes, Música e links diretos do APK preservam direct=1)
   if (initialUrl && typeof initialUrl === 'string' && !isAppShellUrl(initialUrl) && !isInternalPortalUrl(initialUrl) && initialUrl !== DEFAULT_URL && !initialUrl.includes('newtab.html') && !initialUrl.includes('musica.html')) {
-    initialUrl = routeUrlInsideTorApp(initialUrl);
+    let preserveDirect = Boolean(options && options.direct) || /[?&]direct=1(?:&|$)/i.test(initialUrl);
+    if (!preserveDirect && /[?&]ppl=/i.test(initialUrl)) {
+      try { preserveDirect = extractProxyDirectFlag(new URL(initialUrl, publicAppOrigin() + '/')); } catch (e) {}
+    }
+    initialUrl = routeUrlInsideTorApp(initialUrl, preserveDirect);
   }
 
   tabCounter++;
@@ -4501,7 +4519,7 @@ window.addEventListener('message', (event) => {
         const inside = routeUrlInsideTorApp(extUrl, directInApk);
         if (inside && !isAppShellUrl(inside)) {
           showPageLoading(inside, 'link', directInApk);
-          createTab(inside);
+          createTab(inside, { direct: directInApk });
         }
         return;
       }
@@ -4735,7 +4753,7 @@ window.addEventListener('message', (event) => {
         }).catch(() => {});
         return;
       }
-      const wantsDirectNav = Boolean(data.direct) && !/^https?:\/\/[^/]+\.onion(?:[:/]|$)/i.test(String(url));
+      const wantsDirectNav = !isOnionTargetUrl(url) && (Boolean(data.direct) || !isTorRoutingNow());
       const inside = routeUrlInsideTorApp(url, wantsDirectNav);
       showPageLoading(inside, /\/search(?:\?|$)/i.test(inside) ? 'search' : 'link', wantsDirectNav);
       if (activeTab && activeTab.webview) {
@@ -4797,7 +4815,10 @@ window.addEventListener('message', (event) => {
         try { hideUrlSuggestions(); } catch (e) {}
       }
       showPageLoading(inside, /\/search(?:\?|$)/i.test(inside) ? 'search' : 'link', wantsDirect);
-      createTab(inside, data.title ? { title: String(data.title).slice(0, 80) } : {});
+      createTab(inside, {
+        ...(data.title ? { title: String(data.title).slice(0, 80) } : {}),
+        direct: wantsDirect
+      });
     }
     return;
   }
